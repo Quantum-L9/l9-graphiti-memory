@@ -607,3 +607,39 @@ def test_every_workflow_running_release_validation_checks_out_full_history() -> 
             assert depth == 0, f"{path.name}:{name} must check out with fetch-depth: 0 (ADR-101)"
             checked.append(f"{path.name}:{name}")
     assert checked, "no workflow runs scripts/validate_release.sh"
+
+
+def test_every_workflow_running_release_validation_syncs_the_ci_extras() -> None:
+    """A job that validates in the `ci` profile must install what CI installs.
+
+    publish.yml synced without the `zep` extra, so the Zep shadow-target tests
+    skipped with a reason the allowlist admits only in the `local` profile, and
+    V-001 failed the v3.0.0 publish run. Repo.mk's UV_SYNC_EXTRAS is the list
+    CI's validate job uses; every job that runs release validation syncs it.
+    """
+    import yaml
+
+    repo_mk = (REPO_ROOT / "Repo.mk").read_text()
+    match = re.search(r"^UV_SYNC_EXTRAS := (.+)$", repo_mk, re.MULTILINE)
+    assert match, "Repo.mk no longer declares UV_SYNC_EXTRAS"
+    expected = set(re.findall(r"--extra (\S+)", match.group(1)))
+    assert "zep" in expected
+
+    checked = []
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        doc = yaml.safe_load(path.read_text())
+        for name, job in (doc.get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            if not any("validate_release.sh" in str(step.get("run", "")) for step in steps):
+                continue
+            syncs = [
+                str(step.get("run", "")) for step in steps if "uv sync" in str(step.get("run", ""))
+            ]
+            assert syncs, f"{path.name}:{name} runs release validation without a uv sync step"
+            extras = set(re.findall(r"--extra (\S+)", " ".join(syncs)))
+            assert extras >= expected, (
+                f"{path.name}:{name} syncs {sorted(extras)} but release validation "
+                f"needs {sorted(expected)} (Repo.mk UV_SYNC_EXTRAS)"
+            )
+            checked.append(f"{path.name}:{name}")
+    assert checked, "no workflow runs scripts/validate_release.sh"

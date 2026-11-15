@@ -173,6 +173,13 @@ def test_store_health_carries_a_reason_code_and_logs_redacted(
 # -- the public probe bodies --------------------------------------------------
 
 
+# The sentinel record count. Twelve digits, so it cannot occur by chance in the
+# body's own `checked_at` timestamp, whose longest digit run is the six-digit
+# microsecond field: a four-digit sentinel did (".424427"), and failed CI on an
+# unrelated change.
+RECORD_COUNT = 918273645519
+
+
 class _LeakyStore(InMemoryRecordStore):
     """A store whose health dictionary carries everything a public body must not."""
 
@@ -184,7 +191,7 @@ class _LeakyStore(InMemoryRecordStore):
         return {
             "name": "postgres",
             "healthy": self._healthy and self.initialized,
-            "records": 4242,
+            "records": RECORD_COUNT,
             "path": "/var/lib/secret-path",
             "error": f"postgresql://{USER}:LeakPw@{HOST}:6543/{DB}",
             "reason": "Not A Code: password=LeakPw",
@@ -211,7 +218,7 @@ def _keys(value: object) -> set[str]:
 
 
 FORBIDDEN_KEYS = {"records", "error", "path", "outbox_backlog", "tool_count", "tools"}
-LEAKS = ("LeakPw", HOST, USER, DB, "4242", "secret-path", "Not A Code")
+LEAKS = ("LeakPw", HOST, USER, DB, str(RECORD_COUNT), "secret-path", "Not A Code")
 
 
 @pytest.mark.parametrize("healthy", [True, False], ids=["healthy", "store-down"])

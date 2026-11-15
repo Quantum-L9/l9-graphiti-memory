@@ -79,8 +79,12 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.13"
+      # The same extras CI's validate job and Repo.mk sync. Release validation
+      # runs in the `ci` suite profile here, where a test skipped for a missing
+      # extra is not an allowed skip (ADR-101): without `zep` the eleven Zep
+      # shadow-target tests skip and V-001 fails the release.
       - name: Sync locked environment
-        run: uv sync --frozen --no-install-project --no-build --extra dev --extra server --extra postgres --extra active
+        run: uv sync --frozen --no-install-project --no-build --extra dev --extra server --extra postgres --extra active --extra zep
       - name: Put uv venv on PATH
         run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Expose src on PYTHONPATH
