@@ -189,6 +189,7 @@ Read `MIGRATION.md` "Upgrading from 2.6.0 to 3.0.0". In summary:
 - `[project]` dependencies unchanged since `v2.6.0`; the `server` extra gains `cryptography>=50.0,<51` and `PyJWT>=2.13,<3` (#113, #122), and the `dev` extra moves to `pytest-asyncio>=1.3,<2` (#122)
 - New: container base images (digest-pinned) and `l9-ci-core` `container-release@89c9bc4` (#101)
 - Known vulnerabilities cleared in `uv.lock`: cryptography 46.0.7 → 50.0.2 (constraint `>=50.0,<51`), certifi → 2026.10.23, pytest 8.4.2 → 9.0.3 with pytest-asyncio 1.3.0 (#122)
+- Phase 6 operator pack `tools/phase6/requirements.txt` pins moved to the `uv.lock` versions: cryptography 46.0.4 → 50.0.2, PyJWT 2.13.0 → 2.15.0 (the file ships in no wheel, sdist or image)
 
 ## Pending before the 3.0.0 tag
 
