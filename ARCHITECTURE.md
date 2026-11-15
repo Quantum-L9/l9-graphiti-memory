@@ -6,7 +6,7 @@ layer: repository
 owner: memory-control-plane
 status: active
 version: 2.2.0
-updated: 2026-10-14
+updated: 2026-11-14
 /L9_META -->
 
 # Architecture
@@ -45,7 +45,7 @@ optional, separately qualified capabilities (ADR-097).
 
 Open before 3.0.0 is live: the protocol suite and receipt shapes on PostgreSQL (ADR-082;
 cross-process sharing on PostgreSQL is proven by `tests/integration/test_remote_mcp_postgres_multiprocess.py`), the production tenant path exercised against a deployed service (the OAuth resource server is on `main` and its live PKCE receipt passed against a local server, issue #108), C1
-deployment evidence, consumer adoption, and release and service admission (the classification below is settled).
+deployment evidence, consumer adoption, and release and service admission (the classification below is settled). The remaining-proof items RP-001 to RP-009 are classified for the 3.0.0 release scope in `docs/REMAINING_PRODUCTION_PROOF.md`. That classification is proposed for the decision owner's acceptance; its open items are residual risk of the release, not proofs.
 
 The ProductKind is still `dependency`. Under the admitted exception
 `l9.product-kind-exception/memory-hosted-service@1` (`.github` v3.21.0;
@@ -192,7 +192,7 @@ The Neo4j adapter serves bounded traversal, neighborhood, and shortest-path disc
 
 Graph analytics (ADR-089) run in GDS stream mode only over an ephemeral catalog graph projected from the authorized, temporally valid scope and dropped in `finally`; nothing is written back. Centrality, communities, FastRP embeddings, and structural similarity are deterministic (fixed seeds, single-threaded); link prediction is alpha, feature-gated, scored over in-scope common neighbours, and never materialized.
 
-Consumers reach graph intelligence through `MemorySDK.graph` and the typed `memory.graph.*` MCP tools (ADR-090); `memory.graph.capabilities` and the `/readyz` `graph` section report backend health, served capabilities, and algorithm gates as separate dimensions, and `observability.graph_metrics` counts operations, latency, cardinality, scope denials, rehydration drops, provider failures, partial receipts, and GDS cleanup failures without recording content. See `docs/graph-intelligence/USAGE.md`.
+Consumers reach graph intelligence through `MemorySDK.graph` and the typed `memory.graph.*` MCP tools (ADR-090); `memory.graph.capabilities` reports backend health, served capabilities, and algorithm gates as separate dimensions (the unauthenticated `/readyz` `graph` section carries only `enabled`, `healthy`, `required` and `ready`, `docs/REMOTE_MCP_CONTRACT.md` §1a), and `observability.graph_metrics` counts operations, latency, cardinality, scope denials, rehydration drops, provider failures, partial receipts, and GDS cleanup failures without recording content. See `docs/graph-intelligence/USAGE.md`.
 
 ## Projection erasure
 
