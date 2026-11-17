@@ -184,11 +184,21 @@ writes them.
 
 ## Rollback Conditions
 
-Remove `@l9-repositories` from every grant in operator data and redeploy. The
-principal then holds its explicit list only. If the code must go, the same
-data change comes first, then a revert of `derived_grants.py` and its callers.
-A grant still naming the token after the code is reverted is refused at
-startup as an unknown namespace pattern. It is not silently granted.
+Replace `@l9-repositories` in every grant in operator data with the expanded
+explicit namespace list (read: every projected member; write, promote and
+maintain: the `current` members), then redeploy. The principal keeps the same
+effective access and no longer depends on the projection. If the code must go,
+or the service must roll back to a release older than this ADR, that same data
+change comes first, then the revert or rollback.
+
+Startup refusal is not a rollback or compatibility signal. A release without
+this ADR, including a revert of `derived_grants.py` and its callers, has no
+token validator: the grant models accept `@l9-repositories` as an ordinary
+string and `NamespacePolicy` matches it with `fnmatchcase` as a literal pattern.
+Such a server starts normally and denies the principal every repository the
+token was meant to reach. It is never silently granted, but the loss of access
+is silent too, so the expanded lists must be in place before the older code
+runs. RUNBOOK §OAuth grants prints the expanded lists.
 
 ## Supersedes / Superseded By
 

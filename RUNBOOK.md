@@ -335,8 +335,11 @@ To move a subject off a hand-typed list:
                   "promote_namespaces": ["@l9-repositories", "<extra>"]}}
    ```
 
-2. Redeploy a release that contains ADR-107. A release without it refuses
-   `@l9-repositories` at startup as an unknown namespace pattern.
+2. Redeploy a release that contains ADR-107. Do not rely on startup to catch
+   a release without it: an older release accepts `@l9-repositories` as an
+   ordinary namespace pattern, starts normally, matches it literally against
+   no real namespace, and denies the subject every repository the token was
+   meant to reach.
 
 Registering a repository in `Quantum-L9/.github` reaches that subject only
 after the projection is regenerated and released. Regenerate with
@@ -345,6 +348,17 @@ after the projection is regenerated and released. Regenerate with
 
 If the projection is missing or stale, a server whose grants name the token
 does not start. The rollback is to put the explicit list back.
+
+**[operator] Before rolling back to a release older than ADR-107**, replace
+`@l9-repositories` in every grant with the expanded explicit namespace list,
+then roll back. A pre-ADR-107 release raises no error for the token (see step 2
+above): repository access is lost silently, so startup refusal is not a
+rollback or compatibility signal. Print the lists the current release expands
+the token to, from a checkout of that release:
+
+```bash
+PYTHONPATH=src python -c 'from l9_graphite_memory.authz.derived_grants import expand_namespace_grants as e, L9_REPOSITORIES_TOKEN as t; print("read:", list(e([t], scope="read"))); print("write/promote/maintain:", list(e([t], scope="write")))'
+```
 
 **[not run on C1]** Auth0 tenant settings the door depends on, each confirmed
 by the live PKCE receipt on issue #108 (2026-11-13T19:25:56Z, `receipt_sha256`
