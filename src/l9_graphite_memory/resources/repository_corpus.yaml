@@ -8,19 +8,23 @@ authority:
 projection:
   view_ref: l9.repository-view/memory-namespace-l9@1
   source_repository: Quantum-L9/.github
-  source_revision: 9b27869dd893fcd28f76f99c9184a90435542c76
+  source_revision: dd780b957b301acf5443013708105b7a76e3aa7b
   sources:
     repository_registry:
       artifact_ref: l9.repository-registry/global@1
-      digest: sha256:d940346433309a0b51dcc921a290bd19b57ddb4b9c4d17cbb3a8bfc7be90a686
+      digest: sha256:ef4a8d2a57fd12b9261582e977c27a074639a490b5e57e134f608493f67a09e8
     repository_classes:
       artifact_ref: l9.repository-classes/global@1
       digest: sha256:1ba62a3e03423a35a55fd08dcc53bd8ce377d5c2406da32cc741ee7a385b7cdd
+  namespace_aliases:
+    artifact_ref: l9.memory/repository-corpus-binding@1
+    digest: sha256:85837111c5ec71666c372b851619d59543d64de67fe6b6e279c8ff5f05e74eca
 namespace:
   logical: l9
 repository_class_ref: l9.repository-class/l9@1
 repositories:
 - id: cursor-governance
+  namespace: cursor-governance
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -28,6 +32,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: dot-github
+  namespace: quantum-l9-github
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -35,6 +40,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: igorbot
+  namespace: igorbot
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -42,6 +48,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-assurance
+  namespace: l9-assurance
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -49,6 +56,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-ci-core
+  namespace: l9-ci-core
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -56,6 +64,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-ci-debt-intelligence
+  namespace: l9-ci-debt-intelligence
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -63,6 +72,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-ci-debt-lsp
+  namespace: l9-ci-debt-lsp
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -70,6 +80,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-ci-debt-resolver
+  namespace: l9-ci-debt-resolver
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -77,6 +88,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-ci-sdk
+  namespace: l9-ci-sdk
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -84,6 +96,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-codegen
+  namespace: l9-codegen
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -91,13 +104,23 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-cognitive-runtime
+  namespace: l9-cognitive-runtime
   coordinate:
     provider: github
     organization: Quantum-L9
     repository: l9-cognitive-runtime
   lifecycle: current
   class_ref: l9.repository-class/l9@1
+- id: l9-conformance
+  namespace: l9-conformance
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: l9-conformance
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
 - id: l9-constellation-ingest
+  namespace: l9-constellation-ingest
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -105,6 +128,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-constellation-topology
+  namespace: l9-constellation-topology
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -112,6 +136,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-dependency-template
+  namespace: l9-dependency-template
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -119,6 +144,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-deploy
+  namespace: l9-deploy
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -126,6 +152,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-devpack-compiler
+  namespace: l9-devpack-compiler
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -133,6 +160,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-goose
+  namespace: l9-goose
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -140,6 +168,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-graphiti-memory
+  namespace: l9-graphiti-memory
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -147,6 +176,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-harness
+  namespace: l9-harness
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -154,6 +184,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-meta-injector
+  namespace: l9-meta-injector
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -161,6 +192,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-node-chain-of-search
+  namespace: l9-node-chain-of-search
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -168,6 +200,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-node-template
+  namespace: l9-node-template
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -175,6 +208,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-observability-core
+  namespace: l9-observability-core
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -182,6 +216,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-ops-mcp
+  namespace: l9-ops-mcp
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -189,6 +224,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-original-repo
+  namespace: l9-original-repo
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -196,6 +232,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-pr-repair
+  namespace: pr-repair
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -203,6 +240,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-prompt-generator
+  namespace: l9-prompt-generator
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -210,6 +248,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-repo-template
+  namespace: l9-repo-template
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -217,13 +256,23 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-semantic-compiler-engine
+  namespace: l9-semantic-compiler-engine
   coordinate:
     provider: github
     organization: Quantum-L9
     repository: l9-semantic-compiler-engine
   lifecycle: current
   class_ref: l9.repository-class/l9@1
+- id: l9-state
+  namespace: l9-state
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: l9-state
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
 - id: l9-wip
+  namespace: l9-wip
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -231,6 +280,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: seo-bot
+  namespace: seo-bot
   coordinate:
     provider: github
     organization: Quantum-L9
@@ -238,6 +288,7 @@ repositories:
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: website-bot
+  namespace: website-bot
   coordinate:
     provider: github
     organization: Quantum-L9
