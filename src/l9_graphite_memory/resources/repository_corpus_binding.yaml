@@ -85,6 +85,14 @@ namespace_binding:
     visibility_class: project_group
     project_group: l9
     namespace: project-group/l9
+  # Memory-owned per-repository namespace address (ADR-107). A member's
+  # namespace is its registry id unless listed here. These entries preserve
+  # namespaces already written before the registry ids were folded. They are
+  # addresses, not membership: they add and remove no repository. The projector
+  # digests this table into the corpus; the loader refuses a disagreement.
+  repository_aliases:
+    dot-github: quantum-l9-github
+    l9-pr-repair: pr-repair
   rules:
     l9_member_must_use_runtime_namespace: true
     nonmember_may_not_use_runtime_namespace: true

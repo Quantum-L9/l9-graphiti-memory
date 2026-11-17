@@ -43,8 +43,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, ValidationInfo, field_validator
 
+from l9_graphite_memory.authz.derived_grants import expand_grant_field
 from l9_graphite_memory.authz.signed_assertion import decode_json_object
 from l9_graphite_memory.contracts import MemoryPrincipal
 from l9_graphite_memory.contracts.identity import (
@@ -536,6 +537,14 @@ class OAuthSubjectGrant(BaseModel):
     write_namespaces: tuple[str, ...] = ()
     promote_namespaces: tuple[str, ...] = ()
     is_admin: bool = False
+
+    @field_validator("read_namespaces", "write_namespaces", "promote_namespaces", mode="after")
+    @classmethod
+    def _expand_derived_grants(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # ADR-107: `@l9-repositories` expands here, once, at grant load.
+        return expand_grant_field(str(info.field_name), value)
 
 
 def subject_grants_from_config(raw: Mapping[str, Any]) -> dict[str, OAuthSubjectGrant]:

@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
@@ -27,6 +29,9 @@ BINDING_RESOURCE = "repository_corpus_binding.yaml"
 EXPECTED_CORPUS_SCHEMA = "l9.projection.memory-repository-corpus/v1"
 EXPECTED_RECEIPT_SCHEMA = "l9.projection-receipt/v1"
 EXPECTED_BINDING_SCHEMA = "l9.memory.repository-corpus-binding/v1"
+#: A per-repository namespace address (ADR-107): lowercase, no path separator.
+_NAMESPACE_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,199}\Z")
+_FORBIDDEN_NAMESPACES = frozenset({"main", "default", "test"})
 
 
 class RepositoryCorpusError(L9MemoryError):
@@ -50,6 +55,9 @@ class RepositoryMember:
     coordinate: RepositoryCoordinate
     lifecycle: str
     class_ref: str
+    #: The memory namespace this repository writes to: its registry id unless
+    #: the binding's alias table maps it (ADR-107).
+    namespace: str = ""
 
     @property
     def current(self) -> bool:
@@ -70,10 +78,16 @@ class RepositoryCorpus:
     def current_members(self) -> tuple[RepositoryMember, ...]:
         return tuple(member for member in self.members if member.current)
 
+    def namespaces(self, *, current_only: bool) -> tuple[str, ...]:
+        """Sorted member namespaces; ``current_only`` selects write eligibility."""
+
+        members = self.current_members() if current_only else self.members
+        return tuple(sorted(member.namespace for member in members))
+
     def resolve(self, value: str) -> RepositoryMember | None:
         normalized = normalize_repository_coordinate(value)
         for member in self.members:
-            if value == member.id:
+            if value in (member.id, member.namespace):
                 return member
             if normalized == member.coordinate.canonical:
                 return member
@@ -147,12 +161,23 @@ class RepositoryCorpus:
             "namespace_binding.runtime",
         )
         runtime_namespace = _required_string(runtime_binding, "namespace")
+        aliases = repository_namespace_aliases(binding_document)
+        recorded_aliases = projection.get("namespace_aliases")
+        if recorded_aliases is not None:
+            recorded_digest = _mapping(recorded_aliases, "projection.namespace_aliases").get(
+                "digest"
+            )
+            if recorded_digest != namespace_alias_digest(aliases):
+                raise RepositoryCorpusError(
+                    "projection was generated from a different namespace alias table"
+                )
         raw_members = corpus_document.get("repositories")
         if not isinstance(raw_members, list):
             raise RepositoryCorpusError("repositories must be a list")
         members: list[RepositoryMember] = []
         ids: set[str] = set()
         coordinates: set[str] = set()
+        namespaces: set[str] = set()
         for raw_member in raw_members:
             member_map = _mapping(raw_member, "repository")
             member_id = _required_string(member_map, "id")
@@ -176,16 +201,35 @@ class RepositoryCorpus:
                 raise RepositoryCorpusError(
                     f"duplicate repository coordinate: {coordinate.canonical}"
                 )
+            member_namespace = aliases.get(member_id, member_id)
+            recorded_namespace = member_map.get("namespace")
+            if recorded_namespace is not None and recorded_namespace != member_namespace:
+                raise RepositoryCorpusError(
+                    f"{member_id} records namespace {recorded_namespace!r}, but the "
+                    f"binding's alias table resolves it to {member_namespace!r}"
+                )
+            _require_namespace(member_namespace, member_id)
+            if member_namespace in namespaces:
+                raise RepositoryCorpusError(f"duplicate repository namespace: {member_namespace}")
             ids.add(member_id)
             coordinates.add(coordinate.canonical)
+            namespaces.add(member_namespace)
             members.append(
                 RepositoryMember(
                     id=member_id,
                     coordinate=coordinate,
                     lifecycle=lifecycle,
                     class_ref=class_ref,
+                    namespace=member_namespace,
                 )
             )
+        # An alias target that is another member's registry id would give one
+        # namespace two meanings across a re-projection; refuse it now.
+        for source, target in aliases.items():
+            if target in ids and target != source:
+                raise RepositoryCorpusError(
+                    f"namespace alias {source} -> {target} collides with registry id {target}"
+                )
         return cls(
             artifact_id=_required_string(corpus_document, "artifact_id"),
             projection_view_ref=actual_view_ref,
@@ -195,6 +239,45 @@ class RepositoryCorpus:
             runtime_namespace=runtime_namespace,
             required_class_ref=required_class_ref,
             members=tuple(members),
+        )
+
+
+def repository_namespace_aliases(binding_document: Mapping[str, Any]) -> dict[str, str]:
+    """The memory-owned registry-id -> namespace alias table (ADR-107)."""
+
+    namespace_binding = _mapping(binding_document.get("namespace_binding"), "namespace_binding")
+    raw = namespace_binding.get("repository_aliases")
+    if raw is None:
+        return {}
+    table = _mapping(raw, "namespace_binding.repository_aliases")
+    aliases: dict[str, str] = {}
+    targets: set[str] = set()
+    for source, target in table.items():
+        if not isinstance(source, str) or not source:
+            raise RepositoryCorpusError("namespace alias sources must be non-empty registry ids")
+        if not isinstance(target, str):
+            raise RepositoryCorpusError(f"namespace alias for {source} must be a string")
+        _require_namespace(target, source)
+        if target == source:
+            raise RepositoryCorpusError(f"namespace alias for {source} maps it to itself")
+        if target in targets:
+            raise RepositoryCorpusError(f"two registry ids alias to namespace {target}")
+        targets.add(target)
+        aliases[source] = target
+    return aliases
+
+
+def namespace_alias_digest(aliases: Mapping[str, str]) -> str:
+    """Digest of the alias table; the projector records the same value."""
+
+    material = json.dumps(dict(aliases), sort_keys=True, separators=(",", ":"))
+    return f"sha256:{hashlib.sha256(material.encode('utf-8')).hexdigest()}"
+
+
+def _require_namespace(namespace: str, member_id: str) -> None:
+    if _NAMESPACE_RE.fullmatch(namespace) is None or namespace in _FORBIDDEN_NAMESPACES:
+        raise RepositoryCorpusError(
+            f"{member_id} resolves to an unusable memory namespace: {namespace!r}"
         )
 
 
