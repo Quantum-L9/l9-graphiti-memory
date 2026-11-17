@@ -125,3 +125,29 @@ def test_a_retired_member_with_hints_only_is_dropped_without_failing() -> None:
     repos = _generator().build(corpus, extras)["repos"]
     assert "cursor-governance" not in repos
     assert "seo-bot" in repos
+
+
+def test_the_refresh_job_regenerates_detects_and_stages_both_mirrors() -> None:
+    """The mirror header carries the corpus source_revision, so every automated
+    corpus refresh must regenerate and commit the mirrors with it."""
+
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "l9-repository-corpus-projection.yml").read_text()
+    )
+    steps = workflow["jobs"]["refresh"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    generate = next(
+        index
+        for index, run in enumerate(runs)
+        if "generate_group_registry.py" in run and "--check" not in run
+    )
+    detect = next(index for index, step in enumerate(steps) if step.get("id") == "diff")
+    stage = next(index for index, step in enumerate(steps) if step.get("id") == "branch")
+    corpus = next(
+        index for index, run in enumerate(runs) if "project_l9_repository_corpus.py" in run
+    )
+    assert corpus < generate < detect < stage
+    for mirror in _generator().MIRRORS:
+        relative = mirror.relative_to(REPO_ROOT).as_posix()
+        assert relative in runs[detect], f"refresh change detection ignores {relative}"
+        assert relative in runs[stage], f"refresh does not stage {relative}"
