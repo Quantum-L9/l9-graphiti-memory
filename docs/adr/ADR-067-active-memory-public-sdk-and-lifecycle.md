@@ -70,6 +70,10 @@ Enforced invariants:
 - Heartbeat renewal runs as one supervised background `asyncio.Task`
   per session. Any exception it raises is captured via
   `background_exception()` rather than being silently dropped.
+- Heartbeats are serialized per session: one renewal, with any
+  resynchronization or re-registration it triggers, completes before the
+  next begins, whoever calls it. A later heartbeat renews the lease the
+  earlier re-registration issued instead of re-registering a second time.
 - A lease rejected as expired (`LeaseExpiredError`) triggers
   re-registration with a freshly generated `instance_id`; the
   `agent_id` remains stable across the restart.
