@@ -1,0 +1,85 @@
+# Memory-owned, hand-maintained input to tools/authority/generate_group_registry.py (ADR-107).
+#
+# Both group_registry.yaml mirrors are GENERATED from the receipt-verified
+# repository corpus projection plus this file. Edit this file, then run
+#   PYTHONPATH=src python tools/authority/generate_group_registry.py
+# Never edit a generated group_registry.yaml by hand.
+#
+# `registry` holds the non-repository settings, copied verbatim.
+# `repos` holds (a) extra hints merged into a projected repository's entry and
+# (b) whole entries for repositories the projection does not carry yet. A
+# repository registered in Quantum-L9/.github and re-projected needs no entry
+# here. Every entry is an address only; none grants anything (ADR-006, ADR-083).
+registry:
+  schema_version: 3
+  workspace_group: l9-workspace
+  forbidden_groups: [main, default, '', test]
+  resolution:
+    order: [explicit, environment, git_remote, path_hint]
+    on_failure: abort_write_allow_readonly
+repos:
+  l9-graphiti-memory:
+    remote_patterns: ['*/l9-graphiti-memory*', '*/L9-Graphite-Memory*']
+    path_hints: [l9-graphiti-memory, L9-Graphite-Memory]
+  cursor-governance:
+    remote_patterns: ['*/Cursor-Governance*']
+    path_hints: [Cursor-Governance, GlobalCommands]
+    integrates_with: [l9-graphiti-memory]
+  cognitive-engine-graphs:
+    github: Quantum-L9/Cognitive.Engine.Graphs
+    remote_patterns: ['*/Cognitive.Engine.Graphs*', '*/cognitive-engine-graphs*']
+    path_hints: [Cognitive.Engine.Graphs, cognitive-engine-graphs, CEG]
+    integrates_with: [l9-graphiti-memory]
+  l9-node-template:
+    remote_patterns: ['*/L9-Node-Template*']
+    path_hints: [L9-Node-Template]
+  constellation-gate:
+    github: Quantum-L9/Constellation.Gate
+    remote_patterns: ['*/Quantum-L9/Constellation.Gate', '*/Quantum-L9/Constellation.Gate.git', '*:Quantum-L9/Constellation.Gate', '*:Quantum-L9/Constellation.Gate.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  enrichment-inference-engine:
+    github: Quantum-L9/Enrichment.Inference.Engine
+    remote_patterns: ['*/Quantum-L9/Enrichment.Inference.Engine', '*/Quantum-L9/Enrichment.Inference.Engine.git', '*:Quantum-L9/Enrichment.Inference.Engine', '*:Quantum-L9/Enrichment.Inference.Engine.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  gate-sdk:
+    github: Quantum-L9/Gate_SDK
+    remote_patterns: ['*/Quantum-L9/Gate_SDK', '*/Quantum-L9/Gate_SDK.git', '*:Quantum-L9/Gate_SDK', '*:Quantum-L9/Gate_SDK.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  ideaos:
+    github: Quantum-L9/IdeaOS
+    remote_patterns: ['*/Quantum-L9/IdeaOS', '*/Quantum-L9/IdeaOS.git', '*:Quantum-L9/IdeaOS', '*:Quantum-L9/IdeaOS.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  splitwisely-ai:
+    github: Quantum-L9/SplitWisely.ai
+    remote_patterns: ['*/Quantum-L9/SplitWisely.ai', '*/Quantum-L9/SplitWisely.ai.git', '*:Quantum-L9/SplitWisely.ai', '*:Quantum-L9/SplitWisely.ai.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  l9-campaign-execution:
+    github: Quantum-L9/l9-campaign-execution
+    remote_patterns: ['*/Quantum-L9/l9-campaign-execution', '*/Quantum-L9/l9-campaign-execution.git', '*:Quantum-L9/l9-campaign-execution', '*:Quantum-L9/l9-campaign-execution.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  l9-learning-foundry:
+    github: Quantum-L9/l9-learning-foundry
+    remote_patterns: ['*/Quantum-L9/l9-learning-foundry', '*/Quantum-L9/l9-learning-foundry.git', '*:Quantum-L9/l9-learning-foundry', '*:Quantum-L9/l9-learning-foundry.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  l9-revops:
+    github: Quantum-L9/l9-revops
+    remote_patterns: ['*/Quantum-L9/l9-revops', '*/Quantum-L9/l9-revops.git', '*:Quantum-L9/l9-revops', '*:Quantum-L9/l9-revops.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  l9-state:
+    github: Quantum-L9/l9-state
+    remote_patterns: ['*/Quantum-L9/l9-state', '*/Quantum-L9/l9-state.git', '*:Quantum-L9/l9-state', '*:Quantum-L9/l9-state.git']
+    path_hints: []
+    integrates_with: [cursor-governance]
+  ib-odoo-19:
+    github: cryptoxdog/IB-Odoo_19
+    remote_patterns: ['*/cryptoxdog/IB-Odoo_19', '*/cryptoxdog/IB-Odoo_19.git', '*:cryptoxdog/IB-Odoo_19', '*:cryptoxdog/IB-Odoo_19.git']
+    path_hints: []
+    integrates_with: [cursor-governance]

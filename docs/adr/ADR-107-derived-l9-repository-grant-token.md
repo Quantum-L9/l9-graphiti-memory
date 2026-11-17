@@ -78,11 +78,12 @@ projected set by name.
    generated, byte-identical, by `tools/authority/generate_group_registry.py`.
    - Each current or superseded corpus member gets an entry under its
      namespace. Its `remote_patterns` are the four exact forms of its
-     coordinate, and its `path_hints` are its repository name and id. Names
-     starting with `.` get no path hint, because the resolver matches path
-     hints as substrings.
+     coordinate. It gets no generated `path_hints`: the resolver matches path
+     hints as substrings, so a bare directory name is not evidence of identity
+     (the RECON-0 contract of 2026-10-12).
    - The memory-owned extras file `config/group_registry_extras.yaml` merges
-     in today's hand-written hints and the repositories not yet projected.
+     in today's hand-written hints, path hints included, and the repositories
+     not yet projected. It cannot override a projected `github` coordinate.
    - Hints still grant nothing (ADR-083 decision 2).
 7. **Registration alone still grants nothing.** A principal reaches a newly
    registered repository only if its operator-written grant already names

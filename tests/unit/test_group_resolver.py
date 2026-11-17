@@ -136,7 +136,10 @@ PRE_RECON_NAMESPACES = {
     "l9-graphiti-memory": "Quantum-L9/l9-graphiti-memory",
     "cursor-governance": "Quantum-L9/Cursor-Governance",
     "cognitive-engine-graphs": "Quantum-L9/Cognitive.Engine.Graphs",
-    "l9-node-template": "Quantum-L9/L9-Node-Template",
+    # The coordinate now comes from the Quantum-L9/.github registry projection
+    # (ADR-107); the slug is unchanged and the historical spelling still
+    # resolves through the extras remote pattern "*/L9-Node-Template*".
+    "l9-node-template": "Quantum-L9/l9-node-template",
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
