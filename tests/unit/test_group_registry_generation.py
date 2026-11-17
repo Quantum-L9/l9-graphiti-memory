@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import importlib.util
 from pathlib import Path
@@ -89,3 +90,38 @@ def test_hand_written_hints_survive_generation() -> None:
     assert "GlobalCommands" in repos["cursor-governance"]["path_hints"]
     assert repos["cognitive-engine-graphs"]["path_hints"][-1] == "CEG"
     assert repos["ib-odoo-19"]["github"] == "cryptoxdog/IB-Odoo_19"
+
+
+def _with_retired(namespace: str, github: str) -> Any:
+    """The committed corpus with *namespace* as a retired member at *github*."""
+
+    corpus = load_repository_corpus()
+    template = corpus.members[0]
+    owner, name = github.split("/", 1)
+    retired = dataclasses.replace(
+        template,
+        id=namespace,
+        namespace=namespace,
+        lifecycle="retired",
+        coordinate=dataclasses.replace(template.coordinate, organization=owner, repository=name),
+    )
+    others = tuple(member for member in corpus.members if member.namespace != namespace)
+    return dataclasses.replace(corpus, members=(*others, retired))
+
+
+def test_a_retired_member_with_a_full_extras_entry_is_not_reregistered() -> None:
+    extras = _extras()
+    entry = extras["repos"]["cognitive-engine-graphs"]
+    assert entry["github"] and entry["remote_patterns"]
+    corpus = _with_retired("cognitive-engine-graphs", entry["github"])
+    repos = _generator().build(corpus, extras)["repos"]
+    assert "cognitive-engine-graphs" not in repos
+
+
+def test_a_retired_member_with_hints_only_is_dropped_without_failing() -> None:
+    extras = _extras()
+    assert "github" not in extras["repos"]["cursor-governance"]
+    corpus = _with_retired("cursor-governance", "Quantum-L9/Cursor-Governance")
+    repos = _generator().build(corpus, extras)["repos"]
+    assert "cursor-governance" not in repos
+    assert "seo-bot" in repos

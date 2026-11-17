@@ -12,7 +12,8 @@ Each current or superseded member of the receipt-verified corpus becomes one
 
 `config/group_registry_extras.yaml` then adds hand-maintained hints to those
 entries and whole entries for repositories the projection does not yet carry.
-Retired members get no entry.
+Retired members get no entry, and their extras are dropped: retirement in the
+registry removes the registration, whatever the extras still say.
 
 Hints are addresses. They grant nothing (ADR-006, ADR-083).
 
@@ -99,8 +100,10 @@ def build(corpus: RepositoryCorpus, extras: Mapping[str, Any]) -> dict[str, Any]
     if missing:
         raise GenerationError(f"extras registry is missing {missing}")
     repos: dict[str, dict[str, Any]] = {}
+    retired: set[str] = set()
     for member in sorted(corpus.members, key=lambda item: item.namespace):
         if member.lifecycle == "retired":
+            retired.add(member.namespace)
             continue
         repos[member.namespace] = _projected_entry(member)
     for slug, raw in raw_repos.items():
@@ -109,6 +112,11 @@ def build(corpus: RepositoryCorpus, extras: Mapping[str, Any]) -> dict[str, Any]
         unknown = sorted(set(raw) - ENTRY_KEYS)
         if unknown:
             raise GenerationError(f"extras entry {slug} has unknown keys {unknown}")
+        if slug in retired:
+            # The registry retired this repository. Its extras are stale
+            # hints, not an unprojected repository: dropping them is what
+            # makes retirement remove the registration.
+            continue
         projected = repos.get(slug)
         if projected is None:
             if not isinstance(raw.get("github"), str) or not raw.get("github"):
