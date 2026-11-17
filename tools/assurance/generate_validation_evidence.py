@@ -213,8 +213,10 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # /healthz and /readyz bodies).
         # Re-pinned 147 -> 148 for ADR-107: authz/derived_grants.py (the one
         # expansion of the @l9-repositories grant token).
-        "148 production files pass",
-        r"PASS: 148 production Python files",
+        # Re-pinned 148 -> 149 for ADR-108: authz/hook_principal.py (the
+        # envelope-bound hook principal).
+        "149 production files pass",
+        r"PASS: 149 production Python files",
     ),
     CheckSpec(
         "V-012",
