@@ -315,6 +315,37 @@ A subject or client id is an account identifier, not a secret, but it is still
 kept out of this repository. Changing grants or actors is an Infisical change
 followed by a redeploy, not a release.
 
+**[operator] Repository grants follow the organization registry (ADR-107).** A
+subject's namespace list may name `@l9-repositories` instead of listing
+repositories by hand. The server expands it at startup from the
+receipt-verified projection of `Quantum-L9/.github`:
+
+- write and promote reach `current` repositories;
+- read reaches all of them.
+
+To move a subject off a hand-typed list:
+
+1. In Infisical `prod`, edit `L9_MEMORY_OAUTH_GRANTS_JSON`. Replace the
+   subject's lists with the token followed by any namespace the projection
+   does not carry. Shape only, not real ids:
+
+   ```json
+   {"<subject>": {"read_namespaces": ["@l9-repositories", "<extra>"],
+                  "write_namespaces": ["@l9-repositories", "<extra>"],
+                  "promote_namespaces": ["@l9-repositories", "<extra>"]}}
+   ```
+
+2. Redeploy a release that contains ADR-107. A release without it refuses
+   `@l9-repositories` at startup as an unknown namespace pattern.
+
+Registering a repository in `Quantum-L9/.github` reaches that subject only
+after the projection is regenerated and released. Regenerate with
+`tools/authority/project_l9_repository_corpus.py`, then
+`PYTHONPATH=src python tools/authority/generate_group_registry.py`.
+
+If the projection is missing or stale, a server whose grants name the token
+does not start. The rollback is to put the explicit list back.
+
 **[not run on C1]** Auth0 tenant settings the door depends on, each confirmed
 by the live PKCE receipt on issue #108 (2026-11-13T19:25:56Z, `receipt_sha256`
 `sha256:8e0eeb4ed9cb8853b71e448cc38b0ea0fd801372eddc04b2d3f39e6f671b02ad`):

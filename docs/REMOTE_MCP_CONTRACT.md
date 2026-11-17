@@ -205,8 +205,33 @@ Server-side only:
 | Variable | Content |
 |---|---|
 | `L9_MEMORY_HTTP_OAUTH_ISSUER` | The issuer URL, `https`, exactly as in the `iss` claim. No default. Missing or not `https` ⇒ the server refuses to start. |
-| `L9_MEMORY_OAUTH_GRANTS_JSON` | `{subject: {roles, read_namespaces, write_namespaces, promote_namespaces}}`, keyed by the token `sub`. Required; `{}` grants nobody. `is_admin` ⇒ the server refuses to start. |
+| `L9_MEMORY_OAUTH_GRANTS_JSON` | `{subject: {roles, read_namespaces, write_namespaces, promote_namespaces}}`, keyed by the token `sub`. Required; `{}` grants nobody. `is_admin` ⇒ the server refuses to start. Any namespace list may hold the derived token `@l9-repositories` (ADR-107). |
 | `L9_MEMORY_OAUTH_ACTORS_JSON` | `{subject: {client_id: {actor_ref, surface_ref?}}}`: the actor the operator binds to one verified (`sub`, `azp`/`client_id`) pair, as `l9.actor-registry/global@1#<id>` and optionally `l9.surface-registry/global@1#<id>`. Optional; absent or `{}` binds nobody. A malformed binding, an actor equal to the client or the subject, or an `@clients` subject ⇒ the server refuses to start. |
+
+Derived repository grant (ADR-107):
+
+- **The token.** `@l9-repositories` names every L9 repository that
+  `Quantum-L9/.github` registers, as projected into the package
+  (`resources/repository_corpus.yaml`, verified by its receipt).
+- **Expansion.** The token expands once, when the grant is loaded, to the
+  repositories' memory namespaces.
+  - In `write_namespaces` and `promote_namespaces` it reaches only `current`
+    repositories.
+  - In `read_namespaces` it reaches every lifecycle.
+  - Explicit entries beside it are kept, for example
+    `{"write_namespaces": ["@l9-repositories", "scratch-ns"]}`.
+- **Namespaces.** A repository's namespace is its registry id. The exceptions
+  are the memory-owned aliases in `repository_corpus_binding.yaml`
+  (`dot-github` → `quantum-l9-github`, `l9-pr-repair` → `pr-repair`).
+- **Refusals.**
+  - An unknown `@` token stops startup.
+  - So does a missing, stale, tampered or empty projection while a grant names
+    the token. It never becomes an empty grant.
+  - A namespace outside the expansion and the explicit entries is refused as
+    before.
+- **Other doors.** The same token and expansion apply to
+  `L9_MEMORY_AGENT_GRANTS_JSON`, `L9_MEMORY_AUTH_TOKENS_JSON` and
+  `L9_MEMORY_LOCAL_*_NAMESPACES`.
 
 Behaviour:
 
