@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from l9_graphite_memory.admission.normalization import NUMERIC_DECLARATIONS_KEY
 from l9_graphite_memory.admission.policy import caller_asserted_explicit
+from l9_graphite_memory.authz.hook_principal import enforce_hook_envelope, hook_tool_names
 from l9_graphite_memory.contracts import (
     AuthorizationAction,
     CloseRequest,
@@ -49,6 +50,7 @@ from l9_graphite_memory.contracts.class_vocabulary import (
 )
 from l9_graphite_memory.contracts.identity import (
     ACTOR_REGISTRY_PREFIX,
+    HOOK_PRINCIPAL_TYPE,
     MEMORY_PRODUCT_REF,
     OAUTH_AUTH_METHOD,
     HostedIdentityCoordinates,
@@ -654,6 +656,44 @@ def tool_definitions() -> list[dict[str, Any]]:
     return definitions
 
 
+def tool_definitions_for(principal: MemoryPrincipal) -> list[dict[str, Any]]:
+    """Tools offered to one principal.
+
+    A hook principal (ADR-107) is offered only the canonical tools its
+    envelope binds, never an alias and never ``memory.write_agent``. Every
+    other principal sees the full list, as before.
+    """
+
+    envelope = principal.hook_envelope
+    if principal.principal_type != HOOK_PRINCIPAL_TYPE or envelope is None:
+        return tool_definitions()
+    allowed = hook_tool_names(envelope)
+    return [item for item in CANONICAL_TOOLS if item["name"] in allowed]
+
+
+def _hook_provenance_evidence(principal: MemoryPrincipal) -> EvidenceRef | None:
+    """Server-built ``hook-surface:<surface>`` evidence for a hook principal's write."""
+
+    envelope = principal.hook_envelope
+    if principal.principal_type != HOOK_PRINCIPAL_TYPE or envelope is None:
+        return None
+    return EvidenceRef(
+        kind=EvidenceKind.OBSERVATION,
+        description="envelope-bound hook principal submitted this memory through MCP",
+        source_id=envelope.provenance,
+    )
+
+
+def _write_tags(principal: MemoryPrincipal, args: dict[str, Any]) -> tuple[str, ...]:
+    """Caller tags, plus the server-stamped ``hook-surface:<surface>`` for a hook."""
+
+    tags = tuple(str(value) for value in args.get("tags", []))
+    envelope = principal.hook_envelope
+    if principal.principal_type == HOOK_PRINCIPAL_TYPE and envelope is not None:
+        tags = (*tags, envelope.provenance)
+    return tags
+
+
 def _dt(value: Any) -> datetime | None:
     if value in (None, ""):
         return None
@@ -807,6 +847,9 @@ def _evidence_from_args(
     server_explicit = _server_explicit_evidence(principal, consent)
     if server_explicit is not None:
         refs.append(server_explicit)
+    hook_evidence = _hook_provenance_evidence(principal)
+    if hook_evidence is not None:
+        refs.append(hook_evidence)
     return tuple(refs)
 
 
@@ -847,6 +890,11 @@ class MCPToolApplication:
             is_global_admin=principal.is_global_admin,
         ):
             raise AuthorizationError("an OAuth grant is not an operator admin grant")
+        # A hook principal (ADR-107) has no actor by construction. Its
+        # authority is the operator envelope, enforced on every call before
+        # the handler runs; MemoryService still decides the namespace.
+        if principal.principal_type == HOOK_PRINCIPAL_TYPE:
+            enforce_hook_envelope(principal, canonical, arguments)
         # The actor is the one the resource server bound, from operator
         # configuration, to the token's verified (subject, client id) pair
         # (ADR-103). Without that binding there is no actor.
@@ -936,7 +984,7 @@ class MCPToolApplication:
             confidence=Confidence(score=float(args.get("confidence", 1.0)), evidence_count=1),
             valid_from=_dt(args.get("valid_from")) or datetime.now(timezone.utc),
             valid_to=_dt(args.get("valid_to")),
-            tags=tuple(str(value) for value in args.get("tags", [])),
+            tags=_write_tags(principal, args),
             idempotency_key=str(args.get("idempotency_key"))
             if args.get("idempotency_key")
             else None,
