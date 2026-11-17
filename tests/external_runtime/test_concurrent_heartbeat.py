@@ -35,9 +35,7 @@ from l9_graphite_memory.active.lifecycle import ActiveAgentSessionState
 async def test_two_concurrent_heartbeats_on_an_expired_lease_re_register_once(
     client, active_store, clock, monkeypatch
 ) -> None:
-    async with client.open_session(
-        agent_id="worker", role="r", principal_id="p"
-    ) as session:
+    async with client.open_session(agent_id="worker", role="r", principal_id="p") as session:
         # Stop the supervised loop from adding a third, unscheduled caller.
         await session._cancel_heartbeat_task()
         first_instance = session.instance_id
