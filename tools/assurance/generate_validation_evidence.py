@@ -111,8 +111,8 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # Re-pinned 103 -> 104 for ADR-104 (Core repository execution V2).
         # Re-pinned 104 -> 105 for ADR-105 (reviewed remaining-proof classification).
         # Re-pinned 105 -> 106 for ADR-106 (public probe bodies, U-011).
-        "106 ADRs complete and indexed",
-        r"PASS: 106 ADRs",
+        "107 ADRs complete and indexed",
+        r"PASS: 107 ADRs",
     ),
     CheckSpec(
         "V-004",
@@ -210,8 +210,10 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # Re-pinned 145 -> 147 for U-011: redaction.py (the one DSN and
         # connection-error redaction path) and public_probe.py (the public
         # /healthz and /readyz bodies).
-        "147 production files pass",
-        r"PASS: 147 production Python files",
+        # Re-pinned 147 -> 148 for ADR-107: authz/derived_grants.py (the one
+        # expansion of the @l9-repositories grant token).
+        "148 production files pass",
+        r"PASS: 148 production Python files",
     ),
     CheckSpec(
         "V-012",
