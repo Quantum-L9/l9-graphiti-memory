@@ -1,4 +1,4 @@
-"""Envelope-bound hook principals (ADR-107).
+"""Envelope-bound hook principals (ADR-108).
 
 A client-credentials token has no end user. Its client becomes a principal
 only when the operator bound that client id in

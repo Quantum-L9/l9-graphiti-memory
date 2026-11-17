@@ -659,7 +659,7 @@ def tool_definitions() -> list[dict[str, Any]]:
 def tool_definitions_for(principal: MemoryPrincipal) -> list[dict[str, Any]]:
     """Tools offered to one principal.
 
-    A hook principal (ADR-107) is offered only the canonical tools its
+    A hook principal (ADR-108) is offered only the canonical tools its
     envelope binds, never an alias and never ``memory.write_agent``. Every
     other principal sees the full list, as before.
     """
@@ -890,7 +890,7 @@ class MCPToolApplication:
             is_global_admin=principal.is_global_admin,
         ):
             raise AuthorizationError("an OAuth grant is not an operator admin grant")
-        # A hook principal (ADR-107) has no actor by construction. Its
+        # A hook principal (ADR-108) has no actor by construction. Its
         # authority is the operator envelope, enforced on every call before
         # the handler runs; MemoryService still decides the namespace.
         if principal.principal_type == HOOK_PRINCIPAL_TYPE:

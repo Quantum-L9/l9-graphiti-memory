@@ -56,7 +56,7 @@ SEMANTIC_DIGEST_COORDINATES: tuple[str, ...] = (
 )
 
 
-#: ``auth_method`` of a hook principal (ADR-107): a client-credentials access
+#: ``auth_method`` of a hook principal (ADR-108): a client-credentials access
 #: token whose client id the operator bound in ``L9_MEMORY_HOOK_PRINCIPALS_JSON``.
 HOOK_AUTH_METHOD = "oauth_client_credentials"
 #: ``principal_type`` of a hook principal. It is neither a person nor an agent.
@@ -66,7 +66,7 @@ HOOK_SURFACE_PROVENANCE_PREFIX = "hook-surface:"
 
 
 class HookEnvelope(BaseModel):
-    """What one hook principal may do per request (ADR-107).
+    """What one hook principal may do per request (ADR-108).
 
     Built only by the server from operator data; a request cannot widen it.
     ``record_classes`` holds canonical ``MemoryClass`` values. Provenance is
@@ -119,10 +119,10 @@ class MemoryPrincipal(BaseModel):
     #: OAuth door only (ADR-103). Surface coordinate from the same binding,
     #: or ``None`` when the operator did not bind one (unknown stays null).
     surface_ref: str | None = Field(default=None, max_length=300)
-    #: Hook door only (ADR-107). ``"hook"`` for a principal built from an
+    #: Hook door only (ADR-108). ``"hook"`` for a principal built from an
     #: operator-bound client-credentials token; ``None`` for every other door.
     principal_type: Literal["hook"] | None = None
-    #: Hook door only (ADR-107). The operator-declared envelope the MCP layer
+    #: Hook door only (ADR-108). The operator-declared envelope the MCP layer
     #: enforces on every call. Present exactly when ``principal_type`` is hook.
     hook_envelope: HookEnvelope | None = None
 

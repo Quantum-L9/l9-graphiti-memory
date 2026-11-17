@@ -1,4 +1,4 @@
-"""Envelope-bound hook principals for the hosted service (ADR-107).
+"""Envelope-bound hook principals for the hosted service (ADR-108).
 
 A hook principal is the identity of an automatic caller: a Cursor-Governance
 lifecycle hook that writes a session close or a governed candidate without an
