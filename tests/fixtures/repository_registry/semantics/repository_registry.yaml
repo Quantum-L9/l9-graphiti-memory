@@ -1,0 +1,62 @@
+# Test fixture only: the shape of Quantum-L9/.github semantics/repository_registry.yaml
+# with folded ids, the two aliased ids, a superseded, a retired and a non-L9 entry. Not authority.
+artifact_id: l9.repository-registry/global@1
+canonical: true
+class_catalog_ref: l9.repository-classes/global@1
+repositories:
+  - id: cursor-governance
+    coordinate:
+      provider: github
+      organization: Quantum-L9
+      repository: Cursor-Governance
+    lifecycle: current
+    class_ref: l9.repository-class/l9@1
+  - id: dot-github
+    coordinate:
+      provider: github
+      organization: Quantum-L9
+      repository: ".github"
+    lifecycle: current
+    class_ref: l9.repository-class/l9@1
+  - id: l9-pr-repair
+    coordinate:
+      provider: github
+      organization: Quantum-L9
+      repository: l9-pr-repair
+    lifecycle: current
+    class_ref: l9.repository-class/l9@1
+  - id: seo-bot
+    coordinate:
+      provider: github
+      organization: Quantum-L9
+      repository: SEO-Bot
+    lifecycle: current
+    class_ref: l9.repository-class/l9@1
+  - id: splitwisely-ai
+    coordinate:
+      provider: github
+      organization: Quantum-L9
+      repository: SplitWisely.ai
+    lifecycle: current
+    class_ref: l9.repository-class/l9@1
+  - id: cognitive-engine-graphs
+    coordinate:
+      provider: github
+      organization: Quantum-L9
+      repository: Cognitive.Engine.Graphs
+    lifecycle: superseded
+    class_ref: l9.repository-class/l9@1
+  - id: golden-repo
+    coordinate:
+      provider: github
+      organization: Quantum-L9
+      repository: golden-repo
+    lifecycle: retired
+    class_ref: l9.repository-class/l9@1
+  - id: vendor-fork
+    coordinate:
+      provider: github
+      organization: Quantum-L9
+      repository: vendor-fork
+    lifecycle: current
+    class_ref: l9.repository-class/external@1

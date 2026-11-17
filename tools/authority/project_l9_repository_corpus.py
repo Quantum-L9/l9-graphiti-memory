@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -31,6 +32,10 @@ OUTPUT_ARTIFACT = "l9.projection/memory-repository-corpus@1"
 OUTPUT_SCHEMA = "l9.projection.memory-repository-corpus/v1"
 RECEIPT_SCHEMA = "l9.projection-receipt/v1"
 GENERATOR_ID = "l9-graphiti-memory.repository-corpus-projector/v1"
+BINDING_ARTIFACT = "l9.memory/repository-corpus-binding@1"
+#: Mirrors repository_corpus._NAMESPACE_RE; the loader re-checks every value.
+NAMESPACE_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,199}\Z")
+FORBIDDEN_NAMESPACES = frozenset({"main", "default", "test"})
 
 
 class ProjectionError(RuntimeError):
@@ -50,6 +55,12 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path("src/l9_graphite_memory/resources/repository_corpus.receipt.yaml"),
     )
+    parser.add_argument(
+        "--binding",
+        type=Path,
+        default=Path("src/l9_graphite_memory/resources/repository_corpus_binding.yaml"),
+        help="memory-owned binding carrying the namespace alias table (ADR-107)",
+    )
     parser.add_argument("--source-revision")
     parser.add_argument("--check", action="store_true")
     return parser.parse_args()
@@ -64,6 +75,7 @@ def main() -> int:
     classes_bytes = _read_required(classes_path)
     registry = _yaml_mapping(registry_bytes, registry_path)
     classes = _yaml_mapping(classes_bytes, classes_path)
+    aliases = namespace_aliases(_yaml_mapping(_read_required(args.binding), args.binding))
     source_revision = (
         _explicit_revision(args.source_revision)
         if args.source_revision
@@ -75,6 +87,7 @@ def main() -> int:
         source_revision=source_revision,
         registry_digest=_digest(registry_bytes),
         classes_digest=_digest(classes_bytes),
+        aliases=aliases,
     )
     output_bytes = _dump_yaml(corpus)
     receipt = build_receipt(
@@ -112,6 +125,7 @@ def project(
     source_revision: str,
     registry_digest: str,
     classes_digest: str,
+    aliases: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     if registry.get("artifact_id") != REGISTRY_ARTIFACT:
         raise ProjectionError(f"expected {REGISTRY_ARTIFACT}, got {registry.get('artifact_id')}")
@@ -147,6 +161,7 @@ def project(
         )
     if memory.get("membership") != "required":
         raise ProjectionError("L9 repository class must require memory namespace membership")
+    alias_table = dict(aliases or {})
     raw_repositories = registry.get("repositories")
     if not isinstance(raw_repositories, list):
         raise ProjectionError("repository registry repositories must be a list")
@@ -176,6 +191,7 @@ def project(
         projected.append(
             {
                 "id": repository_id,
+                "namespace": member_namespace(repository_id, alias_table),
                 "coordinate": {
                     "provider": provider,
                     "organization": organization,
@@ -186,6 +202,7 @@ def project(
             }
         )
     projected.sort(key=lambda item: item["id"])
+    _refuse_namespace_collisions(projected, alias_table, seen_ids)
     return {
         "schema": OUTPUT_SCHEMA,
         "artifact_id": OUTPUT_ARTIFACT,
@@ -208,6 +225,10 @@ def project(
                     "artifact_ref": CLASSES_ARTIFACT,
                     "digest": classes_digest,
                 },
+            },
+            "namespace_aliases": {
+                "artifact_ref": BINDING_ARTIFACT,
+                "digest": alias_digest(alias_table),
             },
         },
         "namespace": {
@@ -233,6 +254,7 @@ def build_receipt(
             "source_repository": projection["source_repository"],
             "source_revision": projection["source_revision"],
             "sources": projection["sources"],
+            "namespace_aliases": projection["namespace_aliases"],
         },
         "output": {
             "path": output_path.as_posix(),
@@ -244,6 +266,66 @@ def build_receipt(
             "deterministic": True,
         },
     }
+
+
+def namespace_aliases(binding: Mapping[str, Any]) -> dict[str, str]:
+    """Read and validate the memory-owned registry-id -> namespace alias table."""
+
+    namespace_binding = _mapping(binding.get("namespace_binding"), "namespace_binding")
+    raw = namespace_binding.get("repository_aliases")
+    if raw is None:
+        return {}
+    table = _mapping(raw, "namespace_binding.repository_aliases")
+    aliases: dict[str, str] = {}
+    for source, target in table.items():
+        if not isinstance(source, str) or not source or not isinstance(target, str):
+            raise ProjectionError("namespace aliases must map registry ids to namespaces")
+        _require_namespace(target, source)
+        if target == source:
+            raise ProjectionError(f"namespace alias for {source} maps it to itself")
+        if target in aliases.values():
+            raise ProjectionError(f"two registry ids alias to namespace {target}")
+        aliases[source] = target
+    return aliases
+
+
+def member_namespace(repository_id: str, aliases: Mapping[str, str]) -> str:
+    namespace = aliases.get(repository_id, repository_id)
+    _require_namespace(namespace, repository_id)
+    return namespace
+
+
+def alias_digest(aliases: Mapping[str, str]) -> str:
+    material = json.dumps(dict(aliases), sort_keys=True, separators=(",", ":"))
+    return _digest(material.encode("utf-8"))
+
+
+def _require_namespace(namespace: str, repository_id: str) -> None:
+    if NAMESPACE_RE.fullmatch(namespace) is None or namespace in FORBIDDEN_NAMESPACES:
+        raise ProjectionError(f"{repository_id} resolves to an unusable namespace: {namespace!r}")
+
+
+def _refuse_namespace_collisions(
+    projected: list[dict[str, Any]],
+    aliases: Mapping[str, str],
+    registry_ids: set[str],
+) -> None:
+    """Fail closed on any namespace that two repositories could both claim."""
+
+    seen: dict[str, str] = {}
+    for item in projected:
+        namespace = item["namespace"]
+        if namespace in seen:
+            raise ProjectionError(
+                f"namespace collision: {seen[namespace]} and {item['id']} both resolve to "
+                f"{namespace}"
+            )
+        seen[namespace] = item["id"]
+    for source, target in aliases.items():
+        if target in registry_ids and target != source:
+            raise ProjectionError(
+                f"namespace alias {source} -> {target} collides with registry id {target}"
+            )
 
 
 def _explicit_revision(value: str) -> str:

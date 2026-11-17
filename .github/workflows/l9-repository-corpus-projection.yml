@@ -33,6 +33,8 @@ on:
       - "tools/authority/project_l9_repository_corpus.py"
       - "tools/assurance/check_repository_corpus_governance.py"
       - "tests/unit/test_repository_corpus.py"
+      - "tests/unit/test_repository_corpus_projector.py"
+      - "tests/fixtures/repository_registry/**"
       - "tests/integration/test_repository_corpus_ingestion.py"
       - "rules/96-repository-corpus-authority.mdc"
       - "docs/adr/ADR-096-canonical-repository-corpus-authority-binding.md"
@@ -129,6 +131,7 @@ jobs:
         run: |
           .venv/bin/python -m pytest -q -p no:cacheprovider \
             tests/unit/test_repository_corpus.py \
+            tests/unit/test_repository_corpus_projector.py \
             tests/integration/test_repository_corpus_ingestion.py
   refresh:
     if: >-
