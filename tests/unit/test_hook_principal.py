@@ -28,7 +28,9 @@ from l9_graphite_memory.contracts.identity import (
 )
 from l9_graphite_memory.errors import AuthenticationError, AuthorizationError, ConfigurationError
 from l9_graphite_memory.mcp_tools import MCPToolApplication, tool_definitions, tool_definitions_for
+from l9_graphite_memory.repository_corpus import RepositoryCorpusError
 from l9_graphite_memory.services import MemoryService
+from tests.unit.test_derived_grants import MIXED
 
 CLIENT_ID = "hook-m2m-client"
 NAMESPACE = "repo-a"
@@ -147,23 +149,31 @@ def test_a_malformed_or_overbroad_binding_stops_startup(overrides, message) -> N
     assert CLIENT_ID not in str(caught.value)
 
 
-def test_an_alias_needs_the_registry_expansion() -> None:
-    with pytest.raises(ConfigurationError, match="no namespace alias expansion"):
-        _registry(_binding(write_namespaces=["@l9-repositories"]))
+def test_the_repository_token_expands_through_the_adr_107_function() -> None:
+    registry = _registry(
+        _binding(
+            read_namespaces=["@l9-repositories"],
+            write_namespaces=["@l9-repositories", "alpha"],
+        ),
+        corpus_loader=MIXED,
+    )
+    principal = registry.principal_for(CLIENT_ID)
+    # Write reaches only current repositories; read reaches all of them.
+    assert principal.write_namespaces == ("alpha", "pr-repair")
+    assert principal.read_namespaces == ("alpha", "golden-repo", "pr-repair")
 
 
-def test_an_alias_is_expanded_by_the_supplied_function() -> None:
-    def expand(alias: str) -> tuple[str, ...]:
-        assert alias == "@l9-repositories"
-        return ("repo-a", "repo-b")
-
-    registry = _registry(_binding(write_namespaces=["@l9-repositories", "repo-a"]), expand=expand)
-    assert registry.principal_for(CLIENT_ID).write_namespaces == ("repo-a", "repo-b")
+def test_an_unknown_token_stops_startup() -> None:
+    with pytest.raises(ConfigurationError, match="unknown derived namespace token"):
+        _registry(_binding(write_namespaces=["@everything"]), corpus_loader=MIXED)
 
 
-def test_an_alias_that_expands_to_nothing_stops_startup() -> None:
-    with pytest.raises(ConfigurationError, match="expands to nothing"):
-        _registry(_binding(write_namespaces=["@l9-repositories"]), expand=lambda _alias: ())
+def test_an_unusable_projection_stops_startup() -> None:
+    def broken() -> Any:
+        raise RepositoryCorpusError("projection missing")
+
+    with pytest.raises(ConfigurationError, match="cannot expand write_namespaces"):
+        _registry(_binding(write_namespaces=["@l9-repositories"]), corpus_loader=broken)
 
 
 def test_a_hook_principal_cannot_carry_an_actor(principal) -> None:

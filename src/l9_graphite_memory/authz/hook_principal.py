@@ -27,11 +27,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from l9_graphite_memory.authz.derived_grants import (
+    FIELD_SCOPES,
+    CorpusLoader,
+    expand_namespace_grants,
+)
 from l9_graphite_memory.contracts import MemoryClass, MemoryPrincipal
 from l9_graphite_memory.contracts.class_vocabulary import resolve_memory_class
 from l9_graphite_memory.contracts.identity import (
@@ -95,13 +100,6 @@ MAX_CLIENT_ID_LENGTH = 200
 #: Namespace patterns a hook may never hold: they reach every namespace or a
 #: forbidden shared one.
 _FORBIDDEN_NAMESPACES = frozenset({"", "*", "main", "default", "test"})
-#: Prefix of an operator alias, such as ``@l9-repositories``, that the
-#: repository registry expands. This module never expands one itself.
-NAMESPACE_ALIAS_PREFIX = "@"
-
-#: Expands one ``@alias`` to the namespaces it names, or raises.
-NamespaceExpander = Callable[[str], Iterable[str]]
-
 _TOOL_OPERATIONS = {tool: operation for operation, tool in HOOK_OPERATION_TOOLS.items()}
 
 
@@ -131,29 +129,33 @@ def _refuse(name: str, reason: str) -> ConfigurationError:
 
 
 def _namespaces(
-    patterns: tuple[str, ...], *, name: str, field: str, expand: NamespaceExpander | None
+    patterns: tuple[str, ...],
+    *,
+    name: str,
+    field: str,
+    corpus_loader: CorpusLoader | None,
 ) -> tuple[str, ...]:
-    resolved: list[str] = []
-    for pattern in patterns:
-        if pattern.startswith(NAMESPACE_ALIAS_PREFIX):
-            if expand is None:
-                raise _refuse(
-                    name,
-                    f"names {pattern!r} in {field}, and this server has no namespace "
-                    "alias expansion; list the namespaces explicitly",
-                )
-            members = tuple(expand(pattern))
-            if not members:
-                raise _refuse(name, f"names {pattern!r} in {field}, which expands to nothing")
-            candidates = members
+    """Expand derived tokens with ADR-107's one function, then refuse over-broad entries.
+
+    ``@l9-repositories`` is expanded only by
+    :func:`~l9_graphite_memory.authz.derived_grants.expand_namespace_grants`,
+    with the field's scope (read reaches every projected repository, write only
+    ``current`` ones); this module never expands a token itself.
+    """
+
+    try:
+        if corpus_loader is None:
+            resolved = expand_namespace_grants(patterns, scope=FIELD_SCOPES[field])
         else:
-            candidates = (pattern,)
-        for namespace in candidates:
-            if namespace in _FORBIDDEN_NAMESPACES or namespace.strip("*?") == "":
-                raise _refuse(name, f"grants {field} {namespace!r}, which a hook may not hold")
-            if namespace not in resolved:
-                resolved.append(namespace)
-    return tuple(resolved)
+            resolved = expand_namespace_grants(
+                patterns, scope=FIELD_SCOPES[field], corpus_loader=corpus_loader
+            )
+    except ConfigurationError as exc:
+        raise _refuse(name, f"cannot expand {field}: {exc}") from exc
+    for namespace in resolved:
+        if namespace in _FORBIDDEN_NAMESPACES or namespace.strip("*?") == "":
+            raise _refuse(name, f"grants {field} {namespace!r}, which a hook may not hold")
+    return resolved
 
 
 def _envelope(binding: HookPrincipalBinding, *, name: str) -> HookEnvelope:
@@ -202,7 +204,7 @@ class HookPrincipalRegistry:
         settings: MemorySettings,
         raw: Mapping[str, Any],
         *,
-        expand: NamespaceExpander | None = None,
+        corpus_loader: CorpusLoader | None = None,
     ) -> None:
         self._settings = settings
         self._principals: dict[str, MemoryPrincipal] = {}
@@ -236,10 +238,16 @@ class HookPrincipalRegistry:
                 organization_id=settings.local_organization_id,
                 workspace_id=settings.local_workspace_id,
                 read_namespaces=_namespaces(
-                    binding.read_namespaces, name=name, field="read_namespaces", expand=expand
+                    binding.read_namespaces,
+                    name=name,
+                    field="read_namespaces",
+                    corpus_loader=corpus_loader,
                 ),
                 write_namespaces=_namespaces(
-                    binding.write_namespaces, name=name, field="write_namespaces", expand=expand
+                    binding.write_namespaces,
+                    name=name,
+                    field="write_namespaces",
+                    corpus_loader=corpus_loader,
                 ),
                 auth_method=HOOK_AUTH_METHOD,
                 oauth_client_id=client_id,
@@ -249,23 +257,29 @@ class HookPrincipalRegistry:
 
     @classmethod
     def from_environment(
-        cls, settings: MemorySettings, *, expand: NamespaceExpander | None = None
+        cls, settings: MemorySettings, *, corpus_loader: CorpusLoader | None = None
     ) -> HookPrincipalRegistry:
         """Read ``L9_MEMORY_HOOK_PRINCIPALS_JSON``; absent binds no client."""
 
         raw = os.environ.get(HOOK_PRINCIPALS_ENV, "").strip()
         if not raw:
-            return cls(settings, {}, expand=expand)
+            return cls(settings, {}, corpus_loader=corpus_loader)
         try:
             decoded = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise ConfigurationError(f"{HOOK_PRINCIPALS_ENV} is not valid JSON") from exc
         if not isinstance(decoded, dict):
             raise ConfigurationError(f"{HOOK_PRINCIPALS_ENV} must be a JSON object")
-        return cls(settings, decoded, expand=expand)
+        return cls(settings, decoded, corpus_loader=corpus_loader)
 
     def __len__(self) -> int:
         return len(self._principals)
+
+    @property
+    def client_ids(self) -> frozenset[str]:
+        """Client ids whose user-less tokens the resource server may admit."""
+
+        return frozenset(self._principals)
 
     def principal_for(self, client_id: str | None) -> MemoryPrincipal:
         """The hook principal bound to a verified client id, or refuse.
@@ -362,10 +376,8 @@ __all__ = [
     "HOOK_PRINCIPALS_ENV",
     "HOOK_WRITE_OPERATIONS",
     "MAX_HOOK_REQUEST_BYTES",
-    "NAMESPACE_ALIAS_PREFIX",
     "HookPrincipalBinding",
     "HookPrincipalRegistry",
-    "NamespaceExpander",
     "enforce_hook_envelope",
     "hook_operation",
     "hook_tool_names",

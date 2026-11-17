@@ -178,8 +178,14 @@ Cursor-Governance envelope classes `session_continuation` and
   unbound refused; every malformed and over-broad binding refused at startup;
   out-of-envelope tool, class, bytes and forged provenance refused; in-envelope
   write admitted with hook provenance; `tools/list` filtered.
-- OAuth wiring tests (client-credentials token bound, unbound, and a person
-  token unchanged) land with the resource-server wiring.
+- `tests/integration/test_remote_mcp_oauth.py` over a socket: a bound
+  client-credentials token lists only its tools and writes with hook
+  provenance; it cannot reach `memory.write_agent`; an unbound client, a
+  person client without a user and an `@clients` subject still get `401`; a
+  person token beside a hook binding is unchanged.
+- `@l9-repositories` in a hook binding expands through ADR-107's
+  `expand_namespace_grants` with the field's scope; an unknown token or an
+  unusable projection stops startup.
 - No test exercises the live tenant.
 
 ## Rollback Conditions
