@@ -459,5 +459,5 @@ def test_a_dsn_the_dump_cannot_split_fails_without_printing_it(dsn: str | None) 
 def test_the_release_tag_ref_moves_with_the_package_version(monkeypatch) -> None:
     from tests.deployment.carrier import profile_contract
 
-    monkeypatch.setattr(profile_contract, "PACKAGE_VERSION", "3.0.1")
-    assert "only the release tag v3.0.1 may deploy" in violations(_profile())
+    monkeypatch.setattr(profile_contract, "PACKAGE_VERSION", "3.0.2")
+    assert "only the release tag v3.0.2 may deploy" in violations(_profile())
