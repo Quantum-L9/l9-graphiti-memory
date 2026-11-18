@@ -617,6 +617,22 @@ def test_every_workflow_running_release_validation_checks_out_full_history() -> 
     assert checked, "no workflow runs scripts/validate_release.sh"
 
 
+def test_suite_base_fetch_uses_the_job_token_without_putting_it_in_the_url() -> None:
+    """Core's verify step fetches private main with no persisted git credentials.
+
+    The recipe may use the job's own Actions token through gh's credential
+    helper. It must not place that token in the remote URL, and a failed fetch
+    must still fail the target.
+    """
+    recipe = (REPO_ROOT / "Repo.mk").read_text()
+    body = recipe[recipe.index("repo-suite-base:") :]
+    assert "$${GITHUB_TOKEN:+x}$${GH_TOKEN:+x}" in body
+    assert "credential.helper=!gh auth git-credential" in body
+    assert "x-access-token" not in body
+    assert "fetching main from origin failed" in body
+    assert "exit 1" in body
+
+
 def test_every_workflow_running_release_validation_syncs_the_ci_extras() -> None:
     """A job that validates in the `ci` profile must install what CI installs.
 

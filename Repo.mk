@@ -146,6 +146,13 @@ repo-validate: repo-suite-base repo-check repo-test-active ## base, check, activ
 #
 # Without a git work tree (the release tarball) there is no base to make, and
 # scripts/validate_release.sh records that itself.
+#
+# Core's verify step checks this private repository out at depth 1 and does not
+# persist git credentials. That step must not receive the organization read
+# token. When the job's own Actions token is already in the environment, the
+# fetch below hands it to gh's credential helper so the token stays out of the
+# remote URL. With no token the fetch stays anonymous, and a failed fetch still
+# fails this target closed.
 SUITE_BASE_DEFAULT := origin/main
 
 repo-suite-base: ## Make the V-001 merge-base (L9_SUITE_BASE_REF, default origin/main) resolvable
@@ -166,7 +173,12 @@ repo-suite-base: ## Make the V-001 merge-base (L9_SUITE_BASE_REF, default origin
 	unshallow=""; \
 	if [ "$$(git rev-parse --is-shallow-repository)" = "true" ]; then unshallow="--unshallow"; fi; \
 	echo "suite base: fetching refs/heads/main from origin into refs/remotes/origin/main $${unshallow:+(unshallowing)}"; \
-	if ! git fetch --no-tags $$unshallow origin "+refs/heads/main:refs/remotes/origin/main"; then \
+	if [ -n "$${GITHUB_TOKEN:+x}$${GH_TOKEN:+x}" ] && command -v gh >/dev/null 2>&1; then \
+		GIT_TERMINAL_PROMPT=0 git -c 'credential.helper=!gh auth git-credential' fetch --no-tags $$unshallow origin "+refs/heads/main:refs/remotes/origin/main"; \
+	else \
+		GIT_TERMINAL_PROMPT=0 git fetch --no-tags $$unshallow origin "+refs/heads/main:refs/remotes/origin/main"; \
+	fi; \
+	if [ "$$?" -ne 0 ]; then \
 		echo "suite base: fetching main from origin failed; V-001 needs the merge-base with origin/main (ADR-101). Fetch it, or set L9_SUITE_BASE_REF to a resolvable base" >&2; \
 		exit 1; \
 	fi; \
