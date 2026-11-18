@@ -118,6 +118,10 @@ Tag `v2.6.0` (peeled commit `846f283`, #86). Admission receipt: `docs/receipts/l
 
 Known defect in the published artifact: the sdist on PyPI for 2.6.0 (`7507070e…`) is not the sdist the receipt admitted (`537ff040…`). Found and closed for later releases by the admission-receipt publish gate in 3.0.0 (#98). Cause, found later: the sdist was not reproducible (members carried checkout mtimes and umask-dependent modes, generated members the build time), so the published rebuild could not match the admitted bytes; fixed by the single reproducible build recipe (ADR-022 amendment 2026-11-14, #125).
 
+## 3.0.1 — PyPI successor of the 3.0.0 container release
+
+The `v3.0.0` GitHub Release wheel and sdist are real, and the container deploy of that tag succeeded. Publish run 43739890138 built those same digests, then `generate_validation_evidence.py` exited `checks_failed=1` and the PyPI upload was skipped. The one failure was V-001: `publish.yml` synced without `--extra zep`, eleven Zep shadow-target tests skipped, and the `ci` profile does not allow that skip (ADR-101). The log printed only the count. `#131` on `main` installs the `zep` extra. This version is the index package. The `v3.0.0` tag is not moved. A failing check now prints its id and result before the count.
+
 ## 3.0.0 — hosted Memory candidate (unreleased)
 
 Covers `v2.6.0..main@cc10253` (97 commits; #87, #88, #91, #92, #96 integrating #93/#94/#95, #97–#106, #109, then #112–#117 and #120 integrating #118/#119/#121/#122, and #123). Status: version carriers say `3.0.0` (`52cf4ec`); no `v3.0.0` tag, no admission receipt, no deployment. The 2.7.0 identifier that appears in ADR-098 and older commits was #94's source version; it was never tagged or published and is integrated here.

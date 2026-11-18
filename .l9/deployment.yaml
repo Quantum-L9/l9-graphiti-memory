@@ -250,5 +250,5 @@ targets:
     # Only the admitted release tag. A version bump moves this with
     # PACKAGE_VERSION (tests/deployment/carrier/test_deployment_profile.py).
     allowed_source_refs:
-      - refs/tags/v3.0.0
+      - refs/tags/v3.0.1
     secrets_environment: prod

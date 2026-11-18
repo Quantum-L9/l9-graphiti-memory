@@ -34,7 +34,7 @@ from typing import Final, TypeVar
 from xml.etree import ElementTree
 
 REPOSITORY: Final = "Quantum-L9/l9-graphiti-memory"
-RELEASE: Final = "3.0.0"
+RELEASE: Final = "3.0.1"
 DEFAULT_EVIDENCE_DIR: Final = Path("build") / "release-validation"
 
 
@@ -260,8 +260,8 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # recorded by digest, and the release wheel must be in it.
         "sha256sum over the validated release artifact directory",
         "logs/release_artifacts.txt",
-        "v3.0.0 wheel present in the validated artifact set",
-        r"l9_graphite_memory-3\.0\.0-py3-none-any\.whl",
+        "v3.0.1 wheel present in the validated artifact set",
+        r"l9_graphite_memory-3\.0\.1-py3-none-any\.whl",
     ),
     CheckSpec(
         "V-017",
@@ -270,7 +270,7 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         "uv pip install --target (or pip --target)",
         "logs/wheel_install.txt",
         "isolated wheel installs",
-        r"l9-graphite-memory==3\.0\.0",
+        r"l9-graphite-memory==3\.0\.1",
     ),
     CheckSpec(
         "V-018",
@@ -1121,6 +1121,8 @@ def generate(root: Path, evidence_dir: Path) -> int:
     _write_jsonl(validation / "validation_findings.jsonl", findings)
 
     if failed or unknown:
+        for row in (*failed, *unknown):
+            sys.stdout.write(f"{row['status']}: {row['check_id']} {row.get('actual_result', '')}\n")
         sys.stdout.write(f"FAIL: checks_failed={len(failed)} checks_unknown={len(unknown)}\n")
         return 1
     sys.stdout.write(
