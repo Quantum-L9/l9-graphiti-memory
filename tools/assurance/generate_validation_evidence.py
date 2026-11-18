@@ -1122,9 +1122,7 @@ def generate(root: Path, evidence_dir: Path) -> int:
 
     if failed or unknown:
         for row in (*failed, *unknown):
-            sys.stdout.write(
-                f"{row['status']}: {row['check_id']} {row.get('actual_result', '')}\n"
-            )
+            sys.stdout.write(f"{row['status']}: {row['check_id']} {row.get('actual_result', '')}\n")
         sys.stdout.write(f"FAIL: checks_failed={len(failed)} checks_unknown={len(unknown)}\n")
         return 1
     sys.stdout.write(
