@@ -90,8 +90,16 @@ and `Repo.mk` mirrors it.
   if that ref already has a merge-base with `HEAD`; does nothing when the
   default base already resolves; otherwise fetches `refs/heads/main` from
   origin into `refs/remotes/origin/main`, unshallowing a shallow checkout,
-  and checks again. A failed fetch or a base still without a merge-base
-  fails with the reason. It never substitutes `HEAD` and never skips the
+  and checks again. When that fetch fails (Core strips credentials from
+  origin before consumer code runs, so a private repository's `main` is
+  unreadable there), it uses the base commit in the job's event payload
+  (`pull_request.base.sha`, or `merge_group.base_sha`) if the checkout
+  already holds it with a merge-base with `HEAD`, records it as
+  `refs/l9/suite-base`, and `repo-validate` passes it to
+  `scripts/validate_release.sh` as `L9_SUITE_BASE_REF`. For a stacked pull
+  request that base is its parent branch, not `main`. A failed fetch with no
+  usable event base, or a base still without a merge-base, fails with the
+  reason. It never substitutes `HEAD` and never skips the
   comparison. Without a git work tree it defers to
   `scripts/validate_release.sh`, which records the base as `UNRESOLVED`.
 - **`L9_SUITE_PROFILE ?= local`.** Core's runner provides no PostgreSQL,
@@ -128,7 +136,8 @@ and `Repo.mk` mirrors it.
 3. No phase skips because another phase passed. No stamp files.
 4. The alignment scan judges this repository's files and only those.
 5. The suite base is either the real merge-base with `origin/main` (or a
-   caller-set base) or the run fails or records `UNRESOLVED`; it is never
+   caller-set base, or, when origin is unreadable, the event's pull request
+   or merge-group base commit) or the run fails or records `UNRESOLVED`; it is never
    `HEAD`.
 
 ## Consequences
@@ -142,7 +151,9 @@ and `Repo.mk` mirrors it.
 - `Repo.mk` can drift from `ci.yml`; its header names the mapping so review
   can catch drift.
 - `repo-validate` may fetch from origin when the base is absent, so a Core
-  run needs read access to the repository's `main`.
+  run needs read access to the repository's `main`, or a checkout that
+  already holds the event's base commit (Core fetching the candidate merge
+  commit at depth 2 includes its base parent).
 
 ## Security Impact
 
