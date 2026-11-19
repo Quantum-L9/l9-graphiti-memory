@@ -124,7 +124,11 @@ repo-test: ## Run the full pytest suite
 # a stamp that skipped a phase because another had passed would be the kind of
 # coverage claim l9.contract/validation-and-correctness@1 forbids.
 repo-validate: repo-suite-base repo-check repo-test-active ## base, check, active-memory tests, scripts/validate_release.sh
-	bash scripts/validate_release.sh
+	ref="$${L9_SUITE_BASE_REF:-}"; \
+	if [ -z "$$ref" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+		ref="$$(git rev-parse --verify --quiet $(SUITE_BASE_EVENT_REF) || true)"; \
+	fi; \
+	L9_SUITE_BASE_REF="$$ref" bash scripts/validate_release.sh
 
 # V-001 (ADR-101) compares the suite collected here with the suite collected at
 # the merge-base of HEAD and L9_SUITE_BASE_REF (default origin/main), and an
@@ -141,18 +145,32 @@ repo-validate: repo-suite-base repo-check repo-test-active ## base, check, activ
 #   - otherwise refs/heads/main is fetched from origin into
 #     refs/remotes/origin/main, unshallowing a shallow checkout so the
 #     merge-base exists, and the result is re-checked;
-#   - a failed fetch, or a base still without a merge-base, fails with the
-#     reason. It never substitutes HEAD or skips the comparison.
+#   - when that fetch fails, the base commit GitHub put in the job's event
+#     payload is used instead: pull_request.base.sha, or merge_group.base_sha.
+#     Core's checkout strips credentials from origin before consumer code
+#     runs, so a private repository's main cannot be fetched there; the event
+#     names the base without a network call. That commit must already be in
+#     the checkout (Core fetches the candidate at depth 2, which includes the
+#     merge commit's base parent) and have a merge-base with HEAD. It is
+#     recorded under refs/l9/suite-base, which repo-validate hands to
+#     scripts/validate_release.sh as L9_SUITE_BASE_REF. It is the pull
+#     request's own base, which for a stacked pull request is its parent
+#     branch rather than main;
+#   - a failed fetch with no usable event base, or a base still without a
+#     merge-base, fails with the reason. It never substitutes HEAD or skips
+#     the comparison.
 #
 # Without a git work tree (the release tarball) there is no base to make, and
 # scripts/validate_release.sh records that itself.
 SUITE_BASE_DEFAULT := origin/main
+SUITE_BASE_EVENT_REF := refs/l9/suite-base
 
 repo-suite-base: ## Make the V-001 merge-base (L9_SUITE_BASE_REF, default origin/main) resolvable
 	@if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
 		echo "suite base: no git work tree; scripts/validate_release.sh records the base as UNRESOLVED"; \
 		exit 0; \
 	fi; \
+	git update-ref -d $(SUITE_BASE_EVENT_REF) 2>/dev/null || true; \
 	ref="$${L9_SUITE_BASE_REF:-$(SUITE_BASE_DEFAULT)}"; \
 	resolved() { git rev-parse --verify --quiet "$$ref^{commit}" >/dev/null && git merge-base HEAD "$$ref" >/dev/null 2>&1; }; \
 	if resolved; then \
@@ -166,9 +184,22 @@ repo-suite-base: ## Make the V-001 merge-base (L9_SUITE_BASE_REF, default origin
 	unshallow=""; \
 	if [ "$$(git rev-parse --is-shallow-repository)" = "true" ]; then unshallow="--unshallow"; fi; \
 	echo "suite base: fetching refs/heads/main from origin into refs/remotes/origin/main $${unshallow:+(unshallowing)}"; \
-	if ! git fetch --no-tags $$unshallow origin "+refs/heads/main:refs/remotes/origin/main"; then \
-		echo "suite base: fetching main from origin failed; V-001 needs the merge-base with origin/main (ADR-101). Fetch it, or set L9_SUITE_BASE_REF to a resolvable base" >&2; \
-		exit 1; \
+	if ! GIT_TERMINAL_PROMPT=0 git fetch --no-tags $$unshallow origin "+refs/heads/main:refs/remotes/origin/main"; then \
+		event_base=""; \
+		if [ -n "$${GITHUB_EVENT_PATH:-}" ] && [ -r "$${GITHUB_EVENT_PATH}" ]; then \
+			event_base="$$(python3 -c 'import json, re, sys; e = json.load(open(sys.argv[1], encoding="utf-8")); b = (e.get("pull_request") or {}).get("base", {}).get("sha") or (e.get("merge_group") or {}).get("base_sha") or ""; print(b if re.fullmatch("[0-9a-f]{40}", b) else "")' "$${GITHUB_EVENT_PATH}")"; \
+		fi; \
+		if [ -z "$$event_base" ]; then \
+			echo "suite base: fetching main from origin failed and the job's event payload names no base commit; V-001 needs the merge-base with origin/main (ADR-101). Fetch it, or set L9_SUITE_BASE_REF to a resolvable base" >&2; \
+			exit 1; \
+		fi; \
+		if ! git rev-parse --verify --quiet "$$event_base^{commit}" >/dev/null || ! git merge-base HEAD "$$event_base" >/dev/null 2>&1; then \
+			echo "suite base: fetching main from origin failed, and the event's base commit $$event_base is not in this checkout with a merge-base with HEAD (a depth-1 checkout lacks it). V-001 needs the merge-base (ADR-101): check out at least the merge commit's parents, fetch origin/main, or set L9_SUITE_BASE_REF to a resolvable base" >&2; \
+			exit 1; \
+		fi; \
+		git update-ref $(SUITE_BASE_EVENT_REF) "$$event_base"; \
+		echo "suite base: origin/main is unreadable here; using the event's base commit $$event_base; merge-base $$(git merge-base HEAD "$$event_base")"; \
+		exit 0; \
 	fi; \
 	if ! resolved; then \
 		echo "suite base: origin/main was fetched but has no merge-base with HEAD" >&2; \

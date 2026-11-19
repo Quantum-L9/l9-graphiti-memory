@@ -74,7 +74,6 @@ repos:
     path_hints: []
     integrates_with: [cursor-governance]
   l9-state:
-    github: Quantum-L9/l9-state
     remote_patterns: ['*/Quantum-L9/l9-state', '*/Quantum-L9/l9-state.git', '*:Quantum-L9/l9-state', '*:Quantum-L9/l9-state.git']
     path_hints: []
     integrates_with: [cursor-governance]

@@ -409,6 +409,14 @@ def test_the_generator_exits_nonzero_without_suite_evidence(tmp_path: Path) -> N
     assert next(row for row in rows if row["check_id"] == "V-001")["status"] == "UNKNOWN"
 
 
+def test_a_failed_or_unknown_check_is_named_before_the_count(tmp_path: Path, capsys) -> None:
+    assert MODULE.generate(REPO_ROOT, tmp_path / "evidence") == 1
+    out = capsys.readouterr().out
+    assert "UNKNOWN: V-001" in out
+    assert "FAIL: checks_failed=" in out
+    assert out.index("UNKNOWN: V-001") < out.index("FAIL: checks_failed=")
+
+
 # --- the committed declarations -------------------------------------------------
 
 

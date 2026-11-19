@@ -36,6 +36,9 @@ BINDING_ARTIFACT = "l9.memory/repository-corpus-binding@1"
 #: Mirrors repository_corpus._NAMESPACE_RE; the loader re-checks every value.
 NAMESPACE_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,199}\Z")
 FORBIDDEN_NAMESPACES = frozenset({"main", "default", "test"})
+#: The repository this tool belongs to. The namespace binding is a memory-owned
+#: package resource, so it is only ever read from inside this tree.
+TOOL_ROOT = Path(__file__).resolve().parents[2]
 
 
 class ProjectionError(RuntimeError):
@@ -75,7 +78,8 @@ def main() -> int:
     classes_bytes = _read_required(classes_path)
     registry = _yaml_mapping(registry_bytes, registry_path)
     classes = _yaml_mapping(classes_bytes, classes_path)
-    aliases = namespace_aliases(_yaml_mapping(_read_required(args.binding), args.binding))
+    binding_path = _binding_within_repository(args.binding)
+    aliases = namespace_aliases(_yaml_mapping(_read_required(binding_path), binding_path))
     source_revision = (
         _explicit_revision(args.source_revision)
         if args.source_revision
@@ -410,6 +414,22 @@ def _within_workspace(path: Path) -> Path:
     target = path.resolve()
     if target != root and root not in target.parents:
         raise ProjectionError(f"refusing to write outside the repository tree: {path}")
+    return target
+
+
+def _binding_within_repository(path: Path) -> Path:
+    """Resolve the ``--binding`` operator argument inside this repository's tree.
+
+    The binding is memory-owned data that lives in this repository (ADR-107).
+    A value that resolves outside the tree, through ``..`` or a symlink, is
+    refused before anything is read, so the argument cannot point the
+    projector at an arbitrary file.
+    """
+    target = path.resolve()
+    if not target.is_relative_to(TOOL_ROOT):
+        raise ProjectionError(
+            f"refusing to read a namespace binding outside the repository tree: {path}"
+        )
     return target
 
 

@@ -91,6 +91,7 @@ jobs:
         with:
           repository: Quantum-L9/.github
           ref: d4397e53f8f4c23458a80f87db9552463ad9e26f
+          token: ${{ secrets.L9_GITHUB_READ_TOKEN }}
           path: build/semantic-authority
           persist-credentials: false
       - run: bash scripts/validate_release.sh

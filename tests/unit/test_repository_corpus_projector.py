@@ -176,3 +176,19 @@ def test_check_mode_passes_on_a_fresh_projection_and_fails_when_tampered(tmp_pat
     stale = _run(tmp_path, "--check")
     assert stale.returncode == 1
     assert "stale generated projection" in stale.stderr
+
+
+def test_a_binding_outside_the_repository_tree_is_refused(tmp_path: Path) -> None:
+    outside = tmp_path / "binding.yaml"
+    outside.write_bytes(BINDING.read_bytes())
+    result = _run(tmp_path, "--binding", str(outside))
+    assert result.returncode != 0
+    assert "outside the repository tree" in result.stderr
+    assert not (tmp_path / "corpus.yaml").exists()
+
+
+def test_a_binding_escaping_the_repository_through_dotdot_is_refused(tmp_path: Path) -> None:
+    escaping = REPO_ROOT / "src" / ".." / ".." / "repository_corpus_binding.yaml"
+    result = _run(tmp_path, "--binding", str(escaping))
+    assert result.returncode != 0
+    assert "outside the repository tree" in result.stderr
