@@ -228,7 +228,14 @@ def test_release_decision_class_blocks_a_finding_mapped_to_it(
 def test_version_mismatch_with_package_version_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _tree(tmp_path, classification=_file(), version="3.0.1")
+    # The synthetic package version has to disagree with the reviewed
+    # classification. A literal of the current release stops being a mismatch
+    # once that release is what the classification file records.
+    classification = _file()
+    release = classification["release"]
+    assert isinstance(release, str) and release
+    mismatch = "0.0.0" if release != "0.0.0" else "0.0.1"
+    root = _tree(tmp_path, classification=classification, version=mismatch)
     report, findings = _generate(tmp_path, monkeypatch, root)
     assert report["production_release_status"] == MODULE.BLOCKED_STATUS
     assert all(f["blocks_production_release"] is True for f in findings)

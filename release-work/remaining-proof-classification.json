@@ -1,7 +1,7 @@
 {
   "schema": "l9-graphiti-memory/remaining-proof-classification@1",
-  "release": "3.0.0",
-  "scope": "package l9-graphite-memory 3.0.0 and its hosted carrier as profiled in .l9/deployment.yaml",
+  "release": "3.0.1",
+  "scope": "package l9-graphite-memory 3.0.1 and its hosted carrier as profiled in .l9/deployment.yaml",
   "status": "proposed for acceptance by the decision owner; merging this file on the default branch is that acceptance",
   "document": "docs/REMAINING_PRODUCTION_PROOF.md",
   "decision_record": "docs/adr/ADR-105-reviewed-remaining-proof-classification-in-release-evidence.md",

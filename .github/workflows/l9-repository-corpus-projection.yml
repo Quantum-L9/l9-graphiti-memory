@@ -110,6 +110,7 @@ jobs:
         with:
           repository: Quantum-L9/.github
           ref: ${{ steps.recorded.outputs.revision }}
+          token: ${{ secrets.L9_GITHUB_READ_TOKEN }}
           path: org-authority
           fetch-depth: 1
           persist-credentials: false
@@ -189,6 +190,7 @@ jobs:
         with:
           repository: Quantum-L9/.github
           ref: ${{ steps.authority.outputs.ref }}
+          token: ${{ secrets.L9_GITHUB_READ_TOKEN }}
           path: org-authority
           fetch-depth: 1
           persist-credentials: false
