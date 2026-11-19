@@ -169,10 +169,13 @@ class HttpMcpTransport:
             headers=self._headers(),
             method="POST",
         )
+        context = ssl.create_default_context()
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
         with urllib.request.urlopen(
             request,
             timeout=timeout or self.timeout_seconds,
-            context=ssl.create_default_context(),
+            context=context,
         ) as response:
             # response.headers (http.client.HTTPMessage) does case-insensitive
             # lookups; a plain dict would not, and this server sends lowercase
