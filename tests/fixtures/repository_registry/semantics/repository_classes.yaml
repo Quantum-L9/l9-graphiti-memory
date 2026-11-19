@@ -1,0 +1,21 @@
+# Test fixture only: the shape of Quantum-L9/.github semantics/repository_classes.yaml
+# that tools/authority/project_l9_repository_corpus.py reads. Not authority.
+artifact_id: l9.repository-classes/global@1
+canonical: true
+classes:
+  l9:
+    id: l9.repository-class/l9@1
+    obligations:
+      memory:
+        namespace: l9
+        membership: required
+  external:
+    id: l9.repository-class/external@1
+derived_views:
+  l9_memory_namespace:
+    id: l9.repository-view/memory-namespace-l9@1
+    selector:
+      class_ref: l9.repository-class/l9@1
+      lifecycle_in: [current, superseded, retired]
+    output:
+      namespace: l9

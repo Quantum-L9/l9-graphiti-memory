@@ -198,15 +198,40 @@ The server requires all of:
 | `iss` | Equal to `L9_MEMORY_HTTP_OAUTH_ISSUER`, character for character. |
 | `aud` | Contains `https://memory.quantumaipartners.com/mcp` (`MEMORY_RESOURCE_IDENTIFIER`). |
 | `exp`, `nbf`, `iat` | Enforced with 30 s of clock skew. `exp` and `sub` are required. |
-| End user | The token stands for a person. Refused when `gty` or `grant_type` names client credentials, `sub` ends in `@clients`, `sub` equals the `azp` or `client_id` the token names, or `sub_profile` is present and is not `user`. |
+| End user | The token stands for a person. Refused when `gty` or `grant_type` names client credentials, `sub` ends in `@clients`, `sub` equals the `azp` or `client_id` the token names, or `sub_profile` is present and is not `user` — unless its client id is a bound hook principal (§2b). |
 
 Server-side only:
 
 | Variable | Content |
 |---|---|
 | `L9_MEMORY_HTTP_OAUTH_ISSUER` | The issuer URL, `https`, exactly as in the `iss` claim. No default. Missing or not `https` ⇒ the server refuses to start. |
-| `L9_MEMORY_OAUTH_GRANTS_JSON` | `{subject: {roles, read_namespaces, write_namespaces, promote_namespaces}}`, keyed by the token `sub`. Required; `{}` grants nobody. `is_admin` ⇒ the server refuses to start. |
+| `L9_MEMORY_OAUTH_GRANTS_JSON` | `{subject: {roles, read_namespaces, write_namespaces, promote_namespaces}}`, keyed by the token `sub`. Required; `{}` grants nobody. `is_admin` ⇒ the server refuses to start. Any namespace list may hold the derived token `@l9-repositories` (ADR-107). |
 | `L9_MEMORY_OAUTH_ACTORS_JSON` | `{subject: {client_id: {actor_ref, surface_ref?}}}`: the actor the operator binds to one verified (`sub`, `azp`/`client_id`) pair, as `l9.actor-registry/global@1#<id>` and optionally `l9.surface-registry/global@1#<id>`. Optional; absent or `{}` binds nobody. A malformed binding, an actor equal to the client or the subject, or an `@clients` subject ⇒ the server refuses to start. |
+
+Derived repository grant (ADR-107):
+
+- **The token.** `@l9-repositories` names every L9 repository that
+  `Quantum-L9/.github` registers, as projected into the package
+  (`resources/repository_corpus.yaml`, verified by its receipt).
+- **Expansion.** The token expands once, when the grant is loaded, to the
+  repositories' memory namespaces.
+  - In `write_namespaces` and `promote_namespaces` it reaches only `current`
+    repositories.
+  - In `read_namespaces` it reaches every lifecycle.
+  - Explicit entries beside it are kept, for example
+    `{"write_namespaces": ["@l9-repositories", "scratch-ns"]}`.
+- **Namespaces.** A repository's namespace is its registry id. The exceptions
+  are the memory-owned aliases in `repository_corpus_binding.yaml`
+  (`dot-github` → `quantum-l9-github`, `l9-pr-repair` → `pr-repair`).
+- **Refusals.**
+  - An unknown `@` token stops startup.
+  - So does a missing, stale, tampered or empty projection while a grant names
+    the token. It never becomes an empty grant.
+  - A namespace outside the expansion and the explicit entries is refused as
+    before.
+- **Other doors.** The same token and expansion apply to
+  `L9_MEMORY_AGENT_GRANTS_JSON`, `L9_MEMORY_AUTH_TOKENS_JSON` and
+  `L9_MEMORY_LOCAL_*_NAMESPACES`.
 
 Behaviour:
 
@@ -246,6 +271,53 @@ Behaviour:
 
 The operator tool `tools/assurance/oauth_pkce_receipt.py` produces the live
 PKCE receipt for this mode. No receipt exists in this repository.
+
+## 2b. Hook principal (client credentials, ADR-108)
+
+Decision record: [ADR-108](adr/ADR-108-envelope-bound-hook-principal.md).
+Same `/mcp` endpoint and the same token checks as §2a. A token without an end
+user is admitted only when its verified client id (`azp`, else `client_id`)
+is a key of `L9_MEMORY_HOOK_PRINCIPALS_JSON`; otherwise it is refused as in
+§2a.
+
+| Name | Where | What |
+|---|---|---|
+| `l9-memory-hooks` | Auth0 | Machine-to-machine application, client-credentials grant, authorized for the Memory API `https://memory.quantumaipartners.com/mcp`. |
+| `L9_MEMORY_HOOK_CLIENT_ID`, `L9_MEMORY_HOOK_CLIENT_SECRET` | Infisical project `cursor-governance` | Read by the Cursor-Governance hook client to request tokens. Never on the memory server. |
+| `L9_MEMORY_HOOK_PRINCIPALS_JSON` | Infisical project `l9-graphite-memory`, environment `prod` | Server-side binding, below. Optional; absent or `{}` binds nobody. |
+
+```json
+{"<client_id>": {"surface": "claude-code",
+                 "operations": ["write", "ingest_candidate", "close"],
+                 "record_classes": ["meta", "semantic", "episodic"],
+                 "max_records": 1, "max_bytes": 65536,
+                 "provenance_required": true,
+                 "read_namespaces": [], "write_namespaces": ["@l9-repositories"]}}
+```
+
+- **Principal.** `principal_type` `hook`, `auth_method`
+  `oauth_client_credentials`, `principal_id`
+  `hook-surface:<surface>:client:<fingerprint>`. No actor, no user, no
+  surface coordinate, no promote or administrator authority.
+- **Operations → tools.** `write` → `memory.ingest`; `ingest_candidate` →
+  `memory.ingest_governed_candidate`; `close` → `memory.close`; `health`,
+  `capabilities`, `hydrate`, `search`, `conflicts`, `verify_phase_lock` → the
+  same-named `memory.*` read. `tools/list` returns only the bound tools.
+  `memory.write_agent`, promote, delete, distill, phase-lock, bootstrap and
+  graph tools are never reachable (`-32010`).
+- **Envelope.** Per call: the operation must be bound; a write persists one
+  record whose class (requested for `write`, `meta` for `close`, `semantic`
+  for `ingest_candidate`) must be in `record_classes`; the arguments'
+  canonical JSON must fit `max_bytes`. Out of envelope ⇒ `-32010`
+  `AuthorizationError`.
+- **Provenance.** The server tags every hook `memory.ingest` record and adds
+  an observation evidence reference `hook-surface:<surface>`. A caller tag
+  beginning `hook-surface:` is refused.
+- **Startup refusals.** Malformed entry; `provenance_required` not `true`;
+  unknown or forbidden operation; class `identity` or unknown; a write
+  operation without classes, `max_records >= 1` and `max_bytes >= 1`;
+  `max_bytes` over 1 MiB; namespace `*`, `main`, `default`, `test` or empty; an
+  `@alias` that cannot be expanded. Clients are named by fingerprint only.
 
 ## 3. Refusals
 

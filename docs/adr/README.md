@@ -130,6 +130,8 @@ This directory is the binding decision ledger for the v2 memory replatform. The 
 | ADR-104 | [Core Repository Execution V2](ADR-104-core-repository-execution-v2.md) | Proposed; accepted when merged by the decision owner |
 | ADR-105 | [Reviewed Remaining-Proof Classification in Release Evidence](ADR-105-reviewed-remaining-proof-classification-in-release-evidence.md) | Proposed; accepted when merged by the decision owner |
 | ADR-106 | [Public Probe Bodies and Connection-Secret Redaction](ADR-106-public-probe-bodies-and-connection-secret-redaction.md) | Proposed; accepted when merged by the decision owner |
+| ADR-107 | [Derived L9 Repository Grant Token](ADR-107-derived-l9-repository-grant-token.md) | Proposed; accepted when merged by the decision owner |
+| ADR-108 | [Envelope-Bound Hook Principal Over Client Credentials](ADR-108-envelope-bound-hook-principal.md) | Proposed; accepted when merged by the decision owner |
 
 ## Pending target amendments (Memory 3.0.0)
 
@@ -182,4 +184,4 @@ Run:
 python tools/assurance/validate_adrs.py
 ```
 
-The validator requires a contiguous ADR-001 through ADR-106 ledger and all mandatory sections.
+The validator requires a contiguous ADR-001 through ADR-108 ledger and all mandatory sections.

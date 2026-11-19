@@ -43,8 +43,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, ValidationInfo, field_validator
 
+from l9_graphite_memory.authz.derived_grants import expand_grant_field
+from l9_graphite_memory.authz.hook_principal import HookPrincipalRegistry
 from l9_graphite_memory.authz.signed_assertion import decode_json_object
 from l9_graphite_memory.contracts import MemoryPrincipal
 from l9_graphite_memory.contracts.identity import (
@@ -380,6 +382,10 @@ class VerifiedAccessToken:
     algorithm: str
     key_id: str
     claims: Mapping[str, Any]
+    #: True only for a token without an end user whose client id the caller
+    #: named as a bound hook principal (ADR-108). Every other user-less token
+    #: is refused inside :meth:`AccessTokenValidator.verify`.
+    userless: bool = False
 
 
 class AccessTokenValidator:
@@ -402,11 +408,18 @@ class AccessTokenValidator:
             clock=clock or time.monotonic,
         )
 
-    def verify(self, token: str) -> VerifiedAccessToken:
+    def verify(
+        self, token: str, *, hook_clients: frozenset[str] = frozenset()
+    ) -> VerifiedAccessToken:
         """Return the validated token, or raise ``AuthenticationError``.
 
         Order: shape, algorithm allow-list, key id, the issuer's key, then the
         signature and the claims. Nothing in a refusal repeats the token.
+
+        A token without an end user is refused unless its verified client id
+        is in ``hook_clients`` (ADR-108); then it is returned with
+        ``userless=True`` and only the hook registry may turn it into a
+        principal.
         """
 
         jwt = self._jwt
@@ -429,7 +442,17 @@ class AccessTokenValidator:
             raise AuthenticationError("access token subject is not usable")
         client_id = claims.get("azp", claims.get("client_id"))
         client_id = client_id if isinstance(client_id, str) and client_id else None
-        if _is_userless(claims, subject=subject, client_id=client_id):
+        userless = _is_userless(claims, subject=subject, client_id=client_id)
+        if userless and client_id is not None and client_id in hook_clients:
+            return VerifiedAccessToken(
+                subject=subject,
+                client_id=client_id,
+                algorithm=algorithm,
+                key_id=key_id,
+                claims=claims,
+                userless=True,
+            )
+        if userless:
             log.warning(
                 "user-less access token refused",
                 extra={"subject_fingerprint": _fingerprint(subject)},
@@ -536,6 +559,14 @@ class OAuthSubjectGrant(BaseModel):
     write_namespaces: tuple[str, ...] = ()
     promote_namespaces: tuple[str, ...] = ()
     is_admin: bool = False
+
+    @field_validator("read_namespaces", "write_namespaces", "promote_namespaces", mode="after")
+    @classmethod
+    def _expand_derived_grants(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # ADR-107: `@l9-repositories` expands here, once, at grant load.
+        return expand_grant_field(str(info.field_name), value)
 
 
 def subject_grants_from_config(raw: Mapping[str, Any]) -> dict[str, OAuthSubjectGrant]:
@@ -718,6 +749,7 @@ class OAuthResourceServer:
         *,
         grants: Mapping[str, Any],
         actors: Mapping[str, Any] | None = None,
+        hooks: HookPrincipalRegistry | None = None,
         fetch: Fetch | None = None,
         clock: Clock | None = None,
     ) -> None:
@@ -727,6 +759,9 @@ class OAuthResourceServer:
         )
         self._grants = subject_grants_from_config(grants)
         self._actors = actor_bindings_from_config(actors or {})
+        # Hook principals (ADR-108): operator-bound client-credentials clients.
+        # Absent, every user-less token is refused exactly as ADR-103 says.
+        self._hooks = hooks if hooks is not None else HookPrincipalRegistry(settings, {})
 
     @classmethod
     def from_environment(
@@ -755,7 +790,8 @@ class OAuthResourceServer:
                 actors = decode_json_object(raw_actors, OAUTH_ACTORS_ENV)
             except AuthenticationError as exc:
                 raise ConfigurationError(str(exc)) from exc
-        return cls(settings, grants=grants, actors=actors, fetch=fetch)
+        hooks = HookPrincipalRegistry.from_environment(settings)
+        return cls(settings, grants=grants, actors=actors, hooks=hooks, fetch=fetch)
 
     @property
     def issuer(self) -> str:
@@ -777,7 +813,13 @@ class OAuthResourceServer:
         grant is authenticated and holds no namespace.
         """
 
-        verified = self._validator.verify(_bearer(authorization))
+        verified = self._validator.verify(
+            _bearer(authorization), hook_clients=self._hooks.client_ids
+        )
+        if verified.userless:
+            # A bound hook client: never a person, never an agent. Its grant
+            # and envelope come only from L9_MEMORY_HOOK_PRINCIPALS_JSON.
+            return self._hooks.principal_for(verified.client_id)
         grant = self._grants.get(verified.subject) or OAuthSubjectGrant()
         binding = (
             self._actors.get(verified.subject, {}).get(verified.client_id)

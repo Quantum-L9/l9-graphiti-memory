@@ -16,7 +16,14 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from l9_graphite_memory.graph.ports import DEFAULT_RELATIONSHIP_ALLOWLIST
 
@@ -41,6 +48,22 @@ class TokenPrincipalConfig(BaseModel):
     maintain_namespaces: tuple[str, ...] = ()
     is_admin: bool = False
     is_global_admin: bool = False
+
+    @field_validator(
+        "read_namespaces",
+        "write_namespaces",
+        "promote_namespaces",
+        "maintain_namespaces",
+        mode="after",
+    )
+    @classmethod
+    def _expand_derived_grants(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # ADR-107: `@l9-repositories` expands here, once, at grant load.
+        from l9_graphite_memory.authz.derived_grants import expand_grant_field
+
+        return expand_grant_field(str(info.field_name), value)
 
 
 class MemorySettings(BaseModel):
@@ -174,6 +197,23 @@ class MemorySettings(BaseModel):
     local_write_namespaces: tuple[str, ...] = ()
     local_promote_namespaces: tuple[str, ...] = ()
     local_maintain_namespaces: tuple[str, ...] = ()
+
+    @field_validator(
+        "local_read_namespaces",
+        "local_write_namespaces",
+        "local_promote_namespaces",
+        "local_maintain_namespaces",
+        mode="after",
+    )
+    @classmethod
+    def _expand_derived_grants(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # ADR-107: `@l9-repositories` expands here, once, at grant load.
+        from l9_graphite_memory.authz.derived_grants import expand_grant_field
+
+        return expand_grant_field(str(info.field_name), value)
+
     local_is_admin: bool = False
     local_is_global_admin: bool = False
 

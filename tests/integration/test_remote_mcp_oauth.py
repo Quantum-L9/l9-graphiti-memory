@@ -22,6 +22,7 @@ httpx2 = pytest.importorskip("httpx2", reason="the HTTP proof needs an HTTP clie
 
 from l9_graphite_memory.adapters import InMemoryRecordStore, NullProjection
 from l9_graphite_memory.authz import oauth
+from l9_graphite_memory.authz.hook_principal import HOOK_PRINCIPALS_ENV
 from l9_graphite_memory.authz.oauth import (
     OAUTH_ACTORS_ENV,
     OAUTH_GRANTS_ENV,
@@ -578,3 +579,105 @@ def test_a_client_credentials_token_is_refused_with_401(
     token = issuer.access_token(**claims)
     response = _post(bound_client, rpc("tools/list"), token=token)
     _assert_unauthorized(response, presented=token)
+
+
+# --- hook principal over client credentials (ADR-108) -------------------------
+
+HOOK_CLIENT = "l9-memory-hooks-client-for-tests"
+HOOK_PRINCIPALS = {
+    HOOK_CLIENT: {
+        "surface": "claude-code",
+        "operations": ["write", "ingest_candidate", "close"],
+        "record_classes": ["observation", "meta", "semantic"],
+        "max_records": 1,
+        "max_bytes": 65536,
+        "provenance_required": True,
+        "write_namespaces": [HOME_NAMESPACE],
+    }
+}
+
+
+def _hook_token(issuer: FakeIssuer, client: str = HOOK_CLIENT) -> str:
+    """An Auth0-profile client-credentials token for *client*."""
+
+    return issuer.access_token(gty="client-credentials", sub=f"{client}@clients", azp=client)
+
+
+@pytest.fixture
+def hook_client(
+    issuer: FakeIssuer, service: MemoryService, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Any]:
+    """A server with one bound hook principal and the ordinary person actor."""
+
+    monkeypatch.setenv(OAUTH_ACTORS_ENV, json.dumps(ACTORS))
+    monkeypatch.setenv(HOOK_PRINCIPALS_ENV, json.dumps(HOOK_PRINCIPALS))
+    runtime = MemoryRuntime(settings=_settings(), service=service)
+    try:
+        with (
+            serve(create_http_app(runtime)) as url,
+            httpx2.Client(base_url=url, timeout=10) as http,
+        ):
+            yield http
+    finally:
+        runtime.close()
+
+
+def test_a_bound_hook_client_lists_only_its_tools(hook_client, issuer) -> None:
+    response = _post(hook_client, rpc("tools/list"), token=_hook_token(issuer))
+    assert response.status_code == 200, response.text
+    names = {item["name"] for item in response.json()["result"]["tools"]}
+    assert names == {"memory.ingest", "memory.ingest_governed_candidate", "memory.close"}
+
+
+def test_a_bound_hook_client_writes_with_hook_provenance(hook_client, issuer, service) -> None:
+    response = _post(
+        hook_client,
+        tool("memory.ingest", {"namespace": HOME_NAMESPACE, "content": "hook close note"}),
+        token=_hook_token(issuer),
+    )
+    assert response.status_code == 200, response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None
+    assert "hook-surface:claude-code" in record.tags
+    assert record.provenance.source_agent_id is None
+
+
+def test_a_bound_hook_client_cannot_use_the_agent_lane(hook_client, issuer) -> None:
+    response = _post(
+        hook_client,
+        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": "x"}),
+        token=_hook_token(issuer),
+    )
+    error = response.json()["error"]
+    assert error["data"]["type"] == "AuthorizationError" and "not bound" in error["message"]
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"gty": "client-credentials", "sub": "other@clients", "azp": "other"},
+        {"gty": "client-credentials"},
+        {"sub": f"{CLIENT_ID}@clients"},
+    ],
+    ids=["unbound-client", "person-client-without-user", "clients-subject"],
+)
+def test_an_unbound_client_credentials_token_is_still_refused(
+    hook_client, issuer, claims: dict[str, Any]
+) -> None:
+    token = issuer.access_token(**claims)
+    response = _post(hook_client, rpc("tools/list"), token=token)
+    _assert_unauthorized(response, presented=token)
+
+
+def test_a_person_token_is_unchanged_beside_a_hook_binding(hook_client, issuer, service) -> None:
+    response = _post(
+        hook_client,
+        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": "person write"}),
+        token=issuer.access_token(),
+    )
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None and record.provenance.source_agent_id == "claude-code"

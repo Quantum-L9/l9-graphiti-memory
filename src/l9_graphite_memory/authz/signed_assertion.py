@@ -26,8 +26,9 @@ import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
 
+from l9_graphite_memory.authz.derived_grants import expand_grant_field
 from l9_graphite_memory.contracts.identity import (
     ACTOR_REGISTRY_PREFIX,
     AGENT_BINDINGS_REF,
@@ -83,6 +84,14 @@ class AgentDoorGrant(BaseModel):
     write_namespaces: tuple[str, ...] = ()
     promote_namespaces: tuple[str, ...] = ()
     is_admin: bool = False
+
+    @field_validator("read_namespaces", "write_namespaces", "promote_namespaces", mode="after")
+    @classmethod
+    def _expand_derived_grants(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # ADR-107: `@l9-repositories` expands here, once, at grant load.
+        return expand_grant_field(str(info.field_name), value)
 
 
 def signing_keys_from_config(raw: Mapping[str, Any]) -> dict[str, str]:

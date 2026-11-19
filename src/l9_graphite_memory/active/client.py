@@ -311,6 +311,15 @@ class ActiveAgentSession:
         self._lease: AgentLease | None = None
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._heartbeat_failures = 0
+        # One heartbeat at a time. The supervised loop is not the only caller
+        # of `_heartbeat_once()`, and a renew, resynchronization or
+        # re-registration suspends on the store between lifecycle transitions.
+        # Two unserialized heartbeats that both saw an expired lease both
+        # entered `_reregister()`, and the second attempted the illegal
+        # RE_REGISTERING -> RE_REGISTERING edge. Under this lock the later
+        # heartbeat runs after the earlier one finished and renews the lease
+        # that re-registration issued.
+        self._heartbeat_lock = asyncio.Lock()
         self._background_exception: BaseException | None = None
         self._closed = asyncio.Event()
 
@@ -433,6 +442,10 @@ class ActiveAgentSession:
                 self._lifecycle.transition_to(ActiveAgentSessionState.DEGRADED)
 
     async def _heartbeat_once(self) -> None:
+        async with self._heartbeat_lock:
+            await self._heartbeat_once_locked()
+
+    async def _heartbeat_once_locked(self) -> None:
         assert self._lease is not None
         try:
             await self._store.renew(self._lease)

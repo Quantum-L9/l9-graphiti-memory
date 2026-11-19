@@ -68,7 +68,7 @@ from l9_graphite_memory.errors import (
     StoreConnectionError,
     StoreError,
 )
-from l9_graphite_memory.mcp_tools import MCPToolApplication, tool_definitions
+from l9_graphite_memory.mcp_tools import MCPToolApplication, tool_definitions_for
 from l9_graphite_memory.observability import configure_logging, get_logger
 from l9_graphite_memory.public_probe import public_health, public_readiness
 from l9_graphite_memory.redaction import redact_connection_error
@@ -158,7 +158,7 @@ class MCPServer:
         if method == "notifications/initialized":
             return None
         if method == "tools/list":
-            return self.response(request_id, {"tools": tool_definitions()})
+            return self.response(request_id, {"tools": tool_definitions_for(principal)})
         if method == "tools/call":
             name = params.get("name")
             arguments = params.get("arguments", {})
