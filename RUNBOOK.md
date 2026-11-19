@@ -309,6 +309,7 @@ never committed and never in the profile (names only; `docs/REMOTE_MCP_CONTRACT.
 | `L9_MEMORY_POSTGRES_DSN` | yes | Section B step 5. |
 | `L9_MEMORY_OAUTH_GRANTS_JSON` | yes | Token subject (`sub`) to `read_namespaces`, `write_namespaces`, `promote_namespaces`, `roles`. `{}` grants nobody; an `is_admin` grant stops startup. |
 | `L9_MEMORY_OAUTH_ACTORS_JSON` | no | Token subject to client id to `actor_ref` (and optional `surface_ref`) in the organization's canonical coordinates. Absent, every OAuth write is refused and reads still work. A client id is never an actor. |
+| `L9_MEMORY_HOOK_PRINCIPALS_JSON` | no | Client id of the `l9-memory-hooks` machine application to its hook envelope (ADR-108; shape in `docs/REMOTE_MCP_CONTRACT.md` §2b). Absent, every client-credentials token is refused. |
 | `L9_MEMORY_LOCAL_TENANT_ID`, `L9_MEMORY_LOCAL_ORGANIZATION_ID`, `L9_MEMORY_LOCAL_WORKSPACE_ID` | tenant yes | The tenant, organization and workspace every OAuth principal carries. |
 
 A subject or client id is an account identifier, not a secret, but it is still
@@ -359,6 +360,80 @@ the token to, from a checkout of that release:
 ```bash
 PYTHONPATH=src python -c 'from l9_graphite_memory.authz.derived_grants import expand_namespace_grants as e, L9_REPOSITORIES_TOKEN as t; print("read:", list(e([t], scope="read"))); print("write/promote/maintain:", list(e([t], scope="write")))'
 ```
+
+#### Create the hook principal by API (no UI)
+
+ADR-108. Lets Cursor-Governance lifecycle hooks write to the hosted service
+directly, with no agent relay. Every step is an API call; nothing is clicked.
+Run it from a workstation, not on C1. `$AUTH0_DOMAIN` is the tenant domain of
+`L9_MEMORY_HTTP_OAUTH_ISSUER` (without `https://` and the trailing slash).
+
+1. **Management API token.** Use a Management API machine application the
+   tenant already has, with `create:clients`, `create:client_grants` and
+   `read:clients`:
+
+   ```bash
+   MGMT_TOKEN=$(curl -fsS "https://$AUTH0_DOMAIN/oauth/token" \
+     -H 'content-type: application/json' \
+     -d "{\"grant_type\":\"client_credentials\",\"client_id\":\"$MGMT_CLIENT_ID\",\"client_secret\":\"$MGMT_CLIENT_SECRET\",\"audience\":\"https://$AUTH0_DOMAIN/api/v2/\"}" \
+     | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+   ```
+
+2. **Create `l9-memory-hooks`** (`app_type` `non_interactive` is Auth0's
+   machine-to-machine type). The response holds `client_id` and
+   `client_secret`; keep it in a file with mode `0600`, never in a terminal
+   scrollback or a ticket:
+
+   ```bash
+   umask 077
+   curl -fsS -X POST "https://$AUTH0_DOMAIN/api/v2/clients" \
+     -H "authorization: Bearer $MGMT_TOKEN" -H 'content-type: application/json' \
+     -d '{"name":"l9-memory-hooks","app_type":"non_interactive","grant_types":["client_credentials"],"token_endpoint_auth_method":"client_secret_post"}' \
+     > l9-memory-hooks.json
+   HOOK_CLIENT_ID=$(python3 -c 'import json; print(json.load(open("l9-memory-hooks.json"))["client_id"])')
+   ```
+
+3. **Authorize it for the Memory API** (no scopes are needed; the server
+   grants nothing from scopes):
+
+   ```bash
+   curl -fsS -X POST "https://$AUTH0_DOMAIN/api/v2/client-grants" \
+     -H "authorization: Bearer $MGMT_TOKEN" -H 'content-type: application/json' \
+     -d "{\"client_id\":\"$HOOK_CLIENT_ID\",\"audience\":\"https://memory.quantumaipartners.com/mcp\",\"scope\":[]}"
+   ```
+
+4. **Infisical, client side.** In project `cursor-governance`, write
+   `L9_MEMORY_HOOK_CLIENT_ID` and `L9_MEMORY_HOOK_CLIENT_SECRET` from
+   `l9-memory-hooks.json` (Infisical API or CLI, value read from the file).
+   Then delete the file.
+
+5. **Infisical, server side.** In project `l9-graphite-memory`, environment
+   `prod`, write `L9_MEMORY_HOOK_PRINCIPALS_JSON` keyed by `$HOOK_CLIENT_ID`,
+   with the envelope of `docs/REMOTE_MCP_CONTRACT.md` §2b. Record classes are
+   service classes: a session close is `meta`, a governed candidate is
+   `semantic`, `session_summary` is `episodic`.
+
+6. **Redeploy** (an Infisical change, not a release). The server validates the
+   binding at startup and refuses to start, naming the client by fingerprint,
+   if it is malformed or over-broad.
+
+7. **Check.** A client-credentials token for `l9-memory-hooks` lists only the
+   bound tools; `memory.write_agent` answers `-32601`/`-32010`:
+
+   ```bash
+   TOKEN=$(curl -fsS "https://$AUTH0_DOMAIN/oauth/token" -H 'content-type: application/json' \
+     -d "{\"grant_type\":\"client_credentials\",\"client_id\":\"$HOOK_CLIENT_ID\",\"client_secret\":\"$HOOK_CLIENT_SECRET\",\"audience\":\"https://memory.quantumaipartners.com/mcp\"}" \
+     | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+   curl -fsS -X POST https://memory.quantumaipartners.com/mcp \
+     -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+     -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2025-06-18' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   ```
+
+**Rollback:** remove the client's key from `L9_MEMORY_HOOK_PRINCIPALS_JSON`
+(or the variable) and redeploy; every client-credentials token is refused
+again. Revoke at the source with `DELETE /api/v2/client-grants/<id>` or by
+rotating the secret (`POST /api/v2/clients/<client_id>/rotate-secret`).
 
 **[not run on C1]** Auth0 tenant settings the door depends on, each confirmed
 by the live PKCE receipt on issue #108 (2026-11-13T19:25:56Z, `receipt_sha256`

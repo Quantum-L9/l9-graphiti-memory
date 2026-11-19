@@ -56,6 +56,39 @@ SEMANTIC_DIGEST_COORDINATES: tuple[str, ...] = (
 )
 
 
+#: ``auth_method`` of a hook principal (ADR-108): a client-credentials access
+#: token whose client id the operator bound in ``L9_MEMORY_HOOK_PRINCIPALS_JSON``.
+HOOK_AUTH_METHOD = "oauth_client_credentials"
+#: ``principal_type`` of a hook principal. It is neither a person nor an agent.
+HOOK_PRINCIPAL_TYPE = "hook"
+#: Provenance prefix every record written by a hook principal carries.
+HOOK_SURFACE_PROVENANCE_PREFIX = "hook-surface:"
+
+
+class HookEnvelope(BaseModel):
+    """What one hook principal may do per request (ADR-108).
+
+    Built only by the server from operator data; a request cannot widen it.
+    ``record_classes`` holds canonical ``MemoryClass`` values. Provenance is
+    always required, so the field admits only ``True``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    surface: str = Field(min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    operations: tuple[str, ...] = Field(min_length=1)
+    record_classes: tuple[str, ...] = ()
+    max_records: int = Field(ge=0)
+    max_bytes: int = Field(ge=0)
+    provenance_required: Literal[True] = True
+
+    @property
+    def provenance(self) -> str:
+        """The ``hook-surface:<surface>`` provenance this principal's records carry."""
+
+        return f"{HOOK_SURFACE_PROVENANCE_PREFIX}{self.surface}"
+
+
 class MemoryPrincipal(BaseModel):
     """Server-derived identity used for every authorization decision."""
 
@@ -86,6 +119,35 @@ class MemoryPrincipal(BaseModel):
     #: OAuth door only (ADR-103). Surface coordinate from the same binding,
     #: or ``None`` when the operator did not bind one (unknown stays null).
     surface_ref: str | None = Field(default=None, max_length=300)
+    #: Hook door only (ADR-108). ``"hook"`` for a principal built from an
+    #: operator-bound client-credentials token; ``None`` for every other door.
+    principal_type: Literal["hook"] | None = None
+    #: Hook door only (ADR-108). The operator-declared envelope the MCP layer
+    #: enforces on every call. Present exactly when ``principal_type`` is hook.
+    hook_envelope: HookEnvelope | None = None
+
+    @model_validator(mode="after")
+    def _hook_principal_is_bounded(self) -> MemoryPrincipal:
+        is_hook = self.principal_type == HOOK_PRINCIPAL_TYPE
+        if is_hook != (self.hook_envelope is not None):
+            raise ValueError("a hook principal carries a hook envelope, and only it does")
+        if is_hook != (self.auth_method == HOOK_AUTH_METHOD):
+            raise ValueError(f"auth_method {HOOK_AUTH_METHOD} is the hook principal's alone")
+        if is_hook and (
+            self.agent_id is not None
+            or self.user_id is not None
+            or self.actor_evidence_refs
+            or self.surface_ref is not None
+            or self.is_admin
+            or self.is_global_admin
+            or self.promote_namespaces
+            or self.maintain_namespaces
+        ):
+            raise ValueError(
+                "a hook principal has no actor, no user, no surface coordinate, "
+                "no promote or maintain grant and no administrator authority"
+            )
+        return self
 
     @property
     def can_cross_tenant(self) -> bool:
@@ -180,7 +242,7 @@ CALLER_IDENTITY_ARGUMENT_KEYS = frozenset(
 #: built from a validated access token and the ``http_auth_mode`` value that
 #: selects the resource server (ADR-102). Every comparison reads this name.
 OAUTH_AUTH_METHOD = "oauth"
-_CONSEQUENTIAL_OAUTH_METHODS = frozenset({OAUTH_AUTH_METHOD})
+_CONSEQUENTIAL_OAUTH_METHODS = frozenset({OAUTH_AUTH_METHOD, HOOK_AUTH_METHOD})
 
 
 class HostedIdentityCoordinates(BaseModel):
