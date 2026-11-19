@@ -716,8 +716,17 @@ class SQLiteRecordStore:
             )
 
     @staticmethod
+    def _named_cell(row: sqlite3.Row, name: str) -> str:
+        """Read one column by name through an integer index.
+
+        ``sqlite3.Row`` accepts a column name. A name does not implement
+        ``__index__``, so the lookup goes through ``keys().index``.
+        """
+        return str(row[row.keys().index(name)])
+
+    @staticmethod
     def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
-        raw = json.loads(str(row["record_json"]))
+        raw = json.loads(SQLiteRecordStore._named_cell(row, "record_json"))
         return schema_registry.read_record(raw)
 
     def get_record(self, record_id: UUID) -> MemoryRecord | None:
@@ -1302,9 +1311,9 @@ class SQLiteRecordStore:
     def _row_to_link(row: sqlite3.Row) -> ProjectionLink:
         # The columns are the durable key; the JSON of a migrated schema-7 row
         # predates target identity and is read under the key it is stored at.
-        data = json.loads(str(row["link_json"]))
-        data["target_identity"] = str(row["target_identity"])
-        data["provider_type"] = str(row["provider_type"])
+        data = json.loads(SQLiteRecordStore._named_cell(row, "link_json"))
+        data["target_identity"] = SQLiteRecordStore._named_cell(row, "target_identity")
+        data["provider_type"] = SQLiteRecordStore._named_cell(row, "provider_type")
         return ProjectionLink.model_validate(data)
 
     def get_projection_link(

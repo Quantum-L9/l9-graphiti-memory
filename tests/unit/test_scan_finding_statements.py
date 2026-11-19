@@ -17,6 +17,7 @@ the Git blob id that must stay SHA-1 because Git defines it that way.
 from __future__ import annotations
 
 import importlib.util
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -151,3 +152,17 @@ def test_blob_id_is_the_git_blob_id(tmp_path: Path) -> None:
             check=True,
         ).stdout.strip()
         assert topology.blob_id(data) == expected
+
+
+def test_named_cell_reads_a_sqlite_row_by_column_name() -> None:
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.execute("CREATE TABLE sample (record_json TEXT, provider_type TEXT)")
+    connection.execute(
+        "INSERT INTO sample (record_json, provider_type) VALUES (?, ?)",
+        ('{"ok": true}', "graph"),
+    )
+    row = connection.execute("SELECT record_json, provider_type FROM sample").fetchone()
+    assert row is not None
+    assert SQLiteRecordStore._named_cell(row, "provider_type") == "graph"
+    assert SQLiteRecordStore._named_cell(row, "record_json") == '{"ok": true}'
