@@ -5,22 +5,69 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.4.0
-#   updated: 2026-09-27
+#   version: 2.5.0
+#   updated: 2026-11-20
 
+# Two lanes, one workflow (ADR-093 and ADR-097 amendments, 2026-11-20):
+#
+# - PR lane (`pull_request`, `push` to main): `validate` on Python 3.13, which
+#   carries the SonarQube Cloud upload, and `constellation-contract`.
+# - Nightly lane (`schedule`, `workflow_dispatch`): `validate` on Python 3.10,
+#   the oldest supported version, plus the live-service suites `graph-live` and
+#   `full-capability-live`. `nightly-gate` skips a scheduled firing only when
+#   main's HEAD already has a successful nightly-lane run of this workflow
+#   (tools/ci/nightly_head_gate.py); a lookup failure runs the lane, and a
+#   manual dispatch always runs it.
+#
+# Nothing is dropped: every job still runs, and each live suite still fails on
+# a skip. The expensive ones run once a night, and only when main changed.
 name: CI
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  # Nightly lane only. On a PR-lane event this job is skipped, and `validate`
+  # treats a skipped gate as "run".
+  nightly-gate:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Read-only lookup of earlier runs of this workflow.
+      actions: read
+    outputs:
+      should_run: ${{ steps.gate.outputs.should_run }}
+      reason: ${{ steps.gate.outputs.reason }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Decide whether main's HEAD still needs the nightly lane
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/nightly_head_gate.py --workflow ci.yml
+
   validate:
+    needs: nightly-gate
+    # PR lane: the gate is skipped and validate runs. Nightly lane: validate
+    # runs only when the gate says so. A failed gate fails the run, loudly.
+    if: >-
+      !cancelled() && (needs.nightly-gate.result == 'skipped' ||
+      (needs.nightly-gate.result == 'success' && needs.nightly-gate.outputs.should_run == 'true'))
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ['3.10', '3.13']
+        # PR lane: the newest supported Python (it carries the Sonar upload).
+        # Nightly lane: the oldest supported Python, so 3.10 compatibility
+        # stays proven every night main changes.
+        python-version: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.10"]' || '["3.13"]') }}
     # The shared canonical store is the production backend (ADR-072), so CI
     # runs the store, ledger, outbox-lease, and maintenance matrices against a
     # real PostgreSQL instance. Without it those cases skip and the suite would
@@ -171,6 +218,8 @@ jobs:
   # the V-001 execution count in tools/assurance/generate_validation_evidence.py
   # stays put instead of moving every time this job changes.
   constellation-contract:
+    # PR lane only.
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -216,12 +265,14 @@ jobs:
   # GI-080 proof in CI (ADR-093). The live graph-intelligence suites need a
   # Neo4j with GDS; without one they skip, so `validate` reports them as
   # skipped and they were proven only on a developer machine. This job gives
-  # them the backend and fails if any of them skips.
+  # them the backend and fails if any of them skips. Nightly lane.
   #
   # A separate job for the same reasons as constellation-contract: a Neo4j or
   # GDS download outage fails a check that names the graph backend, and the
   # suite that V-001 derives its proof from for `validate` (ADR-101) stays put.
   graph-live:
+    needs: nightly-gate
+    if: needs.nightly-gate.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     services:
       neo4j:
@@ -330,8 +381,10 @@ jobs:
   # every family required. `validate` has no Neo4j and `graph-live` has no
   # PostgreSQL or Redis, so the suite that proves the composed chain, the
   # per-family readiness verdict and the Redis outage behavior gets the three
-  # backends here and fails if any of its cases skips.
+  # backends here and fails if any of its cases skips. Nightly lane.
   full-capability-live:
+    needs: nightly-gate
+    if: needs.nightly-gate.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:

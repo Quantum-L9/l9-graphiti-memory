@@ -5,16 +5,17 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.0
-#   updated: 2026-09-27
+#   version: 2.5.1
+#   updated: 2026-11-20
 
 # Real-model live qualification (GI-080, ADR-093): graphiti-core 0.30.2 with
 # real LLM extraction, embeddings and reranking against Neo4j 5.26 + GDS 2.13.
 #
 # Nightly and on demand, not per PR: every run spends model tokens, and real
-# extraction is not deterministic. The deterministic live suites run on every
-# PR in ci.yml `graph-live`. This workflow fails, never skips: a missing
-# credential or a skipped test is a red run.
+# extraction is not deterministic. The deterministic live suites run in the
+# nightly lane of ci.yml (`graph-live`, ADR-093 amendment 2026-11-20). This
+# workflow fails, never skips: a missing credential or a skipped test is a red
+# run.
 name: Graph qualification
 on:
   schedule:
