@@ -196,6 +196,14 @@ Read `MIGRATION.md` "Upgrading from 2.6.0 to 3.0.0". In summary:
 - Known vulnerabilities cleared in `uv.lock`: cryptography 46.0.7 → 50.0.2 (constraint `>=50.0,<51`), certifi → 2026.10.23, pytest 8.4.2 → 9.0.3 with pytest-asyncio 1.3.0 (#122)
 - Phase 6 operator pack `tools/phase6/requirements.txt` pins moved to the `uv.lock` versions: cryptography 46.0.4 → 50.0.2, PyJWT 2.13.0 → 2.15.0 (the file ships in no wheel, sdist or image)
 
+## Unreleased — after 3.0.1 (namespace for every repository)
+
+Behaviour change on `main`, not yet in a version: the package version stays `3.0.1` until the next release is cut and admitted (ADR-094). Operator decisions 2026-11-20, mirrored from Cursor-Governance; ADR-107 amendment 2026-11-20.
+
+- **Quantum-L9/.github resolves to `dot-github`**, its registry id. The alias to `quantum-l9-github` is removed; that namespace is now a read-only legacy namespace (`namespace_binding.repository_legacy_namespaces`). `@l9-repositories` reaches it in read grants only, the registry entry carries it as `legacy_namespaces`, and `resolve_group` reports it as `legacy_group_ids`. Stored records are not moved or rewritten. Migration: a grant that lists `quantum-l9-github` explicitly for writes should add `dot-github`.
+- **Unregistered repositories derive a namespace** from the origin remote's `owner/name` (`acme/My_Repo` → `acme-my-repo`, method `derived_from_remote`), writable, never a registered, legacy, workspace or forbidden namespace. Registry and explicit namespaces win; a checkout without a remote keeps the read-only fallback.
+- **Repository corpus and group registry regenerated** from Quantum-L9/.github `main` `c788b99`: 34 → 61 projected repositories (adds `cognitive-engine-graphs` and `enrichment-inference-engine` among others); registry entries 44 → 64. Extras entries that the projection now carries are removed from `config/group_registry_extras.yaml`.
+
 ## Pending before the 3.0.0 tag
 
 - The 3.0.0 admission receipt `docs/receipts/l9-memory-release-3.0.0.md` (ADR-094; checked by `tools/assurance/verify_release_admission.py`). It is the operator's decision. It is written before the tag: since #125 the wheel and sdist are byte-reproducible, so it binds the candidate source revision and the digests that commit reproduces. The tag is then created on that same commit. Its digests come from `SOURCE_DATE_EPOCH=1784592000 bash scripts/build_release_artifacts.sh <dir>` on a clean checkout of that commit (#125).
