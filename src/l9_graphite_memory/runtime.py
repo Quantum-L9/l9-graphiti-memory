@@ -402,6 +402,11 @@ def local_principal_for_resolution(
         )
     else:
         read_values = [resolution.group_id]
+        # Records the repository wrote under a former namespace stay readable;
+        # they never become a write target.
+        read_values.extend(
+            legacy for legacy in resolution.legacy_group_ids if legacy not in read_values
+        )
         if include_workspace and resolution.group_id != settings.workspace_namespace:
             read_values.append(settings.workspace_namespace)
         write_namespaces = () if resolution.readonly else (resolution.group_id,)

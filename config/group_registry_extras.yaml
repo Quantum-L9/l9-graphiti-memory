@@ -26,38 +26,12 @@ repos:
     path_hints: [Cursor-Governance, GlobalCommands]
     integrates_with: [l9-graphiti-memory]
   cognitive-engine-graphs:
-    github: Quantum-L9/Cognitive.Engine.Graphs
     remote_patterns: ['*/Cognitive.Engine.Graphs*', '*/cognitive-engine-graphs*']
     path_hints: [Cognitive.Engine.Graphs, cognitive-engine-graphs, CEG]
     integrates_with: [l9-graphiti-memory]
   l9-node-template:
     remote_patterns: ['*/L9-Node-Template*']
     path_hints: [L9-Node-Template]
-  constellation-gate:
-    github: Quantum-L9/Constellation.Gate
-    remote_patterns: ['*/Quantum-L9/Constellation.Gate', '*/Quantum-L9/Constellation.Gate.git', '*:Quantum-L9/Constellation.Gate', '*:Quantum-L9/Constellation.Gate.git']
-    path_hints: []
-    integrates_with: [cursor-governance]
-  enrichment-inference-engine:
-    github: Quantum-L9/Enrichment.Inference.Engine
-    remote_patterns: ['*/Quantum-L9/Enrichment.Inference.Engine', '*/Quantum-L9/Enrichment.Inference.Engine.git', '*:Quantum-L9/Enrichment.Inference.Engine', '*:Quantum-L9/Enrichment.Inference.Engine.git']
-    path_hints: []
-    integrates_with: [cursor-governance]
-  gate-sdk:
-    github: Quantum-L9/Gate_SDK
-    remote_patterns: ['*/Quantum-L9/Gate_SDK', '*/Quantum-L9/Gate_SDK.git', '*:Quantum-L9/Gate_SDK', '*:Quantum-L9/Gate_SDK.git']
-    path_hints: []
-    integrates_with: [cursor-governance]
-  ideaos:
-    github: Quantum-L9/IdeaOS
-    remote_patterns: ['*/Quantum-L9/IdeaOS', '*/Quantum-L9/IdeaOS.git', '*:Quantum-L9/IdeaOS', '*:Quantum-L9/IdeaOS.git']
-    path_hints: []
-    integrates_with: [cursor-governance]
-  splitwisely-ai:
-    github: Quantum-L9/SplitWisely.ai
-    remote_patterns: ['*/Quantum-L9/SplitWisely.ai', '*/Quantum-L9/SplitWisely.ai.git', '*:Quantum-L9/SplitWisely.ai', '*:Quantum-L9/SplitWisely.ai.git']
-    path_hints: []
-    integrates_with: [cursor-governance]
   l9-campaign-execution:
     github: Quantum-L9/l9-campaign-execution
     remote_patterns: ['*/Quantum-L9/l9-campaign-execution', '*/Quantum-L9/l9-campaign-execution.git', '*:Quantum-L9/l9-campaign-execution', '*:Quantum-L9/l9-campaign-execution.git']
@@ -71,10 +45,6 @@ repos:
   l9-revops:
     github: Quantum-L9/l9-revops
     remote_patterns: ['*/Quantum-L9/l9-revops', '*/Quantum-L9/l9-revops.git', '*:Quantum-L9/l9-revops', '*:Quantum-L9/l9-revops.git']
-    path_hints: []
-    integrates_with: [cursor-governance]
-  l9-state:
-    remote_patterns: ['*/Quantum-L9/l9-state', '*/Quantum-L9/l9-state.git', '*:Quantum-L9/l9-state', '*:Quantum-L9/l9-state.git']
     path_hints: []
     integrates_with: [cursor-governance]
   ib-odoo-19:

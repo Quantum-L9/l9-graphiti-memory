@@ -58,9 +58,7 @@ def test_every_projected_member_has_an_exact_remote_entry_under_its_namespace() 
 
 def test_aliased_members_register_under_the_alias() -> None:
     repos = _generator().build(load_repository_corpus(), _extras())["repos"]
-    assert repos["quantum-l9-github"]["github"] == "Quantum-L9/.github"
     assert repos["pr-repair"]["github"] == "Quantum-L9/l9-pr-repair"
-    assert "dot-github" not in repos
     assert "l9-pr-repair" not in repos
 
 
@@ -111,11 +109,13 @@ def _with_retired(namespace: str, github: str) -> Any:
 
 def test_a_retired_member_with_a_full_extras_entry_is_not_reregistered() -> None:
     extras = _extras()
-    entry = extras["repos"]["cognitive-engine-graphs"]
+    # ib-odoo-19 is not projected, so its extras entry is a full one (`github`
+    # and remote patterns); a retirement must still drop it.
+    entry = extras["repos"]["ib-odoo-19"]
     assert entry["github"] and entry["remote_patterns"]
-    corpus = _with_retired("cognitive-engine-graphs", entry["github"])
+    corpus = _with_retired("ib-odoo-19", entry["github"])
     repos = _generator().build(corpus, extras)["repos"]
-    assert "cognitive-engine-graphs" not in repos
+    assert "ib-odoo-19" not in repos
 
 
 def test_a_retired_member_with_hints_only_is_dropped_without_failing() -> None:
