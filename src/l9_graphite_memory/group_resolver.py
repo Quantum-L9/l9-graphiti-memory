@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from fnmatch import fnmatch
 from importlib.resources import files
@@ -25,6 +26,17 @@ from pydantic import BaseModel, ConfigDict
 from l9_graphite_memory.config import MemorySettings
 from l9_graphite_memory.errors import ConfigurationError
 
+#: A repository with an origin remote but no registry entry (operator decision
+#: 2026-11-20: memory works in every repository a session works in). The
+#: namespace is derived deterministically from the remote's ``owner/name``; it is
+#: an address the caller requests, never a grant. Same name and rule as
+#: Cursor-Governance ``ops/memory/namespace_context.py``.
+METHOD_DERIVED = "derived_from_remote"
+#: ``owner/name`` at the end of an origin URL (https, ssh, scp-like, proxy).
+_REMOTE_SLUG = re.compile(r"[:/](?P<owner>[^/:]+)/(?P<name>[^/]+?)(?:\.git)?/?$")
+#: The memory store's namespace grammar.
+_NAMESPACE_GRAMMAR = re.compile(r"^[a-z][a-z0-9-]{0,61}$")
+
 
 class GroupResolution(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -35,6 +47,57 @@ class GroupResolution(BaseModel):
     error: str | None = None
     warning: str | None = None
     matches: tuple[str, ...] = ()
+    #: Namespaces the resolved repository wrote under before its namespace
+    #: changed. Read-only: they keep stored history reachable and are never a
+    #: write target.
+    legacy_group_ids: tuple[str, ...] = ()
+
+
+def remote_identity(remote: str | None) -> str | None:
+    """``owner/name`` from an origin remote URL, or ``None``."""
+
+    if not remote:
+        return None
+    match = _REMOTE_SLUG.search(remote.strip())
+    if match is None:
+        return None
+    return f"{match.group('owner')}/{match.group('name')}"
+
+
+def derive_namespace(identity: str | None) -> str | None:
+    """A namespace for an unregistered repository, from its ``owner/name``.
+
+    Lowercase, every run of other characters becomes one hyphen, trimmed
+    (``acme/My_Repo`` -> ``acme-my-repo``). ``None`` when the result does not fit
+    the memory store's grammar ``^[a-z][a-z0-9-]{0,61}$``.
+    """
+
+    if not identity or "/" not in identity:
+        return None
+    candidate = re.sub(r"[^a-z0-9]+", "-", identity.lower()).strip("-")
+    return candidate if _NAMESPACE_GRAMMAR.match(candidate) else None
+
+
+def _legacy_group_ids(config: Any, forbidden: set[str]) -> tuple[str, ...]:
+    if not isinstance(config, dict):
+        return ()
+    return tuple(
+        str(value)
+        for value in config.get("legacy_namespaces") or []
+        if str(value).strip() and str(value) not in forbidden
+    )
+
+
+def _reserved_namespaces(
+    repositories: dict[str, Any], forbidden: set[str], workspace: str
+) -> set[str]:
+    """Every namespace the registry already gives a meaning; a derivation never takes one."""
+
+    reserved = {str(slug) for slug in repositories} | forbidden | {workspace}
+    for config in repositories.values():
+        if isinstance(config, dict):
+            reserved.update(str(value) for value in config.get("legacy_namespaces") or [])
+    return reserved
 
 
 def registry_path(settings: MemorySettings | None = None) -> Path:
@@ -122,7 +185,11 @@ def resolve_group(
     unique = tuple(sorted(set(remote_matches or path_matches)))
     if len(unique) == 1:
         return GroupResolution(
-            group_id=unique[0], method="registry", readonly=False, matches=unique
+            group_id=unique[0],
+            method="registry",
+            readonly=False,
+            matches=unique,
+            legacy_group_ids=_legacy_group_ids(repositories.get(unique[0]), forbidden),
         )
     if len(unique) > 1:
         return GroupResolution(
@@ -131,6 +198,23 @@ def resolve_group(
             readonly=True,
             error=f"ambiguous namespace match: {list(unique)}",
             matches=unique,
+        )
+
+    # An unregistered repository with an origin remote gets the namespace its
+    # owner/name derives to, unless that namespace already means something in
+    # the registry (a registered slug, a legacy namespace, the workspace
+    # namespace) or is forbidden. A checkout without a remote derives nothing.
+    identity = remote_identity(remote)
+    derived = derive_namespace(identity)
+    if derived and derived not in _reserved_namespaces(repositories, forbidden, workspace):
+        return GroupResolution(
+            group_id=derived,
+            method=METHOD_DERIVED,
+            readonly=False,
+            warning=(
+                f"repository {identity} is not in the namespace registry; "
+                f"namespace {derived!r} is derived from its origin remote"
+            ),
         )
 
     on_failure = str(

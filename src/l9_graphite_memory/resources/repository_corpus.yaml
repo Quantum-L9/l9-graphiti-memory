@@ -8,21 +8,45 @@ authority:
 projection:
   view_ref: l9.repository-view/memory-namespace-l9@1
   source_repository: Quantum-L9/.github
-  source_revision: dd780b957b301acf5443013708105b7a76e3aa7b
+  source_revision: c788b991f2ed5f670a2d5660a7faa4e1d52f64e3
   sources:
     repository_registry:
       artifact_ref: l9.repository-registry/global@1
-      digest: sha256:ef4a8d2a57fd12b9261582e977c27a074639a490b5e57e134f608493f67a09e8
+      digest: sha256:ee2d03e6d4fc80184e5d428888db026fc4b12a013c44950e8752a129cf595afd
     repository_classes:
       artifact_ref: l9.repository-classes/global@1
       digest: sha256:1ba62a3e03423a35a55fd08dcc53bd8ce377d5c2406da32cc741ee7a385b7cdd
   namespace_aliases:
     artifact_ref: l9.memory/repository-corpus-binding@1
-    digest: sha256:85837111c5ec71666c372b851619d59543d64de67fe6b6e279c8ff5f05e74eca
+    digest: sha256:a2b0bb9fe197157495641a0dbec49b73614c71becd4627f1680f60b2682f2695
 namespace:
   logical: l9
 repository_class_ref: l9.repository-class/l9@1
 repositories:
+- id: clawdbot
+  namespace: clawdbot
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: clawdbot
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: cognitive-engine-graphs
+  namespace: cognitive-engine-graphs
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: Cognitive.Engine.Graphs
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: constellation-gate
+  namespace: constellation-gate
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: Constellation.Gate
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
 - id: cursor-governance
   namespace: cursor-governance
   coordinate:
@@ -31,12 +55,92 @@ repositories:
     repository: Cursor-Governance
   lifecycle: current
   class_ref: l9.repository-class/l9@1
+- id: deckhouse
+  namespace: deckhouse
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: Deckhouse
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: deckhouseodoo
+  namespace: deckhouseodoo
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: DeckhouseOdoo
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
 - id: dot-github
-  namespace: quantum-l9-github
+  namespace: dot-github
   coordinate:
     provider: github
     organization: Quantum-L9
     repository: .github
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: emma-v1-0
+  namespace: emma-v1-0
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: emma_v1.0
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: enrichment-inference-engine
+  namespace: enrichment-inference-engine
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: Enrichment.Inference.Engine
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: gate-sdk
+  namespace: gate-sdk
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: Gate_SDK
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: golden-repo
+  namespace: golden-repo
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: golden-repo
+  lifecycle: retired
+  class_ref: l9.repository-class/l9@1
+- id: governance-active
+  namespace: governance-active
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: Governance-Active
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: ib-founderos-runtime
+  namespace: ib-founderos-runtime
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: IB-Founderos-Runtime
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: ib-identityos
+  namespace: ib-identityos
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: IB-IdentityOS
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: ideaos
+  namespace: ideaos
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: IdeaOS
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: igorbot
@@ -45,6 +149,14 @@ repositories:
     provider: github
     organization: Quantum-L9
     repository: igorbot
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: infisical-config
+  namespace: infisical-config
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: infisical-config
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-assurance
@@ -133,6 +245,14 @@ repositories:
     provider: github
     organization: Quantum-L9
     repository: l9-constellation-topology
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: l9-cto
+  namespace: l9-cto
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: l9-cto
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-dependency-template
@@ -279,12 +399,108 @@ repositories:
     repository: l9-wip
   lifecycle: current
   class_ref: l9.repository-class/l9@1
+- id: llm-router
+  namespace: llm-router
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: LLM-Router
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: mack-5-0
+  namespace: mack-5-0
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: Mack-5.0
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: odoo-enterprise
+  namespace: odoo-enterprise
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: odoo-enterprise
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: openclaw
+  namespace: openclaw
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: openclaw
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: platform-state-service
+  namespace: platform-state-service
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: platform-state-service
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: quantum-dashboard
+  namespace: quantum-dashboard
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: quantum-dashboard
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: quantum-website-cursor
+  namespace: quantum-website-cursor
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: Quantum-Website-Cursor
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: safehavenrr-site
+  namespace: safehavenrr-site
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: safehavenrr-site
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
 - id: seo-bot
   namespace: seo-bot
   coordinate:
     provider: github
     organization: Quantum-L9
     repository: SEO-Bot
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: sm-microbidlocal
+  namespace: sm-microbidlocal
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: SM-MicroBidLocal
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: splitwisely-ai
+  namespace: splitwisely-ai
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: SplitWisely.ai
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: sustainabilitysolutions1
+  namespace: sustainabilitysolutions1
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: SustainabilitySolutions1
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: venture-forge-toolbox
+  namespace: venture-forge-toolbox
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: venture-forge-toolbox
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: website-bot

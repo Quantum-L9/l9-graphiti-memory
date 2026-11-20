@@ -91,8 +91,15 @@ namespace_binding:
   # addresses, not membership: they add and remove no repository. The projector
   # digests this table into the corpus; the loader refuses a disagreement.
   repository_aliases:
-    dot-github: quantum-l9-github
     l9-pr-repair: pr-repair
+  # Memory-owned read-only addresses (operator decision 2026-11-20). The
+  # canonical namespace of Quantum-L9/.github is its registry id `dot-github`;
+  # records written earlier under `quantum-l9-github` stay readable through
+  # this table. A legacy namespace widens what a read may name, never what a
+  # write may name, and adds or removes no repository. Stored data is never
+  # moved or rewritten.
+  repository_legacy_namespaces:
+    dot-github: [quantum-l9-github]
   rules:
     l9_member_must_use_runtime_namespace: true
     nonmember_may_not_use_runtime_namespace: true

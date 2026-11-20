@@ -8,7 +8,10 @@ Each current or superseded member of the receipt-verified corpus becomes one
 - `remote_patterns` are the coordinate's four exact remote forms;
 - `path_hints` is empty. The resolver matches path hints as substrings, so a
   bare directory name is not evidence of identity (the RECON-0 contract in
-  tests/unit/test_group_resolver.py). Path hints come only from the extras.
+  tests/unit/test_group_resolver.py). Path hints come only from the extras;
+- `legacy_namespaces`, only when the member has any, carries the read-only
+  namespaces the repository wrote under before its namespace changed (from the
+  binding's `repository_legacy_namespaces`). They are never write targets.
 
 `config/group_registry_extras.yaml` then adds hand-maintained hints to those
 entries and whole entries for repositories the projection does not yet carry.
@@ -76,12 +79,15 @@ def _remote_forms(owner_repo: str) -> list[str]:
 
 def _projected_entry(member: RepositoryMember) -> dict[str, Any]:
     coordinate = member.coordinate
-    return {
+    entry: dict[str, Any] = {
         "github": coordinate.canonical,
         "remote_patterns": _remote_forms(coordinate.canonical),
         "path_hints": [],
         "integrates_with": list(DEFAULT_INTEGRATES_WITH),
     }
+    if member.legacy_namespaces:
+        entry["legacy_namespaces"] = list(member.legacy_namespaces)
+    return entry
 
 
 def _string_list(entry: Mapping[str, Any], key: str, slug: str) -> list[str]:
@@ -149,6 +155,12 @@ def build(corpus: RepositoryCorpus, extras: Mapping[str, Any]) -> dict[str, Any]
     clashing = sorted(slug for slug in repos if slug in forbidden)
     if clashing:
         raise GenerationError(f"forbidden namespaces registered: {clashing}")
+    for slug, entry in repos.items():
+        for legacy in entry.get("legacy_namespaces", []):
+            if legacy in repos or legacy in forbidden:
+                raise GenerationError(
+                    f"legacy namespace {legacy} of {slug} is registered or forbidden"
+                )
     document: dict[str, Any] = {key: registry[key] for key in REGISTRY_KEYS}
     document["repos"] = repos
     return document

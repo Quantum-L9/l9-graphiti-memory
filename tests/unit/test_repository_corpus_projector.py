@@ -61,7 +61,9 @@ def _project(
 def test_projection_applies_the_memory_owned_alias_table() -> None:
     corpus = _project()
     namespaces = {item["id"]: item["namespace"] for item in corpus["repositories"]}
-    assert namespaces["dot-github"] == "quantum-l9-github"
+    # Operator decision 2026-11-20: Quantum-L9/.github writes under its registry
+    # id; quantum-l9-github is a read-only legacy namespace, not an alias.
+    assert namespaces["dot-github"] == "dot-github"
     assert namespaces["l9-pr-repair"] == "pr-repair"
     assert namespaces["seo-bot"] == "seo-bot"
     assert namespaces["splitwisely-ai"] == "splitwisely-ai"
@@ -98,8 +100,8 @@ def test_loader_refuses_a_member_namespace_the_alias_table_disagrees_with() -> N
     corpus = _project()
     corpus["projection"].pop("namespace_aliases")
     for item in corpus["repositories"]:
-        if item["id"] == "dot-github":
-            item["namespace"] = "dot-github"
+        if item["id"] == "l9-pr-repair":
+            item["namespace"] = "l9-pr-repair"
     with pytest.raises(RepositoryCorpusError, match="alias table resolves it"):
         RepositoryCorpus.from_documents(corpus, _load(BINDING))
 

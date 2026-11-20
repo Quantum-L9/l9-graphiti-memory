@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from l9_graphite_memory.config import MemorySettings
-from l9_graphite_memory.group_resolver import load_registry, resolve_group
+from l9_graphite_memory.group_resolver import METHOD_DERIVED, load_registry, resolve_group
 
 
 def test_packaged_registry_is_available() -> None:
@@ -98,7 +98,9 @@ def test_configured_local_namespaces_constrain_explicit_group_id(
 # ---------------------------------------------------------------------------
 
 RECON_0_NAMESPACES = {
-    "Quantum-L9/.github": "quantum-l9-github",
+    # Canonical id in Quantum-L9/.github semantics/repository_registry.yaml
+    # (operator decision 2026-11-20); quantum-l9-github is its legacy namespace.
+    "Quantum-L9/.github": "dot-github",
     "Quantum-L9/Cognitive.Engine.Graphs": "cognitive-engine-graphs",
     "Quantum-L9/Constellation.Gate": "constellation-gate",
     "Quantum-L9/Cursor-Governance": "cursor-governance",
@@ -221,12 +223,14 @@ def test_nested_dot_github_directory_is_not_the_dot_github_repository(
     orphan.mkdir(parents=True)
     _checkout(tmp_path / "unregistered", None)
     unresolved = resolve_group(orphan, settings=settings)
-    assert unresolved.group_id != "quantum-l9-github"
+    assert unresolved.group_id not in {"dot-github", "quantum-l9-github"}
     assert unresolved.readonly is True
     assert unresolved.method == "fallback_readonly"
 
     real = _checkout(tmp_path / ".github", "https://github.com/Quantum-L9/.github")
-    assert resolve_group(real, settings=settings).group_id == "quantum-l9-github"
+    resolved = resolve_group(real, settings=settings)
+    assert resolved.group_id == "dot-github"
+    assert resolved.legacy_group_ids == ("quantum-l9-github",)
 
 
 @pytest.mark.parametrize(
@@ -248,9 +252,16 @@ def test_lookalike_remote_does_not_borrow_a_recon_slug(
 ) -> None:
     monkeypatch.delenv("L9_MEMORY_NAMESPACE", raising=False)
     monkeypatch.delenv("GRAPHITI_GROUP_ID", raising=False)
+    registry = load_registry(MemorySettings())
     result = resolve_group(_checkout(tmp_path / "neutral", remote), settings=MemorySettings())
     assert result.group_id not in set(RECON_0_NAMESPACES.values())
-    assert result.readonly is True
+    # Since the operator decision of 2026-11-20 an unregistered remote derives
+    # its own namespace (writable, so memory works there) instead of falling
+    # back read-only. The invariant under test is unchanged: the lookalike
+    # never borrows a registered namespace.
+    assert result.method == METHOD_DERIVED
+    assert result.matches == ()
+    assert result.group_id not in registry["repos"]
 
 
 def test_ambiguous_path_without_remote_fails_closed(
