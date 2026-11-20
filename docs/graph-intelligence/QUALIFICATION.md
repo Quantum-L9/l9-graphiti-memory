@@ -74,7 +74,8 @@ consecutive times on Neo4j 5.26.31 + GDS 2.13.13.
 
 CI runs it nightly and on dispatch (`.github/workflows/graph-qualification.yml`)
 and fails on a skip. The deterministic live suites, including Neo4j outage and
-restart, run on every PR (`ci.yml` job `graph-live`).
+restart, run in the nightly lane of `ci.yml` (job `graph-live`): nightly when
+`main` changed, and on dispatch (ADR-093 amendment 2026-11-20).
 
 Local command (`graphiti-core` is the test-only `qualification` dependency
 group, pinned and locked in `uv.lock`):

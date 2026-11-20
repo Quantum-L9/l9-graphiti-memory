@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.0
-#   updated: 2026-07-22
+#   version: 2.5.1
+#   updated: 2026-11-20
 
 """Graphiti-shaped Neo4j fixture for live graph-intelligence tests.
 
@@ -154,7 +154,7 @@ def warm_analytics(settings: dict[str, str]) -> bool:
         Neo4jGraphIntelligence,
         Neo4jGraphIntelligenceConfig,
     )
-    from l9_graphite_memory.contracts import MemoryPrincipal
+    from l9_graphite_memory.contracts import MemoryPrincipal, MemoryWriteRequest, Provenance
     from l9_graphite_memory.graph.contracts import (
         GraphIntelligenceRequest,
         GraphLimits,
@@ -171,21 +171,37 @@ def warm_analytics(settings: dict[str, str]) -> bool:
     try:
         if not adapter.health().analytics_available:
             return False
-        group = graph.group("warmup", "gds")
-        a, b, c = (graph.entity(group, name) for name in ("WarmA", "WarmB", "WarmC"))
-        graph.relate(a, b, group)
-        graph.relate(b, c, group)
         memory = MemoryService(InMemoryRecordStore(), NullProjection())
         memory.initialize()
         namespace = graph.namespace("gds")
+        principal = MemoryPrincipal(
+            principal_id="warmup-agent",
+            tenant_id="warmup",
+            read_namespaces=(namespace,),
+            write_namespaces=(namespace,),
+        )
+        # The warm-up graph must be Graphiti-shaped on its own. Without an
+        # episode it has no Episodic node and no MENTIONS edge, so on a fresh
+        # database health reports the required constructs missing, every
+        # request below is refused as capability_unavailable before any GDS
+        # call, and the "warm-up" warms nothing (graph-live, 2026-11).
+        episode = memory.write(
+            principal,
+            MemoryWriteRequest(
+                namespace=namespace, content="gds warm-up", provenance=Provenance(source="warmup")
+            ),
+        ).record_id
+        group = graph.group("warmup", "gds")
+        a, b, c = (
+            graph.entity(group, name, episodes=(episode,)) for name in ("WarmA", "WarmB", "WarmC")
+        )
+        graph.relate(a, b, group, episodes=(episode,))
+        graph.relate(b, c, group, episodes=(episode,))
         service = GraphIntelligenceService(
             memory.store,
             adapter,
             namespace_policy=memory.namespace_policy,
             config=GraphServiceConfig(max_runtime_ms=WARMUP_BUDGET_MS),
-        )
-        principal = MemoryPrincipal(
-            principal_id="warmup-agent", tenant_id="warmup", read_namespaces=(namespace,)
         )
         statuses = [
             service.execute(

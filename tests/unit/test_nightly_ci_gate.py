@@ -1,0 +1,248 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: tests/unit/test_nightly_ci_gate.py
+#   layer: test
+#   owner: memory-control-plane
+#   status: active
+#   version: 1.0.0
+#   updated: 2026-11-20
+
+"""The CI nightly lane runs once a night, and only when main changed.
+
+Witnesses for tools/ci/nightly_head_gate.py (skip, run and lookup-failure
+paths) and for the lane split in .github/workflows/ci.yml.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import urllib.error
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+GATE_PATH = ROOT / "tools" / "ci" / "nightly_head_gate.py"
+CI_PATH = ROOT / ".github" / "workflows" / "ci.yml"
+HEAD = "0123456789abcdef0123456789abcdef01234567"
+CURRENT_RUN = 900
+LOCKED_PYTHON = "3.12"
+
+
+def _load_gate():
+    spec = importlib.util.spec_from_file_location("nightly_head_gate", GATE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def gate():
+    return _load_gate()
+
+
+@pytest.fixture(scope="module")
+def ci() -> dict:
+    return yaml.safe_load(CI_PATH.read_text(encoding="utf-8"))
+
+
+def _run(run_id: int, *, event: str = "schedule", sha: str = HEAD, conclusion: str = "success"):
+    return {
+        "id": run_id,
+        "event": event,
+        "head_sha": sha,
+        "status": "completed",
+        "conclusion": conclusion,
+        "html_url": f"https://github.com/o/r/actions/runs/{run_id}",
+    }
+
+
+def _decide(gate, runs=None, *, event: str = "schedule", fetch=None):
+    return gate.decide(event, HEAD, CURRENT_RUN, fetch or (lambda: runs or []))
+
+
+# -- skip path ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("earlier_event", ["schedule", "workflow_dispatch"])
+def test_skips_when_head_already_has_a_successful_nightly_run(gate, earlier_event) -> None:
+    should_run, reason = _decide(gate, [_run(41, event=earlier_event)])
+    assert should_run is False
+    assert "41" in reason and HEAD[:12] in reason
+
+
+# -- run paths ----------------------------------------------------------------
+
+
+def test_runs_when_no_earlier_run_exists(gate) -> None:
+    assert _decide(gate, [])[0] is True
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        _run(41, conclusion="failure"),
+        _run(41, conclusion="cancelled"),
+        _run(41, sha="f" * 40),
+        # A PR-lane run of the same commit proves nothing about the nightly lane.
+        _run(41, event="push"),
+        _run(41, event="pull_request"),
+        # The current run never counts as its own proof.
+        _run(CURRENT_RUN),
+        {**_run(41), "status": "in_progress", "conclusion": None},
+    ],
+)
+def test_runs_when_no_earlier_run_proves_this_commit(gate, earlier) -> None:
+    should_run, reason = _decide(gate, [earlier])
+    assert should_run is True
+    assert "no successful nightly run" in reason
+
+
+def test_manual_dispatch_always_runs_without_a_lookup(gate) -> None:
+    def fetch():
+        raise AssertionError("dispatch must not consult earlier runs")
+
+    should_run, reason = _decide(gate, event="workflow_dispatch", fetch=fetch)
+    assert should_run is True and "workflow_dispatch" in reason
+
+
+def test_unknown_head_runs(gate) -> None:
+    assert gate.decide("schedule", "", CURRENT_RUN, lambda: [_run(41)])[0] is True
+
+
+# -- API-error path: a lookup failure runs the suite, never skips it ----------
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        urllib.error.HTTPError("https://api.github.com", 403, "Forbidden", {}, None),
+        urllib.error.URLError("connection refused"),
+        TimeoutError("timed out"),
+        json.JSONDecodeError("bad", "doc", 0),
+        RuntimeError("anything else"),
+    ],
+)
+def test_lookup_failure_runs_the_suite(gate, error) -> None:
+    def fetch():
+        raise error
+
+    should_run, reason = _decide(gate, fetch=fetch)
+    assert should_run is True
+    assert "lookup of earlier nightly runs failed" in reason
+
+
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _fetch(gate, payload: bytes, *, token: str | None = "t", repository: str = "o/r"):
+    seen: list = []
+
+    def opener(request, timeout):
+        seen.append((request, timeout))
+        return _Response(payload)
+
+    runs = gate.fetch_runs_via_api(
+        repository=repository, workflow="ci.yml", head_sha=HEAD, token=token, opener=opener
+    )
+    return runs, seen
+
+
+def test_api_lookup_is_a_read_only_filtered_query(gate) -> None:
+    runs, seen = _fetch(gate, json.dumps({"workflow_runs": [_run(41)]}).encode())
+    assert runs == [_run(41)]
+    request, timeout = seen[0]
+    assert request.get_method() == "GET"
+    assert "/repos/o/r/actions/workflows/ci.yml/runs?" in request.full_url
+    assert f"head_sha={HEAD}" in request.full_url and "status=success" in request.full_url
+    assert request.get_header("Authorization") == "Bearer t"
+    assert timeout == gate.REQUEST_TIMEOUT_S
+
+
+@pytest.mark.parametrize(
+    ("payload", "kwargs"),
+    [
+        (b'{"workflow_runs": [41]}', {}),
+        (b'{"message": "Not Found"}', {}),
+        (b"[]", {}),
+        (b'{"workflow_runs": []}', {"token": None}),
+        (b'{"workflow_runs": []}', {"repository": ""}),
+    ],
+)
+def test_untrustworthy_api_answers_raise_and_therefore_run(gate, payload, kwargs) -> None:
+    with pytest.raises(gate.LookupFailed):
+        _fetch(gate, payload, **kwargs)
+
+
+def test_main_records_the_reason_in_outputs_and_summary(gate, tmp_path, monkeypatch) -> None:
+    output, summary = tmp_path / "out", tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    assert gate.main(["--event", "schedule", "--head-sha", HEAD, "--repository", "o/r"]) == 0
+    lines = output.read_text(encoding="utf-8").splitlines()
+    # No token: the lookup fails, so the lane runs, and says why.
+    assert lines[0] == "should_run=true"
+    assert lines[1].startswith("reason=lookup of earlier nightly runs failed")
+    assert "Nightly lane runs" in summary.read_text(encoding="utf-8")
+
+
+# -- the lane split in ci.yml -------------------------------------------------
+
+
+def test_ci_has_a_pr_lane_and_a_nightly_lane(ci) -> None:
+    triggers = ci[True]
+    assert set(triggers) == {"push", "pull_request", "schedule", "workflow_dispatch"}
+    assert triggers["push"] == {"branches": ["main"]}
+
+
+def test_nightly_gate_reads_runs_and_nothing_more(ci) -> None:
+    job = ci["jobs"]["nightly-gate"]
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
+    assert "schedule" in job["if"] and "workflow_dispatch" in job["if"]
+    assert "tools/ci/nightly_head_gate.py --workflow ci.yml" in job["steps"][-1]["run"]
+
+
+def test_validate_runs_in_the_pr_lane_on_the_locked_python(ci) -> None:
+    job = ci["jobs"]["validate"]
+    assert job["strategy"]["matrix"]["python-version"] == [LOCKED_PYTHON]
+    assert "pull_request" in job["if"] and "push" in job["if"]
+    assert "schedule" not in job["if"]
+    sonar = [s for s in job["steps"] if s.get("id") == "sonar_mode"]
+    assert sonar and f"matrix.python-version == '{LOCKED_PYTHON}'" in sonar[0]["if"]
+
+
+def test_every_ci_job_runs_the_locked_python(ci) -> None:
+    """The organization locks Python 3.12 (Core's toolchain lock); no other leg."""
+
+    text = CI_PATH.read_text(encoding="utf-8")
+    pinned = {
+        str(step["with"]["python-version"])
+        for job in ci["jobs"].values()
+        for step in job.get("steps", [])
+        if "python-version" in step.get("with", {})
+    }
+    assert pinned <= {LOCKED_PYTHON, "${{ matrix.python-version }}"}
+    assert "-Dsonar.python.version=3.12" in text
+
+
+@pytest.mark.parametrize("name", ["graph-live", "full-capability-live"])
+def test_live_service_jobs_run_only_in_the_gated_nightly_lane(ci, name) -> None:
+    job = ci["jobs"][name]
+    assert job["needs"] == "nightly-gate"
+    assert job["if"] == "needs.nightly-gate.outputs.should_run == 'true'"
+
+
+def test_constellation_contract_stays_in_the_pr_lane(ci) -> None:
+    condition = ci["jobs"]["constellation-contract"]["if"]
+    assert "pull_request" in condition and "push" in condition

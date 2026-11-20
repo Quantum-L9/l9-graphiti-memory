@@ -266,3 +266,38 @@ hits.
 ## Supersedes / Superseded By
 
 Amends ADR-084, ADR-085, ADR-087, ADR-090, ADR-091 and ADR-092. Superseded by none.
+
+## Amendment — live suites move to the nightly lane (2026-11-20)
+
+Supersedes item 5's "**`graph-live` in `ci.yml`, every PR.**" Everything else
+in item 5 stands: the job, its service, its file-set guard and its fail-on-skip
+rule are unchanged.
+
+- `ci.yml` now has two lanes. The PR lane (`pull_request`, `push` to `main`)
+  runs `validate` (with the SonarQube Cloud upload) and `constellation-contract`.
+  The nightly lane (`schedule` `41 5 * * *`, `workflow_dispatch`) runs
+  `graph-live` and `full-capability-live`.
+- Every job runs Python 3.12, the organization's locked interpreter (Core's
+  toolchain lock), by operator decision of the same date. The former 3.10 and
+  3.13 `validate` legs are removed: the product's core dependencies are gated
+  `python_full_version >= '3.12'`, so the 3.10 leg tested a degraded install.
+- `nightly-gate` (`tools/ci/nightly_head_gate.py`) lets a scheduled firing
+  skip only when `main`'s HEAD already has a successful nightly-lane run of
+  `ci.yml`. It reads earlier runs through the Actions API with `actions: read`.
+  A lookup failure runs the lane, and a manual dispatch always runs it. The
+  reason is written to the job summary.
+- Why: the operator's CI scope rule (campaign
+  L9-CI-UNIFIED-LEVERAGE-2026-11-20, finding 14). Expensive,
+  environment-heavy checks run once a night and only when the repository
+  changed, never on every PR.
+- `graph-live` was failing on about half of the observed runs. The cause was
+  `warm_analytics`: its warm-up graph had no episode, so on a fresh database
+  health reported `Episodic`/`MENTIONS` missing. Every warm-up request was then
+  refused as `capability_unavailable` before any GDS call. The first analytics
+  test paid the GDS cold start against the 3 s default budget and intermittently
+  reported `runtime_budget_exceeded`. The fixture now writes a real record as
+  the warm-up episode, and the analytics module fails, named, when GDS is
+  installed and the warm-up does not complete. The defect was repaired, not
+  moved.
+- Rollback: restore the PR-lane triggers on the three jobs. The fixture repair
+  stands on its own.

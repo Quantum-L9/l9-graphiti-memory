@@ -218,3 +218,11 @@ deployment contract and are not rolled back with it.
 Supersedes no prior ADR; realizes the runtime-factory construction ADR-067
 describes and the capability probe `docs/ACTIVE_MEMORY_DEPLOYMENT_CONTRACT.md`
 requires. Not superseded.
+
+## Amendment — `full-capability-live` runs in the nightly lane (2026-11-20)
+
+The `full-capability-live` job described above moves from every PR to the
+nightly lane of `ci.yml`. It runs nightly when `main` changed, and on manual
+dispatch (ADR-093 amendment of the same date). Its services, its suites and its
+fail-on-skip rule are unchanged. The readiness verdict is still proven in CI,
+once per `main` change instead of once per PR.

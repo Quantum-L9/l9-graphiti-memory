@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.0
-#   updated: 2026-07-22
+#   version: 2.5.1
+#   updated: 2026-11-20
 
 """Live GDS 2.13 analytics over a Graphiti-shaped graph (ADR-089).
 
@@ -48,9 +48,22 @@ NOW = datetime.now(timezone.utc)
 
 @pytest.fixture(scope="module", autouse=True)
 def _warm_gds():
-    """A cold server's first GDS call is a startup cost, not the behavior under test."""
+    """A cold server's first GDS call is a startup cost, not the behavior under test.
 
-    warm_analytics(live_neo4j_settings())
+    The warm-up must actually reach GDS. Its result was once discarded while it
+    was refused before any GDS call, so the first test paid the cold start
+    against the 3 s default budget and failed intermittently. When GDS is
+    installed, an incomplete warm-up now fails here, named.
+    """
+
+    settings = live_neo4j_settings()
+    probe = Neo4jGraphIntelligence(Neo4jGraphIntelligenceConfig(**settings))
+    try:
+        analytics_available = probe.health().analytics_available
+    finally:
+        probe.close()
+    if analytics_available:
+        assert warm_analytics(settings), "GDS warm-up did not complete every analytics family"
 
 
 @pytest.fixture
