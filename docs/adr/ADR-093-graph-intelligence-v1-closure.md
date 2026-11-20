@@ -274,9 +274,13 @@ in item 5 stands: the job, its service, its file-set guard and its fail-on-skip
 rule are unchanged.
 
 - `ci.yml` now has two lanes. The PR lane (`pull_request`, `push` to `main`)
-  runs `validate` on Python 3.13 and `constellation-contract`. The nightly lane
-  (`schedule` `41 5 * * *`, `workflow_dispatch`) runs `validate` on Python
-  3.10, `graph-live` and `full-capability-live`.
+  runs `validate` (with the SonarQube Cloud upload) and `constellation-contract`.
+  The nightly lane (`schedule` `41 5 * * *`, `workflow_dispatch`) runs
+  `graph-live` and `full-capability-live`.
+- Every job runs Python 3.12, the organization's locked interpreter (Core's
+  toolchain lock), by operator decision of the same date. The former 3.10 and
+  3.13 `validate` legs are removed: the product's core dependencies are gated
+  `python_full_version >= '3.12'`, so the 3.10 leg tested a degraded install.
 - `nightly-gate` (`tools/ci/nightly_head_gate.py`) lets a scheduled firing
   skip only when `main`'s HEAD already has a successful nightly-lane run of
   `ci.yml`. It reads earlier runs through the Actions API with `actions: read`.

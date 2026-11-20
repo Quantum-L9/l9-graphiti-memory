@@ -30,6 +30,7 @@ GATE_PATH = ROOT / "tools" / "ci" / "nightly_head_gate.py"
 CI_PATH = ROOT / ".github" / "workflows" / "ci.yml"
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 CURRENT_RUN = 900
+LOCKED_PYTHON = "3.12"
 
 
 def _load_gate():
@@ -212,16 +213,27 @@ def test_nightly_gate_reads_runs_and_nothing_more(ci) -> None:
     assert "tools/ci/nightly_head_gate.py --workflow ci.yml" in job["steps"][-1]["run"]
 
 
-def test_validate_runs_3_13_on_prs_and_3_10_nightly(ci) -> None:
+def test_validate_runs_in_the_pr_lane_on_the_locked_python(ci) -> None:
     job = ci["jobs"]["validate"]
-    matrix = job["strategy"]["matrix"]["python-version"]
-    assert "'[\"3.10\"]'" in matrix and "'[\"3.13\"]'" in matrix
-    assert "schedule" in matrix and "workflow_dispatch" in matrix
-    # A skipped gate (PR lane) runs validate; the nightly lane obeys the gate.
-    assert "needs.nightly-gate.result == 'skipped'" in job["if"]
-    assert "needs.nightly-gate.outputs.should_run == 'true'" in job["if"]
+    assert job["strategy"]["matrix"]["python-version"] == [LOCKED_PYTHON]
+    assert "pull_request" in job["if"] and "push" in job["if"]
+    assert "schedule" not in job["if"]
     sonar = [s for s in job["steps"] if s.get("id") == "sonar_mode"]
-    assert sonar and "matrix.python-version == '3.13'" in sonar[0]["if"]
+    assert sonar and f"matrix.python-version == '{LOCKED_PYTHON}'" in sonar[0]["if"]
+
+
+def test_every_ci_job_runs_the_locked_python(ci) -> None:
+    """The organization locks Python 3.12 (Core's toolchain lock); no other leg."""
+
+    text = CI_PATH.read_text(encoding="utf-8")
+    pinned = {
+        str(step["with"]["python-version"])
+        for job in ci["jobs"].values()
+        for step in job.get("steps", [])
+        if "python-version" in step.get("with", {})
+    }
+    assert pinned <= {LOCKED_PYTHON, "${{ matrix.python-version }}"}
+    assert "-Dsonar.python.version=3.12" in text
 
 
 @pytest.mark.parametrize("name", ["graph-live", "full-capability-live"])

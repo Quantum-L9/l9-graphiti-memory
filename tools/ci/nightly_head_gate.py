@@ -11,11 +11,10 @@
 
 """Decide whether this firing of the CI nightly lane runs or skips.
 
-`ci.yml` has two lanes. The PR lane (`pull_request`, `push`) runs `validate` on
-the newest supported Python and the constellation contract. The nightly lane
-(`schedule`, `workflow_dispatch`) runs the expensive and environment-heavy
-checks: `validate` on the oldest supported Python, `graph-live` and
-`full-capability-live`.
+`ci.yml` has two lanes. The PR lane (`pull_request`, `push`) runs `validate`
+and the constellation contract. The nightly lane (`schedule`,
+`workflow_dispatch`) runs the expensive, environment-heavy live-service suites:
+`graph-live` and `full-capability-live`.
 
 A scheduled firing skips only when the commit it would test, `main`'s HEAD,
 already has a successful nightly-lane run of the same workflow: nothing changed
