@@ -50,6 +50,7 @@ The repository's single build recipe (`scripts/build_release_artifacts.sh`) was 
 
 - Release coordinator, Python 3.13.18, zlib 1.3: `reproducible-artifacts: PASS: artifact set is canonical`.
 - Release coordinator, a separate interpreter, Python 3.12.13, zlib 1.3.2: identical bytes, `PASS`.
+- CI `validate (3.12)` on the source CI run above (job 136972023614), Python 3.12.16, zlib 1.4: identical bytes.
 
 ## What this record does not claim
 
