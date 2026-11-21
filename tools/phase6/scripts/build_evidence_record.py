@@ -31,7 +31,7 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
-from phase6_integrity import load_private_key, load_public_key, public_key_pem, safe_artifact_relpath, sha256_file, sign_record
+from phase6_integrity import confined, load_private_key, load_public_key, public_key_pem, safe_artifact_relpath, sha256_file, sign_record
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -129,13 +129,18 @@ def main() -> int:
     parser.add_argument("--evidence-signing-key", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    run_dir = confined(args.run_dir)
+    proof_file = confined(args.proof_file)
+    artifact_root = confined(args.artifact_root)
+    evidence_signing_key = confined(args.evidence_signing_key)
+    output = confined(args.output)
 
     policy = yaml.safe_load((ROOT / "references/GO_NO_GO_POLICY.yaml").read_text(encoding="utf-8"))
     spec = policy.get("checks", {}).get(args.check_id)
     if not isinstance(spec, dict) or "evidence_class" not in spec:
         raise ValueError("check_id is not an external evidence check")
-    config = load_json(args.run_dir / "input.snapshot.json")
-    proof = load_json(args.proof_file)
+    config = load_json(run_dir / "input.snapshot.json")
+    proof = load_json(proof_file)
     schema = json.loads((ROOT / "schemas/proof-envelope.schema.json").read_text(encoding="utf-8"))
     errors = [error.message for error in Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(proof)]
     if errors:
@@ -152,11 +157,11 @@ def main() -> int:
     if proof["source_kind"] != "synthetic_test" and not re.fullmatch(spec["locator_pattern"], proof["source_locator"]):
         raise ValueError("proof source locator does not match policy")
 
-    proof_relative = args.proof_file.resolve().relative_to(args.artifact_root.resolve()).as_posix()
-    artifacts = [artifact_descriptor(args.proof_file, proof_relative, proof["artifact_role"], proof["media_type"], args.check_id)]
+    proof_relative = proof_file.resolve().relative_to(artifact_root.resolve()).as_posix()
+    artifacts = [artifact_descriptor(proof_file, proof_relative, proof["artifact_role"], proof["media_type"], args.check_id)]
     for item in proof["related_artifacts"]:
-        related = (args.artifact_root / item["path"]).resolve()
-        relative = related.relative_to(args.artifact_root.resolve()).as_posix()
+        related = (artifact_root / item["path"]).resolve()
+        relative = related.relative_to(artifact_root.resolve()).as_posix()
         artifacts.append(artifact_descriptor(related, relative, item["role"], item["media_type"], args.check_id))
     required_roles = set(spec.get("artifact_requirements", {}).get("required_roles", []))
     observed_roles = {item["role"] for item in artifacts}
@@ -169,7 +174,7 @@ def main() -> int:
     status = "PASS" if all(assertions.get(key) == value for key, value in expected.items()) else "FAIL"
     record = {
         "schema": "l9.deploy.phase6-evidence-record/v3",
-        "run_binding": load_json(args.run_dir / "integrity/run-binding.json"),
+        "run_binding": load_json(run_dir / "integrity/run-binding.json"),
         "evidence_class": spec["evidence_class"],
         "check_id": args.check_id,
         "scenario_id": spec["scenario"],
@@ -189,9 +194,9 @@ def main() -> int:
         "artifacts": artifacts,
         "details": proof["details"],
     }
-    evidence_private_key = load_private_key(args.evidence_signing_key)
-    embedded_evidence_key = load_public_key(args.run_dir / "integrity/evidence-attestor-public-key.pem")
-    embedded_ledger_key = load_public_key(args.run_dir / "integrity/ledger-public-key.pem")
+    evidence_private_key = load_private_key(evidence_signing_key)
+    embedded_evidence_key = load_public_key(run_dir / "integrity/evidence-attestor-public-key.pem")
+    embedded_ledger_key = load_public_key(run_dir / "integrity/ledger-public-key.pem")
     if public_key_pem(evidence_private_key.public_key()) != public_key_pem(embedded_evidence_key):
         raise ValueError("evidence signing key does not match the run evidence authority")
     if public_key_pem(evidence_private_key.public_key()) == public_key_pem(embedded_ledger_key):
@@ -201,9 +206,9 @@ def main() -> int:
     record_errors = [error.message for error in Draft202012Validator(record_schema, format_checker=FormatChecker()).iter_errors(signed)]
     if record_errors:
         raise ValueError("derived evidence record failed its class schema: " + "; ".join(record_errors))
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(signed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps({"status": status, "output": str(args.output), "check_id": args.check_id}, indent=2))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(signed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps({"status": status, "output": str(output), "check_id": args.check_id}, indent=2))
     return 0
 
 

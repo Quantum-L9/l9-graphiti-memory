@@ -84,4 +84,4 @@ def test_pack_adversarial_hardening_suite_passes() -> None:
         env=env,
     )
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
-    assert "19 passed" in result.stdout
+    assert "21 passed" in result.stdout
