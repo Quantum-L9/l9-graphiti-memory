@@ -118,6 +118,16 @@ Tag `v2.6.0` (peeled commit `846f283`, #86). Admission receipt: `docs/receipts/l
 
 Known defect in the published artifact: the sdist on PyPI for 2.6.0 (`7507070e…`) is not the sdist the receipt admitted (`537ff040…`). Found and closed for later releases by the admission-receipt publish gate in 3.0.0 (#98). Cause, found later: the sdist was not reproducible (members carried checkout mtimes and umask-dependent modes, generated members the build time), so the published rebuild could not match the admitted bytes; fixed by the single reproducible build recipe (ADR-022 amendment 2026-11-14, #125).
 
+## 3.1.0 — derived repository grants and the hook principal reach a release
+
+`v3.0.1` (`96ed99e`) predates the authorization work merged to `main` on 2026-11-19 and 2026-11-20, so the hosted service still ran 3.0.0 code. On 2026-11-21 it refused the provisioned `l9-memory-hooks` client-credentials token with `401 invalid_token`, and it denied the operator's OAuth subject every repository outside a hand-typed nine-namespace list. This version is the first tag that carries:
+
+- the derived `@l9-repositories` grant token, expanded from the `Quantum-L9/.github` repository projection (ADR-107, #132);
+- envelope-bound client-credentials hook principals on the OAuth door (ADR-108, #132);
+- `dot-github` as the `.github` repository's canonical namespace, with `quantum-l9-github` kept readable as its legacy namespace (#142).
+
+The deployment profile admits only `refs/tags/v3.1.0`. Once that tag is deployed, the operator grant moves from the hand-typed list to `@l9-repositories` (RUNBOOK "Hosted Memory on C1", ADR-107 migration). Rollback: before redeploying a tag older than this one, put the explicit list back first, because an older release matches the token literally and silently denies every repository.
+
 ## 3.0.1 — PyPI successor of the 3.0.0 container release
 
 The `v3.0.0` GitHub Release wheel and sdist are real, and the container deploy of that tag succeeded. Publish run 43739890138 built those same digests, then `generate_validation_evidence.py` exited `checks_failed=1` and the PyPI upload was skipped. The one failure was V-001: `publish.yml` synced without `--extra zep`, eleven Zep shadow-target tests skipped, and the `ci` profile does not allow that skip (ADR-101). The log printed only the count. `#131` on `main` installs the `zep` extra. This version is the index package. The `v3.0.0` tag is not moved. A failing check now prints its id and result before the count.
