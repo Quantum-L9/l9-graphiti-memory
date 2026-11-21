@@ -210,6 +210,21 @@ def _require_predates_cutover(
             )
 
 
+#: Carried by every dry-run write receipt. ``status`` stays the admission
+#: verdict (what a real write would get); this names that nothing was stored.
+DRY_RUN_WARNING = "dry_run: evaluated only; nothing was committed"
+
+
+def _dry_run_receipt(receipt: WriteReceipt) -> WriteReceipt:
+    """Name the dry run on its receipt.
+
+    ``record_id`` stays the id a real write would mint, so a caller can prove
+    nothing was stored by fetching it (``tests/integration/test_remote_consumer.py``).
+    """
+
+    return receipt.model_copy(update={"warnings": (*receipt.warnings, DRY_RUN_WARNING)})
+
+
 class MemoryService:
     """The only production-authorized path into canonical memory state."""
 
@@ -383,7 +398,8 @@ class MemoryService:
             )
             if not request.dry_run:
                 self.store.commit_write(SERVICE_WRITE_CAPABILITY, None, receipt)
-            return receipt
+                return receipt
+            return _dry_run_receipt(receipt)
 
         now = self.clock.now()
         state = (
@@ -564,7 +580,8 @@ class MemoryService:
                 return self._duplicate_receipt(
                     request, winner, normalization, duplicate, authorization, idempotency_key
                 )
-        return receipt
+            return receipt
+        return _dry_run_receipt(receipt)
 
     def _duplicate_receipt(
         self,
