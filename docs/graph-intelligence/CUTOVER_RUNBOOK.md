@@ -117,7 +117,7 @@ Ask the operator for approval, showing the exact change. Then:
 2. A Graphiti **0.30.2** MCP server bound to that database, with Graphiti's
    writer credential and its model configuration:
    - `MODEL_NAME=gpt-5.5`
-   - `SMALL_MODEL_NAME=gpt-4.1-nano`
+   - `SMALL_MODEL_NAME=gpt-5.6-luna`
    - embedder `text-embedding-3-large` at **3072** dimensions (the projection
      manifest `config/projections/facts-v8.yaml`)
    - `OPENAI_API_KEY` from the vault
