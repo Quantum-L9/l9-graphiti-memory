@@ -301,3 +301,17 @@ rule are unchanged.
   moved.
 - Rollback: restore the PR-lane triggers on the three jobs. The fixture repair
   stands on its own.
+
+## Amendment 2026-11-21: small model
+
+OpenAI shut `gpt-4.1-nano` down on 2026-10-23; every live qualification run
+since then failed with a model-not-found error. The `SMALL_MODEL_NAME`
+default is now `gpt-5.6-luna`, the replacement OpenAI's deprecation table
+names for it. `MODEL_NAME` stays `gpt-5.5` (no retirement announced).
+
+- Contract impact: none; the model is qualification configuration.
+- Open risk: the cross-encoder ranks with log-probabilities, and OpenAI's
+  model page does not state logprobs support for `gpt-5.6-luna`. The next live
+  run proves or refutes it; `vars.L9_QUAL_SMALL_MODEL_NAME` overrides the
+  default without a code change.
+- Rollback: set `vars.L9_QUAL_SMALL_MODEL_NAME`; no older default is usable.

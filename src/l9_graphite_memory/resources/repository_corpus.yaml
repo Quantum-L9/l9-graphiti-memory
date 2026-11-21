@@ -8,7 +8,7 @@ authority:
 projection:
   view_ref: l9.repository-view/memory-namespace-l9@1
   source_repository: Quantum-L9/.github
-  source_revision: c788b991f2ed5f670a2d5660a7faa4e1d52f64e3
+  source_revision: 9147cd1b714d096be367c8c43e6f029de07a12b1
   sources:
     repository_registry:
       artifact_ref: l9.repository-registry/global@1

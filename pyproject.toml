@@ -14,7 +14,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "l9-graphite-memory"
-version = "3.0.1"
+version = "3.1.0"
 description = "Contract-governed bi-temporal memory substrate for autonomous agents"
 readme = "README.md"
 license = { text = "Proprietary" }
@@ -61,7 +61,7 @@ phase6 = [
   "jsonschema>=4.26,<5",
   "PyJWT>=2.13,<3",
 ]
-infisical = ["infisical-python>=2.0,<3"]
+infisical = ["infisical-python>=2.0,<3,!=2.3.6"]
 # Read-only structural graph intelligence over the Graphiti Neo4j projection
 # (ADR-086). GDS procedures are called through the driver; no GDS client.
 graph-intelligence = ["neo4j>=5.26,<7"]
@@ -73,7 +73,7 @@ all = [
   "psycopg2-binary>=2.9,<3",
   "redis>=5,<7",
   "zep-cloud>=3.0,<4",
-  "infisical-python>=2.0,<3",
+  "infisical-python>=2.0,<3,!=2.3.6",
   "neo4j>=5.26,<7",
 ]
 dev = [
