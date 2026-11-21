@@ -126,6 +126,13 @@ Known defect in the published artifact: the sdist on PyPI for 2.6.0 (`7507070eâ€
 - envelope-bound client-credentials hook principals on the OAuth door (ADR-108, #132);
 - `dot-github` as the `.github` repository's canonical namespace, with `quantum-l9-github` kept readable as its legacy namespace (#142).
 
+It also carries:
+
+- the repository corpus projection refreshed to `Quantum-L9/.github@9147cd1` (membership unchanged; verified with the projector's `--check`);
+- `infisical-python` constrained to `!=2.3.6`, which ships no linux x86_64 wheel or sdist and failed the org CI pip-audit;
+- a dry-run write receipt that names itself with the warning `dry_run: evaluated only; nothing was committed`. `status` stays the admission verdict and `record_id` the would-be id;
+- the graph-qualification small model `gpt-5.6-luna`, replacing `gpt-4.1-nano`, which OpenAI shut down on 2026-10-23 (ADR-093 amendment).
+
 The deployment profile admits only `refs/tags/v3.1.0`. Once that tag is deployed, the operator grant moves from the hand-typed list to `@l9-repositories` (RUNBOOK "Hosted Memory on C1", ADR-107 migration). Rollback: before redeploying a tag older than this one, put the explicit list back first, because an older release matches the token literally and silently denies every repository.
 
 ## 3.0.1 â€” PyPI successor of the 3.0.0 container release
