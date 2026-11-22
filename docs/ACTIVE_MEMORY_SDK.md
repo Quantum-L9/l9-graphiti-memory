@@ -135,6 +135,15 @@ once registered (and again after a re-registration) and `DRAINING` on
 `drain()`. `replace_context` also accepts `observations` and
 `graph_references`, both empty by default.
 
+### Subscriptions
+
+`subscribe()` (lazy) and `await agent.open_subscription()` (eager: delivery is
+live when it returns) take an optional `group_id`. Without one, a session
+hears the deployment-wide leg plus each authorized group's leg, merged, and an
+event delivered on several legs is yielded once. NEW, FAILED and closed
+sessions cannot subscribe. Closing the session ends every subscription it
+handed out with `SubscriptionClosedError`.
+
 ## Session signals and supervision
 
 A session reports what happens to it outside the call path as typed

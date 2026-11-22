@@ -36,6 +36,7 @@ from enum import Enum
 from l9_graphite_memory.active.errors import (
     ActiveMemoryUnavailableError,
     LeaseExpiredError,
+    SubscriptionClosedError,
 )
 from l9_graphite_memory.active.lifecycle import (
     ActiveAgentSessionState,
@@ -270,6 +271,84 @@ class ActiveSessionFailedError(ActiveMemoryUnavailableError):
 SignalListener = Callable[[ActiveSessionSignal], None]
 
 
+_DEDUP_WINDOW = 1024
+"""How many recent event ids a merged subscription remembers (SES-09)."""
+
+
+async def _aclose(stream: AsyncIterator[AgentEvent]) -> None:
+    closer = getattr(stream, "aclose", None)
+    if closer is not None:
+        try:
+            await closer()
+        except Exception as exc:  # noqa: BLE001 - closing a leg must not mask the caller's error
+            logger.debug("awareness leg close reported %s", exc)
+
+
+class SessionSubscription:
+    """A live, merged awareness subscription handed out by a session (SES-04).
+
+    One bus subscription per leg feeds a single iterator; an event that
+    arrives on several legs (one `event_id`) is yielded once. It ends with
+    `SubscriptionClosedError` when the session closes or `aclose()` is
+    called, and re-raises the first error any leg raises.
+    """
+
+    def __init__(
+        self,
+        streams: list[AsyncIterator[AgentEvent]],
+        *,
+        on_close: Callable[[SessionSubscription], None],
+    ) -> None:
+        self._streams = streams
+        self._on_close = on_close
+        self._queue: asyncio.Queue[AgentEvent | BaseException] = asyncio.Queue()
+        self._recent: dict[str, None] = {}
+        self._closed = False
+        self._pumps = [asyncio.ensure_future(self._pump(stream)) for stream in streams]
+
+    async def _pump(self, stream: AsyncIterator[AgentEvent]) -> None:
+        try:
+            async for event in stream:
+                self._queue.put_nowait(event)
+            self._queue.put_nowait(SubscriptionClosedError("awareness leg ended"))
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - every leg failure reaches the reader
+            self._queue.put_nowait(exc)
+
+    def __aiter__(self) -> SessionSubscription:
+        return self
+
+    async def __anext__(self) -> AgentEvent:
+        while True:
+            if self._closed and self._queue.empty():
+                raise SubscriptionClosedError("session subscription closed")
+            item = await self._queue.get()
+            if isinstance(item, BaseException):
+                await self.aclose()
+                raise item
+            if item.event_id in self._recent:
+                continue
+            self._recent[item.event_id] = None
+            if len(self._recent) > _DEDUP_WINDOW:
+                del self._recent[next(iter(self._recent))]
+            return item
+
+    async def aclose(self) -> None:
+        """End the subscription and release every leg; idempotent."""
+
+        if self._closed:
+            return
+        self._closed = True
+        for pump in self._pumps:
+            pump.cancel()
+        await asyncio.gather(*self._pumps, return_exceptions=True)
+        for stream in self._streams:
+            await _aclose(stream)
+        self._queue.put_nowait(SubscriptionClosedError("session subscription closed"))
+        self._on_close(self)
+
+
 class ActiveAgentClient:
     """Entry point for constructing external-runtime active-memory sessions.
 
@@ -400,6 +479,7 @@ class ActiveAgentSession:
         self._last_context: ActiveContext | None = None
         self._signals: list[ActiveSessionSignal] = []
         self._signal_listeners: list[SignalListener] = []
+        self._subscriptions: set[SessionSubscription] = set()
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._heartbeat_failures = 0
         # One heartbeat at a time. The supervised loop is not the only caller
@@ -607,9 +687,13 @@ class ActiveAgentSession:
         # deployment-wide leg reaches every subscriber of the deployment and
         # must carry nothing group-private (ADR-065 amendment, D1'; SES-02).
         legs: tuple[str | None, ...] = self._group_ids if self._group_ids else (None,)
+        # Every leg carries the same event id: one logical event, so a
+        # subscriber that merges legs (`ActiveAgentSession.subscribe`) can
+        # drop the copies (SES-09).
+        event_id = uuid.uuid4().hex
         for group_id in legs:
             event = AgentEvent(
-                event_id=uuid.uuid4().hex,
+                event_id=event_id,
                 event_type=event_type,
                 agent_id=self._agent_id,
                 instance_id=instance_id or self._instance_id,
@@ -939,22 +1023,66 @@ class ActiveAgentSession:
         peers.truncated = truncated
         return peers
 
+    async def open_subscription(self, *, group_id: str | None = None) -> SessionSubscription:
+        """Subscribe eagerly; when this returns, delivery is live on every leg.
+
+        Events published after it returns are delivered (subject to the bus's
+        lossy contract) even before the first iteration (ADP-26 ready signal,
+        SES-04). With ``group_id`` the subscription covers that group, which
+        must be one of `authorized_group_ids`. Without it, it covers every leg
+        this session may hear: the deployment-wide leg and each authorized
+        group's leg, merged, with the per-leg copies of one event dropped
+        (SES-09). `close()` ends it with `SubscriptionClosedError`.
+
+        Raises:
+            ActiveMemoryUnavailableError: if the session is NEW, FAILED or
+                closed, or the bus cannot be reached.
+            ScopeAuthorizationError: if ``group_id`` is not authorized.
+        """
+        if self._closed.is_set() or self._lifecycle.state in (
+            ActiveAgentSessionState.NEW,
+            ActiveAgentSessionState.FAILED,
+            ActiveAgentSessionState.CLOSED,
+        ):
+            raise ActiveMemoryUnavailableError(
+                f"cannot subscribe while session is in state {self._lifecycle.state.value!r}"
+            )
+        authorized = self.authorized_group_ids
+        legs: tuple[str | None, ...] = (
+            (group_id,) if group_id is not None else (None, *sorted(authorized))
+        )
+        streams: list[AsyncIterator[AgentEvent]] = []
+        try:
+            for leg in legs:
+                scope = AgentScope(
+                    deployment_id=self._deployment_id,
+                    group_id=leg,
+                    authorized_group_ids=authorized,
+                )
+                streams.append(await self._bus.open_subscription(AgentSubscription(scope=scope)))
+        except BaseException:
+            for stream in streams:
+                await _aclose(stream)
+            raise
+        subscription = SessionSubscription(streams, on_close=self._subscriptions.discard)
+        self._subscriptions.add(subscription)
+        return subscription
+
     async def subscribe(self, *, group_id: str | None = None) -> AsyncIterator[AgentEvent]:
         """Subscribe to awareness events scoped to this deployment.
 
         This is a best-effort, at-most-once stream (see `AwarenessBus`).
         Consumers MUST treat gaps as expected and re-read current state
         via `list_active()` / context reads rather than assuming
-        delivery completeness.
+        delivery completeness. Legs and refusals are those of
+        `open_subscription`, which this lazy form opens on first iteration.
         """
-        scope = AgentScope(
-            deployment_id=self._deployment_id,
-            group_id=group_id,
-            authorized_group_ids=self.authorized_group_ids,
-        )
-        subscription = AgentSubscription(scope=scope)
-        async for event in self._bus.subscribe(subscription):
-            yield event
+        subscription = await self.open_subscription(group_id=group_id)
+        try:
+            async for event in subscription:
+                yield event
+        finally:
+            await subscription.aclose()
 
     async def drain(self) -> None:
         """Begin graceful shutdown: stop writes, keep lease until close()."""
@@ -1012,6 +1140,8 @@ class ActiveAgentSession:
         self._closed.set()
 
         await self._cancel_heartbeat_task()
+        for subscription in tuple(self._subscriptions):
+            await subscription.aclose()
         try:
             if self._lifecycle.state not in (
                 ActiveAgentSessionState.CLOSED,

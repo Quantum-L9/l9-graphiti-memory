@@ -47,13 +47,13 @@ async def test_reads_and_subscriptions_stay_inside_the_authorized_groups() -> No
     )
     wire: list[AgentEvent] = []
 
-    async def tap() -> None:
-        async for event in bus.subscribe(
-            AgentSubscription(scope=AgentScope(deployment_id=_DEPLOYMENT.deployment_id))
-        ):
+    async def tap(group_id: str | None) -> None:
+        scope = AgentScope(deployment_id=_DEPLOYMENT.deployment_id, group_id=group_id)
+        async for event in bus.subscribe(AgentSubscription(scope=scope)):
             wire.append(event)
 
-    tapper = asyncio.ensure_future(tap())
+    # One unauthorized tap per leg: the deployment-wide leg and each group's.
+    tappers = [asyncio.ensure_future(tap(leg)) for leg in (None, "g1", "g2")]
     await asyncio.sleep(0)
     try:
         async with (
@@ -86,4 +86,5 @@ async def test_reads_and_subscriptions_stay_inside_the_authorized_groups() -> No
             public_events = [e for e in wire if e.agent_id == "public"]
             assert {e.group_id for e in public_events} == {None}
     finally:
-        tapper.cancel()
+        for tapper in tappers:
+            tapper.cancel()

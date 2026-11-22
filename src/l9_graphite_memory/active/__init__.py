@@ -28,6 +28,7 @@ from l9_graphite_memory.active.client import (
     ActiveSessionFailedError,
     ActiveSessionSignal,
     ActiveSessionSignalKind,
+    SessionSubscription,
 )
 from l9_graphite_memory.active.credentials import (
     AmbiguousCredentialSourceError,
@@ -104,6 +105,7 @@ __all__ = [
     "ResolvedRedisCredential",
     "SchemaCompatibilityError",
     "SessionLifecycle",
+    "SessionSubscription",
     "derive_deployment_hash",
     "resolve_redis_credential",
     "validate_identifier",
