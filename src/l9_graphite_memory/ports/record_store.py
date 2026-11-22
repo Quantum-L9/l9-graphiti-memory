@@ -121,7 +121,6 @@ class RecordStore(Protocol):
         remains for system processes that hold no tenant, such as the outbox
         worker resolving an event's aggregate.
         """
-        ...
 
     def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
         """The record with this id only if it belongs to ``tenant_id``.
@@ -129,7 +128,6 @@ class RecordStore(Protocol):
         The tenant is part of the store's own predicate, so a mismatch reads
         as ``None`` and never returns another tenant's payload (F13).
         """
-        ...
 
     def find_by_idempotency(
         self,
@@ -145,7 +143,6 @@ class RecordStore(Protocol):
         namespaces: tuple[str, ...],
     ) -> list[MemoryRecord]:
         """The records of :meth:`search_record_window`, as a list."""
-        ...
 
     def search_record_window(
         self,
@@ -160,7 +157,6 @@ class RecordStore(Protocol):
         match therefore can never be displaced by newer untagged records. The
         window is ``search_candidate_window(request.limit)`` on every store.
         """
-        ...
 
     def list_records(
         self,

@@ -55,7 +55,7 @@ def test_close_releases_every_thread_connection() -> None:
     def worker() -> None:
         try:
             store.health()
-        except BaseException as exc:  # noqa: BLE001 - surfaced below
+        except Exception as exc:  # noqa: BLE001 - surfaced below
             failures.append(exc)
         finally:
             read.wait()
