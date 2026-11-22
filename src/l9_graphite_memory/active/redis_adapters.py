@@ -24,6 +24,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit
 
 from l9_graphite_memory.active.deployment import (
     ActiveDeployment,
@@ -161,6 +162,13 @@ class RedisHealth:
     only when every step the adapter needs completed; ``authentication`` is
     ``failed`` when the server refused the credential, ``authenticated``
     otherwise.
+
+    ``credential_presented`` reports what the probe actually proved about
+    authentication: ``True`` only when the client sent a password, so a
+    healthy probe means the server accepted that credential; ``False`` means
+    the connection was unauthenticated and ``authentication`` cannot be read
+    as proof of an ACL credential (ADR-068 amendment, 2026-11-22). Additive:
+    ``authentication`` and readiness are unchanged.
     """
 
     backend: str = "redis"
@@ -168,6 +176,20 @@ class RedisHealth:
     authentication: str = "authenticated"
     capabilities: tuple[str, ...] = ()
     error: str | None = None
+    credential_presented: bool = False
+
+
+def _credential_presented(url: str, client: Any | None) -> bool:
+    """Does this adapter's connection send a password on AUTH?"""
+
+    if client is not None:
+        pool = getattr(client, "connection_pool", None)
+        kwargs = getattr(pool, "connection_kwargs", None)
+        return bool(kwargs.get("password")) if isinstance(kwargs, dict) else False
+    try:
+        return bool(urlsplit(url).password)
+    except ValueError:
+        return False
 
 
 def _classify_failure(exc: Exception) -> tuple[str, str]:
@@ -378,6 +400,7 @@ return #gone
             socket_timeout=socket_timeout_seconds,
         )
         self._d = deployment
+        self._credential = _credential_presented(url, client)
         self._prefix = f"{key_prefix}:v1:{derive_deployment_hash(deployment)}"
         self._ct = context_ttl_seconds
         self._pt = presence_ttl_seconds
@@ -846,9 +869,10 @@ return #gone
                     authentication=authentication,
                     capabilities=tuple(completed),
                     error=f"{name} probe failed: {exc}",
+                    credential_presented=self._credential,
                 )
             completed.append(name)
-        return RedisHealth(capabilities=tuple(completed))
+        return RedisHealth(capabilities=tuple(completed), credential_presented=self._credential)
 
     async def _probe_scalar(self, key: str) -> None:
         await self._r.set(key, "probe", ex=5)
@@ -905,6 +929,7 @@ class RedisAwarenessBus:
             health_check_interval=health_check_interval_seconds,
         )
         self._d = deployment
+        self._credential = _credential_presented(url, client)
         self._base = f"{channel_prefix}.v1.{derive_deployment_hash(deployment)}"
 
     def _channel(self, group_id: str | None) -> str:
@@ -994,8 +1019,9 @@ class RedisAwarenessBus:
                 authentication=authentication,
                 capabilities=tuple(completed),
                 error=f"awareness probe failed: {exc}",
+                credential_presented=self._credential,
             )
-        return RedisHealth(capabilities=tuple(completed))
+        return RedisHealth(capabilities=tuple(completed), credential_presented=self._credential)
 
     async def close(self) -> None:
         await self._r.aclose()

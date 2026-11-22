@@ -271,8 +271,8 @@ call identically, and the port states the shared contract:
    draft (`serialized_context_bytes`), in the draft and in both adapters.
 8. **Disabled store (ADP-14).** `NullActiveStore` reads raise
    `ActiveMemoryUnavailableError`, as its docstring always promised.
-9. **Errors (ADP-15).** `DeploymentIdentityError` and
-   `CredentialResolutionError` gain the `ActiveMemoryError` base and keep
+9. **Errors (ADP-15).** `DeploymentIdentityError`, `LifecycleTransitionError`
+   and `CredentialResolutionError` gain the `ActiveMemoryError` base and keep
    `ValueError`. A lease held under a different id raises
    `LeaseMismatchError(LeaseExpiredError)`. Cursor and limit failures raise
    `InvalidCursorError` and `InvalidLimitError`, both also `ValueError`.

@@ -185,3 +185,33 @@ above, red on 16491ab and green with this amendment.
 Revert only together with a rollback of every process on the new encoding:
 mixed encodings within one deployment do not see each other's presence for up
 to one TTL.
+
+## Amendment — the probe reports whether it proved a credential (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WI ADP-16; CTO decision option (b)).
+
+### The gap
+
+`RedisHealth.authentication` defaults to `authenticated`, so a probe against a
+server that requires no credential reports `authenticated` though nothing
+about a credential was proven.
+
+### Decision
+
+The store and bus probes add `credential_presented`: `True` only when the
+client sends a password, so a healthy probe proves the server accepted that
+credential; `False` means the connection was unauthenticated. The field is
+additive: `authentication`, the capability list and readiness
+(`runtime._probe_proven`) are unchanged, so development and CI servers without
+a password keep passing. A consumer that requires a proven ACL credential reads
+`credential_presented`.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_16.py`, red on 16491ab and green with
+this amendment.
+
+### Rollback condition
+
+Remove the field only if no consumer reads it; nothing else depends on it.
