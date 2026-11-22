@@ -156,6 +156,7 @@ def test_schema_bound_dsn_keeps_every_other_parameter() -> None:
     for base in (_keyword_form(postgres_test_dsn()), _uri_form(postgres_test_dsn())):
         original = psycopg2.extensions.parse_dsn(base)
         bound = psycopg2.extensions.parse_dsn(schema_bound_dsn(base, "l9_probe"))
-        assert bound.pop("options") == "-csearch_path=l9_probe"
+        bound_options = bound.pop("options")
+        assert bound_options == "-csearch_path=l9_probe"
         original.pop("options", None)
         assert bound == original
