@@ -366,9 +366,10 @@ class OutboxWorker:
                         # call to close the concurrent-deletion race: another
                         # worker may have deleted or superseded the record
                         # while the projection was being written (ADR-074).
-                        # The tenant is known from canonical state here, so the
-                        # re-read is confined to it (F13).
-                        fresh = self.store.get_record_for_tenant(record.tenant_id, record.record_id)
+                        # Unscoped like the reads above (F13): the worker is a
+                        # tenant-less system process re-reading the record it
+                        # resolved from its own committed outbox event.
+                        fresh = self.store.get_record(record.record_id)
                         if fresh is None or fresh.state is not MemoryState.ACTIVE:
                             log.info(
                                 "projection_post_project_stale",

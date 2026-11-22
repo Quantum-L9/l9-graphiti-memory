@@ -146,11 +146,11 @@ that decision.
 `RecordStore.get_record_for_tenant(tenant_id, record_id)` puts the tenant into
 each store's predicate, so another tenant's record reads as `None`. The
 identity-only `get_record` stays, documented as the read for tenant-less
-system processes. In the outbox worker, the post-provider re-read uses the
-scoped read with the tenant of the canonical record it holds. Its two
-aggregate reads stay unscoped: an outbox event carries no tenant, the worker
+system processes. The outbox worker's three reads stay on that primitive,
+documented at each call site: an outbox event carries no tenant, the worker
 serves no principal, and the aggregate id is not caller input, because the
-service committed the event in the same transaction as the record. Callers in
+service committed the event in the same transaction as the record. Its
+post-provider re-read only re-reads the record the same event resolved. Callers in
 `memory_service.py`, `graph/`, `retrieval/` and `curation/` move in a later
 assignment.
 
