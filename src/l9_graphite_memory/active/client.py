@@ -31,6 +31,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 
 from l9_graphite_memory.active.errors import (
     ActiveMemoryUnavailableError,
@@ -38,7 +39,6 @@ from l9_graphite_memory.active.errors import (
 )
 from l9_graphite_memory.active.lifecycle import (
     ActiveAgentSessionState,
-    LifecycleTransitionError,
     SessionLifecycle,
 )
 from l9_graphite_memory.active.models import (
@@ -173,12 +173,19 @@ class ActiveMemoryBinding:
 
 
 async def _probe(probe: Callable[[], Awaitable[object]]) -> dict[str, object]:
-    """Run one adapter health probe and flatten its structural result."""
+    """Run one adapter health probe and flatten its structural result.
+
+    `ActiveMemoryBinding.health` promises never to raise, so every ordinary
+    failure of a probe (not only the typed unavailability) is folded into
+    the result. Cancellation still propagates (SES-11).
+    """
 
     try:
         result = await probe()
     except ActiveMemoryUnavailableError as exc:
         return {"connectivity": "unavailable", "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - health must report, never raise
+        return {"connectivity": "unavailable", "error": f"{type(exc).__name__}: {exc}"}
     snapshot: dict[str, object] = {}
     for name in ("backend", "connectivity", "authentication", "capabilities", "error"):
         value = getattr(result, name, None)
@@ -187,6 +194,61 @@ async def _probe(probe: Callable[[], Awaitable[object]]) -> dict[str, object]:
     if snapshot.get("connectivity") != "healthy" and "error" not in snapshot:
         snapshot["error"] = f"connectivity={snapshot.get('connectivity', 'unknown')}"
     return snapshot
+
+
+class ActiveSessionSignalKind(str, Enum):
+    """What a session reports to its consumer outside the call path."""
+
+    HEARTBEAT_RESTARTED = "heartbeat_restarted"
+    """The heartbeat failed unexpectedly and is being restarted (bounded)."""
+
+    FAILED = "failed"
+    """Supervision gave up; the session is FAILED and rejects writes."""
+
+    CONTEXT_LOST = "context_lost"
+    """Re-registration replaced the instance; its context did not survive."""
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveSessionSignal:
+    """A typed, observable event a session raises about itself (ADR-067).
+
+    ``instance_id`` is the instance the signal concerns: for
+    ``CONTEXT_LOST`` that is the old instance, and ``new_instance_id`` the
+    one that replaced it. ``previous_context`` is the last context this
+    session committed for the old instance, so the consumer can replay it;
+    any ``expected_version`` it held for that context no longer applies.
+    """
+
+    kind: ActiveSessionSignalKind
+    agent_id: str
+    instance_id: str
+    occurred_at: datetime
+    new_instance_id: str | None = None
+    previous_context: ActiveContext | None = None
+    error: BaseException | None = None
+    attempt: int | None = None
+
+
+class ActiveSessionFailedError(ActiveMemoryUnavailableError):
+    """The session's background supervision gave up and the session is FAILED.
+
+    Reported by `ActiveAgentSession.background_exception()` and carried by
+    the ``FAILED`` signal; ``__cause__`` is the failure that exhausted the
+    restart bound. A FAILED session rejects writes until it is closed.
+    """
+
+    def __init__(self, agent_id: str, instance_id: str, attempts: int) -> None:
+        self.agent_id = agent_id
+        self.instance_id = instance_id
+        self.attempts = attempts
+        super().__init__(
+            f"active-memory session failed for agent_id={agent_id!r} "
+            f"instance_id={instance_id!r} after {attempts} heartbeat failure(s)"
+        )
+
+
+SignalListener = Callable[[ActiveSessionSignal], None]
 
 
 class ActiveAgentClient:
@@ -264,10 +326,13 @@ class ActiveAgentClient:
         """Release the underlying store and bus resources.
 
         Must be called once during application shutdown after all
-        sessions have been closed.
+        sessions have been closed. The bus is closed even when closing the
+        store raises (SES-11).
         """
-        await self._store.close()
-        await self._bus.close()
+        try:
+            await self._store.close()
+        finally:
+            await self._bus.close()
 
 
 class ActiveAgentSession:
@@ -309,6 +374,14 @@ class ActiveAgentSession:
         self._lifecycle = SessionLifecycle()
         self._instance_id = self._generate_instance_id()
         self._lease: AgentLease | None = None
+        # A lease handed to the store whose registration has not been
+        # confirmed back to this session. If the registration is cancelled or
+        # fails after the store committed it, close() still releases it
+        # (SES-06).
+        self._pending_lease: AgentLease | None = None
+        self._last_context: ActiveContext | None = None
+        self._signals: list[ActiveSessionSignal] = []
+        self._signal_listeners: list[SignalListener] = []
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._heartbeat_failures = 0
         # One heartbeat at a time. The supervised loop is not the only caller
@@ -348,18 +421,72 @@ class ActiveAgentSession:
         """
         return self._background_exception
 
+    def signals(self) -> tuple[ActiveSessionSignal, ...]:
+        """Every signal this session has raised, oldest first.
+
+        The pull form of `add_signal_listener`: a consumer that polls
+        `background_exception()` can read the same events here.
+        """
+        return tuple(self._signals)
+
+    def add_signal_listener(self, listener: SignalListener) -> None:
+        """Call ``listener`` synchronously with every later signal.
+
+        A listener that raises is logged and never breaks supervision.
+        """
+        self._signal_listeners.append(listener)
+
+    def _emit(
+        self,
+        kind: ActiveSessionSignalKind,
+        *,
+        instance_id: str | None = None,
+        new_instance_id: str | None = None,
+        previous_context: ActiveContext | None = None,
+        error: BaseException | None = None,
+        attempt: int | None = None,
+    ) -> None:
+        signal = ActiveSessionSignal(
+            kind=kind,
+            agent_id=self._agent_id,
+            instance_id=instance_id or self._instance_id,
+            occurred_at=self._clock(),
+            new_instance_id=new_instance_id,
+            previous_context=previous_context,
+            error=error,
+            attempt=attempt,
+        )
+        self._signals.append(signal)
+        logger.warning(
+            "active-memory session signal %s for agent_id=%s instance_id=%s",
+            kind.value,
+            self._agent_id,
+            signal.instance_id,
+        )
+        for listener in tuple(self._signal_listeners):
+            try:
+                listener(signal)
+            except Exception as exc:  # noqa: BLE001 - a listener must not stop supervision
+                logger.warning(
+                    "active-memory signal listener failed for agent_id=%s: %s",
+                    self._agent_id,
+                    exc,
+                )
+
     async def start(self) -> None:
         """Register this agent instance and start heartbeat supervision.
 
         Raises:
             ActiveMemoryUnavailableError: if registration fails because
-                the backend cannot be reached.
+                the backend cannot be reached, or the session was closed
+                while it registered.
         """
         self._lifecycle.transition_to(ActiveAgentSessionState.REGISTERING)
         try:
             await self._register()
         except ActiveMemoryUnavailableError:
-            self._lifecycle.transition_to(ActiveAgentSessionState.FAILED)
+            if self._lifecycle.state is ActiveAgentSessionState.REGISTERING:
+                self._lifecycle.transition_to(ActiveAgentSessionState.FAILED)
             raise
         self._lifecycle.transition_to(ActiveAgentSessionState.ACTIVE)
         self._heartbeat_task = asyncio.ensure_future(self._heartbeat_loop())
@@ -383,12 +510,50 @@ class ActiveAgentSession:
             expires_at=now + timedelta(seconds=self._runtime_config.lease_ttl_seconds),
             heartbeat_interval_seconds=self._runtime_config.heartbeat_interval_seconds,
         )
+        stale_pending = self._pending_lease
+        if stale_pending is not None:
+            # An earlier registration attempt that never confirmed may still
+            # have committed; release it before issuing another (SES-06).
+            await self._release(stale_pending)
+        self._pending_lease = lease
         presence = await self._store.register(identity, lease)
+        if self._closed.is_set():
+            # close() ran while the store was registering: it could not see
+            # this lease yet, so release it here rather than leave a live
+            # presence behind a closed session (SES-06).
+            await self._release(lease)
+            self._pending_lease = None
+            raise ActiveMemoryUnavailableError(
+                f"session for agent_id={self._agent_id!r} closed during registration"
+            )
         self._lease = lease
+        self._pending_lease = None
         self._heartbeat_failures = 0
         await self._announce(AgentEventType.AGENT_REGISTERED, presence.presence_version)
 
-    async def _announce(self, event_type: AgentEventType, state_version: int | None) -> None:
+    async def _release(self, lease: AgentLease) -> bool:
+        """Unregister ``lease`` best effort; True when the store accepted it."""
+
+        try:
+            await self._store.unregister(lease)
+        except ActiveMemoryUnavailableError as exc:
+            logger.warning(
+                "failed to unregister lease for agent_id=%s instance_id=%s; "
+                "lease will expire naturally: %s",
+                lease.agent_id,
+                lease.instance_id,
+                exc,
+            )
+            return False
+        return True
+
+    async def _announce(
+        self,
+        event_type: AgentEventType,
+        state_version: int | None,
+        *,
+        instance_id: str | None = None,
+    ) -> None:
         """Publish a lifecycle pointer on the awareness bus, best effort.
 
         The bus is lossy by contract (`AwarenessBus`): a publish failure is
@@ -403,7 +568,7 @@ class ActiveAgentSession:
                 event_id=uuid.uuid4().hex,
                 event_type=event_type,
                 agent_id=self._agent_id,
-                instance_id=self._instance_id,
+                instance_id=instance_id or self._instance_id,
                 role=self._role,
                 deployment_id=self._deployment_id,
                 occurred_at=now,
@@ -421,32 +586,94 @@ class ActiveAgentSession:
                 )
 
     async def _heartbeat_loop(self) -> None:
+        """Supervise the heartbeat; restart it on failure, within a bound.
+
+        A typed unavailability is absorbed inside `_heartbeat_once()`. Any
+        other failure used to end this loop for good with the session left
+        rejecting writes and no further renewals (SES-07). Now each such
+        failure is recorded, the session degrades, and the loop restarts
+        after ``resync_backoff_seconds * attempt``; after
+        ``heartbeat_failure_threshold`` consecutive failures the session
+        moves to FAILED and raises the ``FAILED`` signal.
+        """
+
         interval = self._runtime_config.heartbeat_interval_seconds
-        try:
-            while not self._closed.is_set():
-                await asyncio.sleep(interval)
-                if self._closed.is_set():
-                    return
+        bound = max(1, self._runtime_config.heartbeat_failure_threshold)
+        consecutive = 0
+        while not self._closed.is_set():
+            await asyncio.sleep(interval)
+            if self._closed.is_set():
+                return
+            try:
                 await self._heartbeat_once()
-        except asyncio.CancelledError:
-            raise
-        except BaseException as exc:  # noqa: BLE001 must observe all failures # NOSONAR(S5754)
-            self._background_exception = exc
-            logger.warning(
-                "active-memory heartbeat loop failed for agent_id=%s instance_id=%s: %s",
-                self._agent_id,
-                self._instance_id,
-                exc,
-            )
-            if self._lifecycle.state is ActiveAgentSessionState.ACTIVE:
-                self._lifecycle.transition_to(ActiveAgentSessionState.DEGRADED)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - must observe all failures
+                consecutive += 1
+                if not self._heartbeat_failed(exc, consecutive, bound):
+                    return
+                await asyncio.sleep(self._runtime_config.resync_backoff_seconds * consecutive)
+                continue
+            except BaseException as exc:  # noqa: BLE001 # NOSONAR(S5754)
+                self._heartbeat_failed(exc, bound, bound)
+                return
+            consecutive = 0
+
+    def _heartbeat_failed(self, exc: BaseException, attempt: int, bound: int) -> bool:
+        """Record one unexpected heartbeat failure; True when it may restart."""
+
+        self._background_exception = exc
+        logger.warning(
+            "active-memory heartbeat failed for agent_id=%s instance_id=%s (%d/%d): %s",
+            self._agent_id,
+            self._instance_id,
+            attempt,
+            bound,
+            exc,
+        )
+        if self._closed.is_set() or self._lifecycle.state in (
+            ActiveAgentSessionState.DRAINING,
+            ActiveAgentSessionState.FAILED,
+            ActiveAgentSessionState.CLOSED,
+        ):
+            return False
+        self._enter_degraded()
+        if attempt < bound:
+            self._emit(ActiveSessionSignalKind.HEARTBEAT_RESTARTED, error=exc, attempt=attempt)
+            return True
+        self._lifecycle.transition_to(ActiveAgentSessionState.FAILED)
+        failure = ActiveSessionFailedError(self._agent_id, self._instance_id, attempt)
+        failure.__cause__ = exc
+        self._background_exception = failure
+        self._emit(ActiveSessionSignalKind.FAILED, error=failure, attempt=attempt)
+        return False
+
+    def _enter_degraded(self) -> None:
+        """Move to DEGRADED from any state that can still recover there."""
+
+        if self._lifecycle.state in (
+            ActiveAgentSessionState.ACTIVE,
+            ActiveAgentSessionState.RESYNCHRONIZING,
+            ActiveAgentSessionState.RE_REGISTERING,
+        ):
+            self._lifecycle.transition_to(ActiveAgentSessionState.DEGRADED)
 
     async def _heartbeat_once(self) -> None:
         async with self._heartbeat_lock:
             await self._heartbeat_once_locked()
 
     async def _heartbeat_once_locked(self) -> None:
-        assert self._lease is not None
+        if self._lease is None:
+            if self._lifecycle.state is ActiveAgentSessionState.DEGRADED:
+                # A re-registration released the old lease and could not
+                # register the new instance; try again rather than renew a
+                # lease that no longer exists.
+                await self._reregister()
+                return
+            raise ActiveMemoryUnavailableError(
+                f"session for agent_id={self._agent_id!r} holds no lease in state "
+                f"{self._lifecycle.state.value!r}"
+            )
         try:
             await self._store.renew(self._lease)
             self._heartbeat_failures = 0
@@ -488,6 +715,8 @@ class ActiveAgentSession:
             self._lifecycle.transition_to(ActiveAgentSessionState.RESYNCHRONIZING)
         self._lifecycle.transition_to(ActiveAgentSessionState.RE_REGISTERING)
         previous = self._lease
+        previous_instance_id = self._instance_id
+        previous_context = self._last_context
         self._instance_id = self._generate_instance_id()
         if previous is not None:
             # The old incarnation is gone with its lease, but its presence and
@@ -499,6 +728,19 @@ class ActiveAgentSession:
                 await self._store.unregister(previous)
             except ActiveMemoryUnavailableError as exc:
                 logger.debug("stale presence cleanup deferred for %s: %s", self._agent_id, exc)
+            self._lease = None
+            self._last_context = None
+            # Peers learn the old instance is gone, and the consumer learns
+            # its context went with it and must be rewritten (SES-08).
+            await self._announce(
+                AgentEventType.AGENT_UNREGISTERED, None, instance_id=previous_instance_id
+            )
+            self._emit(
+                ActiveSessionSignalKind.CONTEXT_LOST,
+                instance_id=previous_instance_id,
+                new_instance_id=self._instance_id,
+                previous_context=previous_context,
+            )
         try:
             await self._register()
         except ActiveMemoryUnavailableError:
@@ -530,7 +772,10 @@ class ActiveAgentSession:
             raise ActiveMemoryUnavailableError(
                 f"cannot write context while session is in state {self._lifecycle.state.value!r}"
             )
-        assert self._lease is not None
+        if self._lease is None:
+            raise ActiveMemoryUnavailableError(
+                f"cannot write context: session for agent_id={self._agent_id!r} holds no lease"
+            )
         draft = ActiveContextDraft(
             objective=objective,
             status=status,
@@ -538,6 +783,7 @@ class ActiveAgentSession:
             blockers=blockers,
         )
         context = await self._store.put_context(self._lease, expected_version, draft)
+        self._last_context = context
         await self._announce(AgentEventType.AGENT_CONTEXT_UPDATED, context.version)
         return context
 
@@ -614,32 +860,33 @@ class ActiveAgentSession:
             pass
 
     async def _unregister_lease(self) -> None:
-        if self._lifecycle.state != ActiveAgentSessionState.DRAINING:
-            try:
-                self._lifecycle.transition_to(ActiveAgentSessionState.DRAINING)
-            except LifecycleTransitionError:
-                pass
-        if self._lease is None:
-            return
-        try:
-            await self._store.unregister(self._lease)
-            await self._announce(AgentEventType.AGENT_UNREGISTERED, None)
-        except ActiveMemoryUnavailableError:
-            logger.warning(
-                "failed to unregister lease during close for "
-                "agent_id=%s instance_id=%s; lease will expire naturally",
-                self._agent_id,
-                self._instance_id,
+        # Every lease-holding state has a DRAINING edge (SES-06); FAILED
+        # closes directly and keeps its lease release below.
+        if self._lifecycle.state not in (
+            ActiveAgentSessionState.DRAINING,
+            ActiveAgentSessionState.FAILED,
+        ):
+            self._lifecycle.transition_to(ActiveAgentSessionState.DRAINING)
+        pending, self._pending_lease = self._pending_lease, None
+        if pending is not None:
+            await self._release(pending)
+        lease, self._lease = self._lease, None
+        if lease is not None and await self._release(lease):
+            await self._announce(
+                AgentEventType.AGENT_UNREGISTERED, None, instance_id=lease.instance_id
             )
 
     def _finalize_closed_state(self) -> None:
-        if self._lifecycle.state == ActiveAgentSessionState.CLOSED:
+        state = self._lifecycle.state
+        if state is ActiveAgentSessionState.CLOSED:
             return
-        try:
-            self._lifecycle.transition_to(ActiveAgentSessionState.CLOSED)
-        except LifecycleTransitionError:
-            if self._lifecycle.state == ActiveAgentSessionState.NEW:
-                self._lifecycle._state = ActiveAgentSessionState.CLOSED
+        if state not in (
+            ActiveAgentSessionState.NEW,
+            ActiveAgentSessionState.DRAINING,
+            ActiveAgentSessionState.FAILED,
+        ):
+            self._lifecycle.transition_to(ActiveAgentSessionState.DRAINING)
+        self._lifecycle.transition_to(ActiveAgentSessionState.CLOSED)
 
     async def close(self) -> None:
         """Idempotently stop background tasks and unregister the lease."""

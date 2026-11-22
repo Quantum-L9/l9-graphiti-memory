@@ -24,6 +24,9 @@ from l9_graphite_memory.active.client import (
     ActiveAgentSession,
     ActiveMemoryBinding,
     ActiveMemoryHealth,
+    ActiveSessionFailedError,
+    ActiveSessionSignal,
+    ActiveSessionSignalKind,
 )
 from l9_graphite_memory.active.credentials import (
     AmbiguousCredentialSourceError,
@@ -77,6 +80,9 @@ __all__ = [
     "ActiveMemoryHealth",
     "ActiveMemoryUnavailableError",
     "ActiveObservation",
+    "ActiveSessionFailedError",
+    "ActiveSessionSignal",
+    "ActiveSessionSignalKind",
     "AgentEvent",
     "AgentEventType",
     "AgentIdentity",
