@@ -44,6 +44,7 @@ from l9_graphite_memory.active.lifecycle import (
 from l9_graphite_memory.active.models import (
     ActiveContext,
     ActiveContextDraft,
+    ActiveObservation,
     AgentEvent,
     AgentEventType,
     AgentIdentity,
@@ -195,6 +196,23 @@ async def _probe(probe: Callable[[], Awaitable[object]]) -> dict[str, object]:
     if snapshot.get("connectivity") != "healthy" and "error" not in snapshot:
         snapshot["error"] = f"connectivity={snapshot.get('connectivity', 'unknown')}"
     return snapshot
+
+
+LIST_ACTIVE_PAGE_SIZE = 100
+"""Page size `ActiveAgentSession.list_active` requests from the store."""
+
+LIST_ACTIVE_MAX_PEERS = 1000
+"""Most peers one `ActiveAgentSession.list_active` call returns (SES-03)."""
+
+
+class ActivePeers(tuple[AgentPresence, ...]):
+    """The peers `list_active` returned, with an explicit truncation flag.
+
+    A plain tuple to every existing caller; ``truncated`` is True when more
+    peers matched than ``LIST_ACTIVE_MAX_PEERS`` and the rest were not read.
+    """
+
+    truncated: bool = False
 
 
 class ActiveSessionSignalKind(str, Enum):
@@ -489,6 +507,7 @@ class ActiveAgentSession:
                 self._lifecycle.transition_to(ActiveAgentSessionState.FAILED)
             raise
         self._lifecycle.transition_to(ActiveAgentSessionState.ACTIVE)
+        await self._publish_status(AgentStatus.ACTIVE)
         self._heartbeat_task = asyncio.ensure_future(self._heartbeat_loop())
 
     async def _register(self) -> None:
@@ -584,7 +603,11 @@ class ActiveAgentSession:
         """
 
         now = self._clock()
-        for group_id in (*self._group_ids, None):
+        # A group-scoped agent publishes only on its groups' legs: the
+        # deployment-wide leg reaches every subscriber of the deployment and
+        # must carry nothing group-private (ADR-065 amendment, D1'; SES-02).
+        legs: tuple[str | None, ...] = self._group_ids if self._group_ids else (None,)
+        for group_id in legs:
             event = AgentEvent(
                 event_id=uuid.uuid4().hex,
                 event_type=event_type,
@@ -769,6 +792,38 @@ class ActiveAgentSession:
             return
         self._lifecycle.transition_to(ActiveAgentSessionState.RESYNCHRONIZING)
         self._lifecycle.transition_to(ActiveAgentSessionState.ACTIVE)
+        await self._publish_status(AgentStatus.ACTIVE)
+
+    async def _publish_status(self, status: AgentStatus) -> None:
+        """Record ``status`` on this instance's presence, best effort (SES-05).
+
+        Presence status is informational for peers; failing to record it
+        never fails the lifecycle step it follows.
+        """
+
+        lease = self._lease
+        if lease is None:
+            return
+        try:
+            await self._store.set_status(lease, status)
+        except (ActiveMemoryUnavailableError, LeaseExpiredError) as exc:
+            logger.warning(
+                "active-memory status %s not recorded for agent_id=%s instance_id=%s: %s",
+                status.value,
+                self._agent_id,
+                lease.instance_id,
+                exc,
+            )
+
+    @property
+    def authorized_group_ids(self) -> frozenset[str]:
+        """The groups this session may read and subscribe to (D1', SES-02).
+
+        They are the groups the session was opened with, which the consumer
+        derives from the authenticated principal's grants. Agents in no
+        group are deployment-public and always visible.
+        """
+        return frozenset(self._group_ids)
 
     async def replace_context(
         self,
@@ -778,8 +833,14 @@ class ActiveAgentSession:
         working_on: tuple[str, ...] = (),
         blockers: tuple[str, ...] = (),
         expected_version: int | None = None,
+        observations: tuple[ActiveObservation, ...] = (),
+        graph_references: tuple[str, ...] = (),
     ) -> ActiveContext:
         """Atomically replace this session's active context.
+
+        ``observations`` and ``graph_references`` complete the
+        `ActiveContextDraft` the store accepts; both default to empty, as
+        before (SES-10).
 
         Raises:
             ActiveMemoryUnavailableError: if the session is not in the
@@ -802,6 +863,8 @@ class ActiveAgentSession:
             status=status,
             working_on=working_on,
             blockers=blockers,
+            observations=observations,
+            graph_references=graph_references,
         )
         context = await self._store.put_context(self._lease, expected_version, draft)
         self._last_context = context
@@ -824,27 +887,57 @@ class ActiveAgentSession:
             raise ActiveMemoryUnavailableError(
                 f"cannot read peer context while session is in state {self.state.value!r}"
             )
-        return await self._store.get_context(agent_id, instance_id)
+        return await self._store.get_context(
+            agent_id, instance_id, authorized_group_ids=self.authorized_group_ids
+        )
 
     async def list_active(
         self, *, group_id: str | None = None, roles: frozenset[str] | None = None
-    ) -> tuple[AgentPresence, ...]:
+    ) -> ActivePeers:
         """Return currently active peers matching the given filters.
 
+        Only peers visible to this session's `authorized_group_ids` are
+        returned, and a ``group_id`` outside them raises
+        `ScopeAuthorizationError` (SES-02). Pages are drained up to
+        ``LIST_ACTIVE_MAX_PEERS``; when more peers exist the result's
+        ``truncated`` is True (SES-03). The result is a tuple, as before.
+
         Note: `roles` filtering beyond a single role is applied
-        client-side over one or more scoped calls; the underlying port
-        supports a single role filter per call.
+        client-side over the drained pages; the underlying port supports a
+        single role filter per call.
         """
         scope = AgentScope(
             deployment_id=self._deployment_id,
             group_id=group_id,
             role=next(iter(roles)) if roles and len(roles) == 1 else None,
+            authorized_group_ids=self.authorized_group_ids,
         )
-        page = await self._store.list_active(scope, cursor=None, limit=100)
-        items = page.items
+        collected: list[AgentPresence] = []
+        cursor: str | None = None
+        truncated = False
+        while True:
+            remaining = LIST_ACTIVE_MAX_PEERS - len(collected)
+            page = await self._store.list_active(
+                scope, cursor=cursor, limit=min(LIST_ACTIVE_PAGE_SIZE, remaining)
+            )
+            collected.extend(page.items)
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+            if len(collected) >= LIST_ACTIVE_MAX_PEERS:
+                truncated = True
+                logger.warning(
+                    "active-memory list_active truncated at %d peers for agent_id=%s",
+                    LIST_ACTIVE_MAX_PEERS,
+                    self._agent_id,
+                )
+                break
+        items = collected
         if roles and len(roles) != 1:
-            items = tuple(p for p in items if p.identity.role in roles)
-        return items
+            items = [p for p in collected if p.identity.role in roles]
+        peers = ActivePeers(items)
+        peers.truncated = truncated
+        return peers
 
     async def subscribe(self, *, group_id: str | None = None) -> AsyncIterator[AgentEvent]:
         """Subscribe to awareness events scoped to this deployment.
@@ -854,7 +947,11 @@ class ActiveAgentSession:
         via `list_active()` / context reads rather than assuming
         delivery completeness.
         """
-        scope = AgentScope(deployment_id=self._deployment_id, group_id=group_id)
+        scope = AgentScope(
+            deployment_id=self._deployment_id,
+            group_id=group_id,
+            authorized_group_ids=self.authorized_group_ids,
+        )
         subscription = AgentSubscription(scope=scope)
         async for event in self._bus.subscribe(subscription):
             yield event
@@ -866,6 +963,7 @@ class ActiveAgentSession:
             ActiveAgentSessionState.DEGRADED,
         ):
             self._lifecycle.transition_to(ActiveAgentSessionState.DRAINING)
+            await self._publish_status(AgentStatus.DRAINING)
             await self._announce(AgentEventType.AGENT_DRAINING, None)
 
     async def _cancel_heartbeat_task(self) -> None:

@@ -116,6 +116,25 @@ close. The bus is lossy by contract; a subscriber re-reads current state with
 complete. When a re-registration replaces the instance, the session also
 publishes `agent.unregistered` for the old `instance_id`, so peers drop it.
 
+## Groups, discovery and status
+
+A session is authorized for the groups it was opened with (`group_ids`,
+which the consumer derives from the authenticated principal's grants; see
+`agent.authorized_group_ids`). `list_active`, `get_peer_context` and
+`subscribe` return only agents in one of those groups or in no group at all,
+and a `group_id` filter outside them raises `ScopeAuthorizationError`
+(ADR-065 amendment, D1′). A session opened with groups publishes its events
+only on its groups' channels, never on the deployment-wide one.
+
+`list_active` reads every page up to `LIST_ACTIVE_MAX_PEERS` (1000). The
+result is still a tuple; its `truncated` attribute is `True` when more peers
+matched than were read.
+
+The session records its operating status on its presence record: `ACTIVE`
+once registered (and again after a re-registration) and `DRAINING` on
+`drain()`. `replace_context` also accepts `observations` and
+`graph_references`, both empty by default.
+
 ## Session signals and supervision
 
 A session reports what happens to it outside the call path as typed
