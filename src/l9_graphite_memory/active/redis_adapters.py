@@ -32,8 +32,10 @@ from l9_graphite_memory.active.deployment import (
 from l9_graphite_memory.active.errors import (
     ActiveMemoryUnavailableError,
     ContextVersionConflictError,
+    InvalidLimitError,
     LeaseExpiredError,
     LeaseHeldError,
+    LeaseMismatchError,
 )
 from l9_graphite_memory.active.models import (
     ActiveContext,
@@ -48,6 +50,9 @@ from l9_graphite_memory.active.models import (
     AgentStatus,
     AgentSubscription,
     LeaseGrant,
+    check_context_size,
+    decode_cursor,
+    encode_cursor,
 )
 
 Clock = Callable[[], datetime]
@@ -201,19 +206,38 @@ end
 local function live(expires, now)
   return expires == nil or expires > now
 end
+-- 0: held by this lease and live; -2: missing or lapsed; -4: another lease.
+local function hold(raw, id, now)
+  local held_id, held_exp = lease_of(raw)
+  if not held_id or not live(held_exp, now) then return -2 end
+  if held_id ~= id then return -4 end
+  return 0
+end
 """
+
+_CONTEXT_DEFAULT_TTL = 60
+_PRESENCE_DEFAULT_TTL = 30
+_LIST_BATCH = 100
 
 
 class RedisActiveStore:
     """Redis ActiveStore using bounded keys, TTLs, indexes, and Lua CAS.
 
-    Every lifecycle operation (register, renew, unregister, put_context) is one
-    Lua script that verifies the lease id, its expiry and the record version
-    and performs every write in the same atomic step (ADR-067 amendment,
-    2026-11-22). No lease check happens outside the script that writes.
+    Every lifecycle operation (register, renew, set_status, unregister,
+    put_context) is one Lua script that verifies the lease id, its expiry and
+    the record version and performs every write in the same atomic step
+    (ADR-067 amendment, 2026-11-22). No lease check happens outside the script
+    that writes.
+
+    Per instance the store keeps four keys (presence, lease, context and the
+    context version counter) and per deployment two indexes: ``agent:index``
+    scored by presence expiry, used to sweep lapsed members, and
+    ``agent:lex``, all scores 0, which orders members ``"<agent_id> <instance_id>"``
+    for stable paging. A space sorts below every identifier character, so the
+    lexicographic member order is exactly ``(agent_id, instance_id)`` order.
     """
 
-    # KEYS: presence, lease, index.
+    # KEYS: presence, lease, index, lex, context, ctxver.
     # ARGV: lease_id, now, lease_value, lease_ttl, presence_tail, presence_ttl,
     #       member, score.
     # Returns {-3} for a live foreign lease, else {presence_version}.
@@ -223,6 +247,10 @@ class RedisActiveStore:
 local held_id, held_exp = lease_of(redis.call('GET', KEYS[2]))
 local now = tonumber(ARGV[2])
 if held_id and held_id ~= ARGV[1] and live(held_exp, now) then return {-3} end
+if held_id ~= ARGV[1] then
+  -- A new registration: its context history starts again at 1.
+  redis.call('DEL', KEYS[5], KEYS[6])
+end
 local v = 1
 local prev = redis.call('GET', KEYS[1])
 if prev then
@@ -234,74 +262,98 @@ end
 redis.call('SET', KEYS[1], '{"presence_version":' .. v .. ARGV[5], 'EX', ARGV[6])
 redis.call('SET', KEYS[2], ARGV[3], 'EX', ARGV[4])
 redis.call('ZADD', KEYS[3], ARGV[8], ARGV[7])
+redis.call('ZADD', KEYS[4], 0, ARGV[7])
 return {v}
 """
     )
 
-    # KEYS: presence, lease, index.
+    # Renew and set_status. KEYS: presence, lease, index, context, ctxver.
     # ARGV: lease_id, now, lease_value, lease_ttl, expected_presence_version,
-    #       presence_json, presence_ttl, member, score.
-    # Returns {-2} lease missing/foreign/lapsed or presence gone, {-5} presence
-    # changed since it was read, else {1}.
-    _RENEW = (
+    #       presence_json, presence_ttl, member, score, renew ('1' extends the
+    #       lease and the context), context_expires_at, context_expires_epoch,
+    #       context_ttl, ctxver_ttl.
+    # Returns {-2} lease missing/lapsed or presence gone, {-4} another lease,
+    # {-5} presence changed since it was read, else {1}.
+    _PRESENCE = (
         _LUA_LEASE
         + """
-local held_id, held_exp = lease_of(redis.call('GET', KEYS[2]))
-if not held_id or held_id ~= ARGV[1] or not live(held_exp, tonumber(ARGV[2])) then
-  return {-2}
-end
+local now = tonumber(ARGV[2])
+local h = hold(redis.call('GET', KEYS[2]), ARGV[1], now)
+if h ~= 0 then return {h} end
 local cur = redis.call('GET', KEYS[1])
 if not cur then return {-2} end
 local ok, d = pcall(cjson.decode, cur)
 if not ok or type(d) ~= 'table' or tonumber(d.presence_version) ~= tonumber(ARGV[5]) then
   return {-5}
 end
-redis.call('SET', KEYS[2], ARGV[3], 'EX', ARGV[4])
 redis.call('SET', KEYS[1], ARGV[6], 'EX', ARGV[7])
 redis.call('ZADD', KEYS[3], ARGV[9], ARGV[8])
+if ARGV[10] == '1' then
+  redis.call('SET', KEYS[2], ARGV[3], 'EX', ARGV[4])
+  local c = redis.call('GET', KEYS[4])
+  if c then
+    local cok, cd = pcall(cjson.decode, c)
+    if cok and type(cd) == 'table' and tonumber(cd.expires_epoch)
+        and tonumber(cd.expires_epoch) > now then
+      cd.expires_at = ARGV[11]
+      cd.expires_epoch = tonumber(ARGV[12])
+      redis.call('SET', KEYS[4], cjson.encode(cd), 'EX', ARGV[13])
+    end
+  end
+  if redis.call('EXISTS', KEYS[5]) == 1 then redis.call('EXPIRE', KEYS[5], ARGV[14]) end
+end
 return {1}
 """
     )
 
-    # KEYS: presence, context, lease, index.  ARGV: lease_id, member.
+    # KEYS: presence, context, lease, index, lex, ctxver.  ARGV: lease_id, member.
     # Deletes only when the stored lease carries this lease id; idempotent.
     _UNREGISTER = (
         _LUA_LEASE
         + """
 local held_id = lease_of(redis.call('GET', KEYS[3]))
 if not held_id or held_id ~= ARGV[1] then return 0 end
-redis.call('UNLINK', KEYS[1], KEYS[2], KEYS[3])
+redis.call('UNLINK', KEYS[1], KEYS[2], KEYS[3], KEYS[6])
 redis.call('ZREM', KEYS[4], ARGV[2])
+redis.call('ZREM', KEYS[5], ARGV[2])
 return 1
 """
     )
 
-    # KEYS: presence, context, lease.
-    # ARGV: expected_version, context_json, context_ttl, lease_id, now.
-    # Returns {-2} lease missing/foreign/lapsed or presence gone, {-1, v} on a
-    # version conflict, else {v, context_json}.
+    # KEYS: presence, context, lease, ctxver.
+    # ARGV: expected_version, context_json, context_ttl, lease_id, now, ctxver_ttl.
+    # Returns {-2} lease missing/lapsed or presence gone, {-4} another lease,
+    # {-1, v} on a version conflict, else {v, context_json}. The version lives
+    # in its own key for the life of the registration, so it keeps counting
+    # when the context key expires, as in the reference adapter.
     _CAS = (
         _LUA_LEASE
         + """
-local held_id, held_exp = lease_of(redis.call('GET', KEYS[3]))
-if not held_id or held_id ~= ARGV[4] or not live(held_exp, tonumber(ARGV[5])) then
-  return {-2}
-end
-local p = redis.call('GET', KEYS[1])
-if not p then return {-2} end
-local c = redis.call('GET', KEYS[2])
-local v = 0
-if c then v = cjson.decode(c).version end
+local h = hold(redis.call('GET', KEYS[3]), ARGV[4], tonumber(ARGV[5]))
+if h ~= 0 then return {h} end
+if not redis.call('GET', KEYS[1]) then return {-2} end
+local v = tonumber(redis.call('GET', KEYS[4]) or '0')
 if ARGV[1] ~= '' and tonumber(ARGV[1]) ~= v then return {-1, v} end
 local d = cjson.decode(ARGV[2])
 d.version = v + 1
 local out = cjson.encode(d)
 redis.call('SET', KEYS[2], out, 'EX', ARGV[3])
+redis.call('SET', KEYS[4], v + 1, 'EX', ARGV[6])
 return {v + 1, out}
 """
     )
 
-    _RENEW_ATTEMPTS = 5
+    # KEYS: index, lex.  ARGV: now.  Drops members whose presence expiry passed.
+    _SWEEP = """
+local gone = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+for _, m in ipairs(gone) do
+  redis.call('ZREM', KEYS[1], m)
+  redis.call('ZREM', KEYS[2], m)
+end
+return #gone
+"""
+
+    _PRESENCE_ATTEMPTS = 5
 
     def __init__(
         self,
@@ -309,13 +361,22 @@ return {v + 1, out}
         deployment: ActiveDeployment,
         *,
         key_prefix: str = "l9gm:active",
-        context_ttl_seconds: int = 60,
-        presence_ttl_seconds: int = 30,
+        context_ttl_seconds: int = _CONTEXT_DEFAULT_TTL,
+        presence_ttl_seconds: int = _PRESENCE_DEFAULT_TTL,
         client: Any | None = None,
         clock: Clock | None = None,
+        connect_timeout_seconds: float = 5.0,
+        socket_timeout_seconds: float = 5.0,
     ) -> None:
         redis, _, _ = _redis_modules()
-        self._r = client or redis.from_url(url, decode_responses=True)
+        # Bounded connect and command timeouts: an unreachable or stalled
+        # server becomes a typed ActiveMemoryUnavailableError, never a hang.
+        self._r = client or redis.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=connect_timeout_seconds,
+            socket_timeout=socket_timeout_seconds,
+        )
         self._d = deployment
         self._prefix = f"{key_prefix}:v1:{derive_deployment_hash(deployment)}"
         self._ct = context_ttl_seconds
@@ -330,8 +391,9 @@ return {v + 1, out}
         ``("a:b", "c")`` and ``("a", "b:c")`` share a key. Each segment is
         written as ``<len>:<value>``; the encoding is decodable left to right,
         hence injective, and stays under the ACL pattern ``{prefix}:agent:*``
-        (ADR-068 amendment, 2026-11-22). The index key ``agent:index`` cannot
-        collide: an encoded key always continues ``agent:<digit>``.
+        (ADR-068 amendment, 2026-11-22). The index keys ``agent:index`` and
+        ``agent:lex`` cannot collide: an encoded key always continues
+        ``agent:<digit>``.
         """
 
         return f"{self._prefix}:agent:{len(a)}:{a}:{len(i)}:{i}:{suffix}"
@@ -345,17 +407,27 @@ return {v + 1, out}
     def _lease_key(self, a: str, i: str) -> str:
         return self._agent_key(a, i, "lease")
 
+    def _ctxver_key(self, a: str, i: str) -> str:
+        return self._agent_key(a, i, "ctxver")
+
     def _index_key(self) -> str:
         return f"{self._prefix}:agent:index"
 
+    def _lex_key(self) -> str:
+        return f"{self._prefix}:agent:lex"
+
     @staticmethod
     def _member(a: str, i: str) -> str:
-        # '|' is outside the identifier alphabet, so this join is injective.
-        return f"{a}|{i}"
+        # ' ' is outside the identifier alphabet and sorts below it, so this
+        # join is injective and orders lexicographically as (agent, instance).
+        return f"{a} {i}"
 
     @staticmethod
     def _lease_ttl_seconds(lease: AgentLease) -> int:
         return max(1, int((lease.expires_at - lease.issued_at).total_seconds()))
+
+    def _ctxver_ttl(self, lease: AgentLease) -> int:
+        return max(self._lease_ttl_seconds(lease), self._pt, self._ct)
 
     def _lease_value(self, lease: AgentLease, now: datetime) -> str:
         """Serialise the lease as held: its id and the instant it lapses.
@@ -409,6 +481,13 @@ return {v + 1, out}
                 raise ActiveMemoryUnavailableError(str(exc)) from exc
             raise
 
+    @staticmethod
+    def _lease_refusal(code: int, lease: AgentLease) -> None:
+        if code == -4:
+            raise LeaseMismatchError(lease.agent_id, lease.instance_id)
+        if code == -2:
+            raise LeaseExpiredError(lease.agent_id, lease.instance_id)
+
     async def register_lease(
         self,
         identity: AgentIdentity,
@@ -454,7 +533,14 @@ return {v + 1, out}
         rest = json.dumps(body, default=_default, separators=(",", ":"), sort_keys=True)
         result = await self._eval(
             self._REGISTER,
-            [self._presence_key(a, i), self._lease_key(a, i), self._index_key()],
+            [
+                self._presence_key(a, i),
+                self._lease_key(a, i),
+                self._index_key(),
+                self._lex_key(),
+                self._context_key(a, i),
+                self._ctxver_key(a, i),
+            ],
             [
                 lease.lease_id,
                 repr(now.timestamp()),
@@ -470,9 +556,15 @@ return {v + 1, out}
             raise LeaseHeldError(a, i)
         return replace(draft, presence_version=int(result[0]))
 
-    async def renew(self, lease: AgentLease) -> AgentPresence:
+    async def _update_presence(
+        self,
+        lease: AgentLease,
+        change: Callable[[AgentPresence, datetime], AgentPresence],
+        *,
+        renew: bool,
+    ) -> AgentPresence:
         a, i = lease.agent_id, lease.instance_id
-        for _ in range(self._RENEW_ATTEMPTS):
+        for _ in range(self._PRESENCE_ATTEMPTS):
             now = self._clock()
             raw = await self._call(self._r.get, self._presence_key(a, i))
             if not raw:
@@ -480,15 +572,17 @@ return {v + 1, out}
             old = _presence(json.loads(raw))
             if old.is_expired(now):
                 raise LeaseExpiredError(a, i)
-            presence = replace(
-                old,
-                heartbeat_at=now,
-                expires_at=now + timedelta(seconds=self._pt),
-                presence_version=old.presence_version + 1,
-            )
+            presence = replace(change(old, now), presence_version=old.presence_version + 1)
+            context_expires = now + timedelta(seconds=self._ct)
             result = await self._eval(
-                self._RENEW,
-                [self._presence_key(a, i), self._lease_key(a, i), self._index_key()],
+                self._PRESENCE,
+                [
+                    self._presence_key(a, i),
+                    self._lease_key(a, i),
+                    self._index_key(),
+                    self._context_key(a, i),
+                    self._ctxver_key(a, i),
+                ],
                 [
                     lease.lease_id,
                     repr(now.timestamp()),
@@ -496,21 +590,39 @@ return {v + 1, out}
                     str(self._lease_ttl_seconds(lease)),
                     str(old.presence_version),
                     _dump(presence),
-                    str(self._pt),
+                    str(max(1, int((presence.expires_at - now).total_seconds()))),
                     self._member(a, i),
                     repr(presence.expires_at.timestamp()),
+                    "1" if renew else "0",
+                    context_expires.isoformat(),
+                    repr(context_expires.timestamp()),
+                    str(self._ct),
+                    str(self._ctxver_ttl(lease)),
                 ],
             )
             code = int(result[0])
-            if code == -2:
-                raise LeaseExpiredError(a, i)
+            self._lease_refusal(code, lease)
             if code == 1:
                 return presence
             # -5: the presence record moved between the read and the script
-            # (a concurrent heartbeat of the same holder). Re-read and retry.
+            # (a concurrent update by the same holder). Re-read and retry.
         raise ActiveMemoryUnavailableError(
-            f"renew for agent_id={a!r} instance_id={i!r} lost {self._RENEW_ATTEMPTS} "
-            "consecutive races on its presence record"
+            f"presence update for agent_id={a!r} instance_id={i!r} lost "
+            f"{self._PRESENCE_ATTEMPTS} consecutive races on its presence record"
+        )
+
+    async def renew(self, lease: AgentLease) -> AgentPresence:
+        return await self._update_presence(
+            lease,
+            lambda old, now: replace(
+                old, heartbeat_at=now, expires_at=now + timedelta(seconds=self._pt)
+            ),
+            renew=True,
+        )
+
+    async def set_status(self, lease: AgentLease, status: AgentStatus) -> AgentPresence:
+        return await self._update_presence(
+            lease, lambda old, _now: replace(old, status=status), renew=False
         )
 
     async def unregister(self, lease: AgentLease) -> None:
@@ -524,6 +636,8 @@ return {v + 1, out}
                 self._context_key(a, i),
                 self._lease_key(a, i),
                 self._index_key(),
+                self._lex_key(),
+                self._ctxver_key(a, i),
             ],
             [lease.lease_id, self._member(a, i)],
         )
@@ -534,10 +648,12 @@ return {v + 1, out}
         expected_version: int | None,
         draft: ActiveContextDraft,
     ) -> ActiveContext:
+        check_context_size(draft)
         presence = await self.get_presence(lease.agent_id, lease.instance_id)
         if presence is None:
             raise LeaseExpiredError(lease.agent_id, lease.instance_id)
         now = self._clock()
+        expires_at = now + timedelta(seconds=self._ct)
         group_id = (
             presence.identity.memory_group_ids[0]
             if presence.identity.memory_group_ids
@@ -552,15 +668,18 @@ return {v + 1, out}
             "version": 0,
             "draft": json.loads(_dump(draft)),
             "updated_at": now.isoformat(),
-            "expires_at": (now + timedelta(seconds=self._ct)).isoformat(),
+            "expires_at": expires_at.isoformat(),
+            "expires_epoch": expires_at.timestamp(),
             "schema_version": 1,
         }
+        a, i = lease.agent_id, lease.instance_id
         result = await self._eval(
             self._CAS,
             [
-                self._presence_key(lease.agent_id, lease.instance_id),
-                self._context_key(lease.agent_id, lease.instance_id),
-                self._lease_key(lease.agent_id, lease.instance_id),
+                self._presence_key(a, i),
+                self._context_key(a, i),
+                self._lease_key(a, i),
+                self._ctxver_key(a, i),
             ],
             [
                 "" if expected_version is None else str(expected_version),
@@ -568,18 +687,30 @@ return {v + 1, out}
                 str(self._ct),
                 lease.lease_id,
                 repr(now.timestamp()),
+                str(self._ctxver_ttl(lease)),
             ],
         )
-        if int(result[0]) == -2:
-            raise LeaseExpiredError(lease.agent_id, lease.instance_id)
+        self._lease_refusal(int(result[0]), lease)
         if int(result[0]) == -1:
             raise ContextVersionConflictError(expected_version, int(result[1]))
         return _context(json.loads(result[1]))
 
-    async def get_context(
-        self, agent_id: str, instance_id: str | None = None
+    async def _instances_of(self, agent_id: str) -> list[str]:
+        members = await self._call(
+            self._r.zrange, self._lex_key(), f"[{agent_id} ", f"({agent_id}!", bylex=True
+        )
+        return [m.split(" ", 1)[1] for m in members]
+
+    async def _readable_context(
+        self, agent_id: str, instance_id: str, authorized_group_ids: frozenset[str] | None
     ) -> ActiveContext | None:
-        if instance_id is None:
+        presence = await self.get_presence(agent_id, instance_id)
+        # A context outlives nothing: once its owner's presence is gone it is
+        # not current state, whatever its own expiry says.
+        if presence is None:
+            return None
+        scope = AgentScope(self._d.deployment_id, authorized_group_ids=authorized_group_ids)
+        if not scope.permits_groups(presence.identity.memory_group_ids):
             return None
         raw = await self._call(self._r.get, self._context_key(agent_id, instance_id))
         if not raw:
@@ -590,41 +721,91 @@ return {v + 1, out}
         # adapter, so a stale value never reads as live between sweeps.
         return None if context.is_expired(self._clock()) else context
 
-    async def get_presence(
-        self, agent_id: str, instance_id: str | None = None
-    ) -> AgentPresence | None:
-        if instance_id is None:
-            return None
+    async def get_context(
+        self,
+        agent_id: str,
+        instance_id: str | None = None,
+        *,
+        authorized_group_ids: frozenset[str] | None = None,
+    ) -> ActiveContext | None:
+        if instance_id is not None:
+            return await self._readable_context(agent_id, instance_id, authorized_group_ids)
+        candidates = [
+            ctx
+            for iid in await self._instances_of(agent_id)
+            if (ctx := await self._readable_context(agent_id, iid, authorized_group_ids))
+        ]
+        return max(candidates, key=lambda c: c.updated_at) if candidates else None
+
+    async def _presence_at(self, agent_id: str, instance_id: str) -> AgentPresence | None:
         raw = await self._call(self._r.get, self._presence_key(agent_id, instance_id))
         if not raw:
             return None
         presence = _presence(json.loads(raw))
         return None if presence.is_expired(self._clock()) else presence
 
+    async def get_presence(
+        self, agent_id: str, instance_id: str | None = None
+    ) -> AgentPresence | None:
+        if instance_id is not None:
+            return await self._presence_at(agent_id, instance_id)
+        candidates = [
+            p
+            for iid in await self._instances_of(agent_id)
+            if (p := await self._presence_at(agent_id, iid))
+        ]
+        return max(candidates, key=lambda p: p.heartbeat_at) if candidates else None
+
     async def list_active(self, scope: AgentScope, cursor: str | None, limit: int) -> RedisPage:
         if limit < 1:
-            raise ValueError("limit must be at least 1")
-        start = int(cursor or 0)
-        # Presence keys expire on their own; the index does not. Drop members
-        # whose recorded expiry has passed so the index cannot grow without
-        # bound and a page cannot come back empty while live agents sit
-        # further along it.
-        await self._call(
-            self._r.zremrangebyscore, self._index_key(), "-inf", self._clock().timestamp()
+            raise InvalidLimitError("limit must be at least 1")
+        scope.check_authorized()
+        after = decode_cursor(cursor) if cursor is not None else None
+        # Presence keys expire on their own; the indexes do not. Drop members
+        # whose recorded expiry has passed so they cannot grow without bound.
+        await self._eval(
+            self._SWEEP, [self._index_key(), self._lex_key()], [repr(self._clock().timestamp())]
         )
-        members = await self._call(self._r.zrange, self._index_key(), start, start + limit - 1)
-        items = []
-        for member in members:
-            agent_id, instance_id = member.split("|", 1)
-            presence = await self.get_presence(agent_id, instance_id)
-            if (
-                presence
-                and presence.deployment_id == scope.deployment_id
-                and (scope.group_id is None or scope.group_id in presence.identity.memory_group_ids)
-                and (scope.role is None or scope.role == presence.identity.role)
-            ):
-                items.append(presence)
-        return RedisPage(tuple(items), str(start + limit) if len(members) == limit else None)
+        # Page over the lexicographic index, whose order does not move when a
+        # heartbeat re-scores the expiry index: resume strictly after the
+        # cursor's member and read on until one match past the page is found.
+        start = "-" if after is None else "(" + self._member(*after)
+        matches: list[AgentPresence] = []
+        while len(matches) <= limit:
+            members = await self._call(
+                self._r.zrange,
+                self._lex_key(),
+                start,
+                "+",
+                bylex=True,
+                offset=0,
+                num=_LIST_BATCH,
+            )
+            if not members:
+                break
+            for member in members:
+                agent_id, instance_id = member.split(" ", 1)
+                presence = await self._presence_at(agent_id, instance_id)
+                if (
+                    presence
+                    and presence.deployment_id == scope.deployment_id
+                    and scope.permits_groups(presence.identity.memory_group_ids)
+                    and (
+                        scope.group_id is None
+                        or scope.group_id in presence.identity.memory_group_ids
+                    )
+                    and (scope.role is None or scope.role == presence.identity.role)
+                ):
+                    matches.append(presence)
+                    if len(matches) > limit:
+                        break
+            start = "(" + members[-1]
+        items = tuple(matches[:limit])
+        next_cursor = None
+        if len(matches) > limit:
+            last = items[-1]
+            next_cursor = encode_cursor(last.identity.agent_id, last.identity.instance_id)
+        return RedisPage(items, next_cursor)
 
     async def health(self) -> RedisHealth:
         """Run the capability probe: PING, scalar read/write, sorted-set read/write.
@@ -710,9 +891,19 @@ class RedisAwarenessBus:
         *,
         channel_prefix: str = "l9gm:active",
         client: Any | None = None,
+        connect_timeout_seconds: float = 5.0,
+        health_check_interval_seconds: int = 30,
     ) -> None:
         redis, _, _ = _redis_modules()
-        self._r = client or redis.from_url(url, decode_responses=True)
+        # A connect timeout and a periodic health check, but deliberately no
+        # read socket_timeout: an idle pub/sub listen() waits indefinitely for
+        # the next message and must not time out between events.
+        self._r = client or redis.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=connect_timeout_seconds,
+            health_check_interval=health_check_interval_seconds,
+        )
         self._d = deployment
         self._base = f"{channel_prefix}.v1.{derive_deployment_hash(deployment)}"
 
@@ -734,9 +925,12 @@ class RedisAwarenessBus:
             return False
         if scope.role is not None and event.role != scope.role:
             return False
+        if not scope.permits_event_group(event.group_id):
+            return False
         return scope.group_id is None or event.group_id == scope.group_id
 
     async def subscribe(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
+        subscription.scope.check_authorized()
         channel = self._channel(subscription.scope.group_id)
         _, _, redis_error_cls = _redis_modules()
         try:

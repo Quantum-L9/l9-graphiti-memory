@@ -157,3 +157,57 @@ deployed under a `deployment_hash`-namespaced key layout.
 
 Supersedes no prior ADR (the active-memory subsystem is new). Not
 superseded.
+
+## Amendment — groups as an SDK-level authorization boundary (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WI ADP-11; operator decision D1′).
+
+### The gap
+
+Deployment identity isolates one deployment's active memory from another's,
+but inside a deployment every reader saw every agent: `list_active`,
+`get_context` and `subscribe` filtered by an optional `group_id` the caller
+chose, never by the groups the caller is authorized for. The deployment-wide
+listing therefore exposed agents and context of groups the caller had no
+right to see.
+
+### Decision
+
+1. **Groups are an authorization boundary inside a deployment, enforced as SDK
+   policy at the ports.** `AgentScope` carries `authorized_group_ids`, and
+   `ActiveStore.get_context` takes `authorized_group_ids`. When the set is
+   supplied:
+   - `list_active` and `get_context` return only agents in at least one
+     authorized group, or in no group at all (a group-less agent is
+     deployment-public);
+   - a `group_id` filter outside the set raises
+     `ScopeAuthorizationError(ActiveMemoryError, PermissionError)` on
+     `list_active` and `subscribe`;
+   - a subscription drops every event whose `group_id` is set and not
+     authorized, on every leg, the deployment-wide one included.
+2. **This is not a Redis-credential boundary.** Every agent of a deployment
+   uses the same Redis ACL user (ADR-068), whose key and channel patterns span
+   all of the deployment's groups. A process holding that credential can read
+   any group's keys directly; the boundary binds callers that go through the
+   SDK ports. A deployment that needs groups isolated against its own agents'
+   credentials must give them separate deployments.
+3. **Who supplies the set.** The caller's authorized groups come from the
+   session (the authenticated principal's grants), never from the request.
+   `None` means no set was supplied and keeps the pre-amendment behaviour, so
+   existing callers keep working until the session lane passes its set.
+4. **The deployment-wide leg carries no group-private data.** An event
+   published with `group_id=None` reaches every subscriber of the deployment,
+   so publishers must not emit deployment-wide events for agents that are in
+   a group; such events go only to the agent's group legs. The bus cannot tell
+   a group-scoped agent from a group-less one by its event alone.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_11.py`, on both store and both bus
+adapters, red on 16491ab and green with this amendment.
+
+### Rollback condition
+
+Revert only if a consumer needs a caller to read groups it is not authorized
+for; that requirement contradicts D1′ and needs a new operator decision.
