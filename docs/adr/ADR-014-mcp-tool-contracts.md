@@ -73,3 +73,40 @@ Keep the prior alias set during the deprecation window while reverting canonical
 Replaces duplicated MCP definitions in server.py and transport.py.
 
 No later ADR supersedes this decision as of 2026-07-21.
+
+## Amendment — tool execution failures are isError results (2026-11-22)
+
+Operator decision D4 (surgical), campaign
+`layer3-memory-agent-interaction-repair-v1`, lane L3-MCP, MCP-02.
+
+MCP distinguishes a refusal of the request (a JSON-RPC error) from a failure of
+the tool itself (a `tools/call` result with `isError: true`, visible to the
+model). `MCPServer.handle` now reports two classes of failure as tool results:
+
+| Raised by the tool handler | Before | Now |
+|---|---|---|
+| `ValueError` / `TypeError` (an input value the tool rejects) | `-32602` | result, `isError: true`, `failure: "invalid_request"` |
+| `L9MemoryError` that is not `AuthorizationError` or `AuthenticationError` (a domain failure: store, admission, conflict, projection, …) | `-32010`, `data.type` | result, `isError: true`, `failure: "tool_failure"` |
+
+The result has one text content item whose text is the JSON object
+`{"error": "<exception type>", "message": "<message>", "failure": "<class>"}`.
+
+Unchanged, and still JSON-RPC errors:
+
+- authorization refusals, `-32010` with `data.type` `AuthorizationError`;
+- authentication refusals inside a tool, `-32001`;
+- envelope and params shape: params not an object, a missing tool name, tool
+  arguments not an object, and a declared argument the caller omitted (the
+  `KeyError` mapping), all `-32602`;
+- an unknown tool or method, `-32601`;
+- an unhandled server fault, `-32603`.
+
+Compatibility: `RemoteMemoryClient` maps a structured `isError` result to the
+same `RemoteFailureKind`, `error_type` and `rpc_code` as the JSON-RPC error it
+replaced, so Python callers see no difference; the TypeScript client 3.0.1 sets
+the same `MemoryRpcError.code` and `data`. Tool names, arguments and receipts
+are unchanged. Tests: `tests/regression/test_l3_mcp_02.py`.
+
+Rollback condition: a consumer that keyed on `-32602`/`-32010` for these
+failures and does not read `isError` is found; restore the two `except`
+branches in `MCPServer.handle` (the client mapping stays harmless).

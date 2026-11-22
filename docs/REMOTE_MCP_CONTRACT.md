@@ -342,10 +342,24 @@ with **no** `id`. Credentials are never echoed.
 | unsupported or absent `MCP-Protocol-Version` | 400, `data: {supported, requested}` | -32600 |
 
 JSON-RPC-level outcomes keep the request `id` and HTTP `200`, exactly as stdio:
-unknown method or tool `-32601`, invalid params `-32602`, authentication inside
-a tool `-32001`, memory errors `-32010` with `data.type` (for example
-`AuthorizationError` for an ungranted read), unhandled failure `-32603`. An
-ungranted write returns a `rejected` receipt with `record_id: null`.
+unknown method or tool `-32601`, invalid params shape `-32602` (params not an
+object, a missing tool name, tool arguments not an object, a declared argument
+left out), authentication inside a tool `-32001`, authorization refusals
+`-32010` with `data.type` `AuthorizationError` (for example an ungranted read),
+unhandled failure `-32603`. An ungranted write returns a `rejected` receipt
+with `record_id: null`.
+
+**Tool execution failures (2026-11-22, D4).** A tool that rejects an input
+value (`ValueError`/`TypeError`) or fails in its domain (any other memory
+error: store, admission, conflict, projection) answers a `tools/call` *result*
+with `isError: true`, not a JSON-RPC error. Its one text item is the JSON
+object `{"error": "<type>", "message": "<message>", "failure":
+"invalid_request" | "tool_failure"}`. These were `-32602` and `-32010`
+before; the memory-owned clients map them back to the same failure kind,
+type and code (§6).
+
+A message without an `id` is a notification and is never answered, on stdio
+as on HTTP (`202`); it is not executed.
 
 ## 4. Cursor-Governance compatibility matrix
 
@@ -402,7 +416,7 @@ The package ships the client side of this contract. Decision:
 
 | Surface | Use |
 |---|---|
-| `l9_graphite_memory.remote_client.RemoteMemoryClient` | Python consumers. Typed lifecycle methods return the same receipt models as `MemoryService`; `write_agent` and `write_governed` are included. Credentials are fixed `AgentCredentials` or a provider called per request. |
+| `l9_graphite_memory.remote_client.RemoteMemoryClient` | Python consumers. Typed lifecycle methods return the same receipt models as `MemoryService`; `write_agent` and `write_governed` are included. Credentials are fixed `AgentCredentials`, a provider of them called per request (the default), or `BearerTokenCredentials`, an OAuth access-token provider called per request (2026-11-22; the client never acquires or refreshes a token). |
 | `l9-memory --remote-url URL <command>` or `L9_MEMORY_REMOTE_URL=URL l9-memory <command>` | Hooks and operators. Covers `health`, `capabilities`, `hydrate`, `search`, `get`, `write` (as `memory.ingest`), `ingest-governed-candidate`, `close`, `conflicts`, `phase-lock` and `verify-phase-lock`, plus local `resolve`. Same argv, stdout receipt and exit codes as the local command. |
 
 Client inputs, all on the consumer side:
@@ -429,8 +443,19 @@ Behaviour:
   carries over.
   - **Failure kinds:** `configuration`, `credential_expired`, `unreachable`,
     `timeout`, `authentication`, `authorization`, `protocol`,
-    `contract_mismatch`, `invalid_request`, `tool_failure` and
-    `unsupported_remotely`.
+    `contract_mismatch`, `invalid_request`, `tool_failure`,
+    `unsupported_remotely` and `outcome_unknown` (2026-11-22).
+  - **`outcome_unknown`** (`error` `RemoteOutcomeUnknown`): a write
+    (`write_agent`, `write_governed`, `ingest` / `write`, `close`) was sent and
+    then timed out awaiting its answer, or the server answered 5xx. It may or
+    may not have been admitted. `remote.idempotency_key` names the key it was
+    sent under; retrying with that key collapses onto the first record if one
+    exists. A write without a key is sent with a client-generated
+    `remote-client:<uuid4>`; a caller's key is never changed. Reads and
+    writes that were never sent keep `timeout` / `unreachable`.
+  - A tool's `isError` result (§3) raises the kind its former JSON-RPC
+    error raised: `invalid_request` (`ValueError`, `rpc_code` `-32602`) or
+    `tool_failure` (the server's type, `rpc_code` `-32010`).
 - With a remote URL selected, no local store is opened, and every other
   command is refused (`unsupported_remotely`), including `distill` and
   `bootstrap`. Those tools require administrator authority that this
@@ -442,3 +467,13 @@ Behaviour:
 Consumer adoption is outside this document. That covers selecting the remote
 URL, provisioning keys and grants, and refreshing assertions, which is
 consumer law in Cursor-Governance, where agent HTTP is sealed today.
+
+### TypeScript client 3.0.1 (2026-11-22, D7)
+
+`clients/typescript` (`@quantum-l9/graphiti-memory-client`) refuses plain
+`http://` at construction for a public host, because its bearer token is a
+header. Plain `http://` stays accepted on a private network: loopback, a
+single-label name (a Docker or Compose service), a name under `.local`,
+`.internal` or `.lan`, and RFC 1918, link-local and unique-local (ULA) IP
+literals. An `isError` tool failure (§3) raises `MemoryRpcError` with the
+`code` and `data` its former JSON-RPC error carried.
