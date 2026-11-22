@@ -63,7 +63,6 @@ _HEALTHY_STATUS = frozenset({"ok", "healthy", "available", "up", "pass", "ready"
 # pinned a770e85). An exception raised inside one of them proves nothing was
 # sent to Gate.
 _PRE_SEND_FRAMES = frozenset({"_validate_outbound", "_maybe_sign"})
-_RESPONSE_SHAPE_ERROR = "Gate response body must be a JSON object"
 
 
 def _httpx() -> Any | None:
