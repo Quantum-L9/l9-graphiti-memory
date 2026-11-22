@@ -183,6 +183,9 @@ class RedisHealth:
     capabilities: tuple[str, ...] = ()
     error: str | None = None
     credential_presented: bool = False
+    #: Bus probes only: did SUBSCRIBE to a channel inside the ACL patterns
+    #: succeed? ``None`` for the store, which never subscribes.
+    subscribe_proven: bool | None = None
 
 
 def _credential_presented(url: str, client: Any | None) -> bool:
@@ -1106,7 +1109,38 @@ class RedisAwarenessBus:
                 error=f"awareness probe failed: {exc}",
                 credential_presented=self._credential,
             )
-        return RedisHealth(capabilities=tuple(completed), credential_presented=self._credential)
+        return RedisHealth(
+            capabilities=tuple(completed),
+            credential_presented=self._credential,
+            subscribe_proven=await self._probe_subscribe(),
+        )
+
+    async def _probe_subscribe(self) -> bool:
+        """SUBSCRIBE and UNSUBSCRIBE a probe channel inside the ACL's channel patterns.
+
+        Reported as ``subscribe_proven`` only (ADR-068 amendment, ADP-24): the
+        capability list and readiness are unchanged. ``False`` when the server
+        refused or did not confirm the subscription.
+        """
+
+        _, _, redis_error_cls = _redis_modules()
+        channel = f"{self._base}.agent.probe"
+        pubsub = self._r.pubsub()
+        try:
+            await pubsub.subscribe(channel)
+            while True:
+                message = await pubsub.get_message(timeout=self._subscribe_timeout)
+                if message is None:
+                    return False
+                if message.get("type") == "subscribe":
+                    break
+            await pubsub.unsubscribe(channel)
+            return True
+        except redis_error_cls:
+            return False
+        finally:
+            with contextlib.suppress(redis_error_cls):
+                await pubsub.aclose()
 
     async def close(self) -> None:
         """Close running subscriptions (they raise `SubscriptionClosedError`), then the client."""

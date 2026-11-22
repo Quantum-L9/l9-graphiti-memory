@@ -42,6 +42,20 @@ async def test_credential_presented_follows_the_url(deployment, url, expected) -
         async def publish(self, *_args) -> int:
             return 0
 
+        def pubsub(self):
+            # The bus probe also proves SUBSCRIBE (ADP-24); a refused one is
+            # reported in its own field and leaves this test's subject alone.
+            from redis.exceptions import NoPermissionError
+
+            class _PubSub:
+                async def subscribe(self, *_args) -> None:
+                    raise NoPermissionError("probe")
+
+                async def aclose(self) -> None:
+                    return None
+
+            return _PubSub()
+
     store = RedisActiveStore(url, deployment)
     assert store._credential is expected
     bus = RedisAwarenessBus(url, deployment)
