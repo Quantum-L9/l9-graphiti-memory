@@ -346,41 +346,45 @@ class SQLiteRecordStore:
                     f"sqlite store schema version {recorded} is newer than this release "
                     f"supports ({_SCHEMA_VERSION}); refusing to initialize"
                 )
-            # Phase-lock tenant isolation migration: legacy databases keyed locks
-            # by (namespace, task_signature) only, which lets two tenants sharing a
-            # namespace/task signature collide on one lock slot. Detect the legacy
-            # schema (no tenant_id column) and drop it so the tenant-scoped table
-            # below is created cleanly. Outstanding legacy locks are invalidated
-            # rather than assigned an invented tenant owner.
-            phase_lock_columns = {
-                str(row[1]) for row in tx.execute("PRAGMA table_info(phase_locks)").fetchall()
-            }
-            if phase_lock_columns and "tenant_id" not in phase_lock_columns:
-                tx.execute("DROP TABLE phase_locks")
-            self._migrate_projection_links_to_targets(tx)
-            for statement in statements:
-                tx.execute(statement)
-            for statement in _SOURCE_INVALIDATION_DDL:
-                tx.execute(statement)
-            columns = {
-                str(row[1]) for row in tx.execute("PRAGMA table_info(memory_records)").fetchall()
-            }
-            if "references_json" not in columns:
+            # A file that already records this version is complete: no DDL
+            # runs on a repeat initialization (F09).
+            if recorded != _SCHEMA_VERSION:
+                # Phase-lock tenant isolation migration: legacy databases keyed locks
+                # by (namespace, task_signature) only, which lets two tenants sharing a
+                # namespace/task signature collide on one lock slot. Detect the legacy
+                # schema (no tenant_id column) and drop it so the tenant-scoped table
+                # below is created cleanly. Outstanding legacy locks are invalidated
+                # rather than assigned an invented tenant owner.
+                phase_lock_columns = {
+                    str(row[1]) for row in tx.execute("PRAGMA table_info(phase_locks)").fetchall()
+                }
+                if phase_lock_columns and "tenant_id" not in phase_lock_columns:
+                    tx.execute("DROP TABLE phase_locks")
+                self._migrate_projection_links_to_targets(tx)
+                for statement in statements:
+                    tx.execute(statement)
+                for statement in _SOURCE_INVALIDATION_DDL:
+                    tx.execute(statement)
+                columns = {
+                    str(row[1])
+                    for row in tx.execute("PRAGMA table_info(memory_records)").fetchall()
+                }
+                if "references_json" not in columns:
+                    tx.execute(
+                        "ALTER TABLE memory_records ADD COLUMN references_json TEXT NOT NULL DEFAULT '[]'"
+                    )
+                outbox_columns = {
+                    str(row[1]) for row in tx.execute("PRAGMA table_info(outbox_events)").fetchall()
+                }
+                for column, column_ddl in _OUTBOX_LEASE_COLUMN_DDL:
+                    if column not in outbox_columns:
+                        tx.execute(column_ddl)
+                tx.execute(_OUTBOX_LEASE_INDEX_DDL)
+                self._backfill_source_selectors(tx)
                 tx.execute(
-                    "ALTER TABLE memory_records ADD COLUMN references_json TEXT NOT NULL DEFAULT '[]'"
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                    (_SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
                 )
-            outbox_columns = {
-                str(row[1]) for row in tx.execute("PRAGMA table_info(outbox_events)").fetchall()
-            }
-            for column, column_ddl in _OUTBOX_LEASE_COLUMN_DDL:
-                if column not in outbox_columns:
-                    tx.execute(column_ddl)
-            tx.execute(_OUTBOX_LEASE_INDEX_DDL)
-            self._backfill_source_selectors(tx)
-            tx.execute(
-                "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-                (_SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
-            )
         self._initialized = True
 
     @staticmethod

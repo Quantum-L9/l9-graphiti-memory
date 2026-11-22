@@ -464,17 +464,21 @@ class PostgresRecordStore:
                     "SELECT pg_advisory_xact_lock(hashtextextended("
                     "'l9-memory-schema-init:' || coalesce(current_schema(), ''), 0))"
                 )
-                self._refuse_newer_schema(tx)
-                self._migrate_phase_locks_to_tenants(tx)
-                self._migrate_projection_links_to_targets(tx)
-                for statement in statements:
-                    tx.execute(statement)
-                self._backfill_source_selectors(tx)
-                tx.execute(
-                    "INSERT INTO schema_migrations(version, applied_at) VALUES (%s, %s) "
-                    "ON CONFLICT (version) DO NOTHING",
-                    (_SCHEMA_VERSION, datetime.now(timezone.utc)),
-                )
+                # A schema that already records this version is complete: no
+                # DDL runs, so a repeat initialization -- a second process, or
+                # the service re-initializing a store the factory initialized
+                # -- takes no ALTER lock on the hot outbox table (F09).
+                if not self._schema_is_current(tx):
+                    self._migrate_phase_locks_to_tenants(tx)
+                    self._migrate_projection_links_to_targets(tx)
+                    for statement in statements:
+                        tx.execute(statement)
+                    self._backfill_source_selectors(tx)
+                    tx.execute(
+                        "INSERT INTO schema_migrations(version, applied_at) VALUES (%s, %s) "
+                        "ON CONFLICT (version) DO NOTHING",
+                        (_SCHEMA_VERSION, datetime.now(timezone.utc)),
+                    )
         except psycopg2.Error as exc:
             raise StoreError(
                 f"postgres schema initialization failed: {self._redact(str(exc))}"
@@ -545,13 +549,14 @@ class PostgresRecordStore:
         return None if row is None or row["version"] is None else int(row["version"])
 
     @classmethod
-    def _refuse_newer_schema(cls, tx: Any) -> None:
-        """Fail closed before any DDL when a newer release owns this schema (F03).
+    def _schema_is_current(cls, tx: Any) -> bool:
+        """True when the ledger already records this release's schema version.
 
-        Read inside the initialization transaction, under the schema advisory
-        lock, so the check and the DDL it guards see one ledger. An older
-        release must never reshape, backfill, or write into tables a newer one
-        migrated: their meaning is not something this code can know.
+        Fails closed before any DDL when a newer release owns this schema
+        (F03). Read inside the initialization transaction, under the schema
+        advisory lock, so the check and the DDL it guards see one ledger. An
+        older release must never reshape, backfill, or write into tables a
+        newer one migrated: their meaning is not something this code can know.
         """
 
         recorded = cls._recorded_schema_version(tx)
@@ -560,6 +565,7 @@ class PostgresRecordStore:
                 f"postgres store schema version {recorded} is newer than this release "
                 f"supports ({_SCHEMA_VERSION}); refusing to initialize"
             )
+        return recorded == _SCHEMA_VERSION
 
     @staticmethod
     def _migrate_phase_locks_to_tenants(tx: Any) -> None:
