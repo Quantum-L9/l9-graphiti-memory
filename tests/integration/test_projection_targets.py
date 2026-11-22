@@ -131,7 +131,7 @@ class Clock:
 
 
 def _maintainer(principal):
-    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-109)."""
+    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-075)."""
 
     return principal.model_copy(update={"maintain_namespaces": ("repo-a",)})
 

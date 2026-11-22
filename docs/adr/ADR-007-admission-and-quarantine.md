@@ -82,3 +82,41 @@ operation consults an injected reviewer under a review policy, releases what
 it clears through `MemoryService.transition_lifecycle` with the verdict as
 evidence, and escalates only serious findings to a person. Admission itself
 is unchanged and remains deterministic.
+
+## Amendment 2026-11-22 — Operation identity, dry-run receipts, and the denial audit budget
+
+Campaign layer1-memory-repair-v1, lane SVC (findings L1-001, L1-002, L1-004,
+F12, reproduced at `16491ab` on the in-memory, SQLite and PostgreSQL stores).
+Refines ADR-071's operation identity on the admission path; nothing else in
+this decision changes.
+
+- **Bounded minted identity (L1-001).** A write without a key mints
+  `operation:{uuid4().hex}` (42 characters). The old form
+  `operation:{namespace}:{uuid4}` was 47 characters longer than the namespace
+  and overflowed `MemoryRecord.idempotency_key` (max 300) for admissible
+  namespaces of 254-300 characters. The store already scopes keys by tenant
+  and namespace (ADR-071), so the namespace in the key carried nothing; no
+  code parses the old form, and existing records keep their old keys.
+- **One "supplied" rule (L1-002).** A key is supplied exactly when it is not
+  `None`, for the operation identity, the duplicate lookup and every receipt.
+  A supplied empty key is refused with `AdmissionError` before anything is read
+  or written; it is never read as "no key".
+- **Dry run named once (L1-004).** `MemoryService._admit` decorates a dry-run
+  receipt at its single return boundary, whatever verdict produced it,
+  duplicate included. A dry run still commits nothing.
+- **Denied writes (F12).** The idempotency lookup runs only when authorization
+  allows the write, so a denied principal never reads the index. A denial
+  receipt is evidence and is persisted within a budget: per `MemoryService`
+  instance, at most 10 authorization-denial receipts per (tenant, principal)
+  per fixed 60-second window of the service clock
+  (`denial_audit_limit`, `denial_audit_window`). Denials beyond it are still
+  returned as REJECTED with a `denial_audit_coalesced` warning and are not
+  stored. The budget is keyed on the authenticated principal, never on the
+  namespace the caller names, so varying the namespace mints no fresh budget;
+  at most 4096 principals are tracked, and evicting one only resets its
+  window. Rejections for any other reason are not budgeted. A per-namespace
+  key was rejected (an attacker-chosen string mints rows); a store-level budget
+  was deferred because it needs a port and schema change outside this lane.
+
+Validation: `tests/regression/test_l1_svc_admission_findings.py`; each finding
+case fails at `16491ab` and passes with the change.

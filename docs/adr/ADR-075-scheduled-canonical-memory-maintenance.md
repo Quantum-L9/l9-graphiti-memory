@@ -182,3 +182,36 @@ Completes ADR-071 by giving the deferred semantic work a home. Extends ADR-008
 supersession and the ADR-030 retention model.
 
 No later ADR supersedes this decision as of 2026-08-20.
+
+## Amendment 2026-11-22 — Supersession on the write path requires MAINTAIN
+
+Campaign layer1-memory-repair-v1, lane SVC, finding F06; operator decision
+2026-11-22. This decision assigns retiring current truth (ACTIVE ->
+SUPERSEDED) to MAINTAIN, and `_LIFECYCLE_TRANSITIONS` encodes it, but the
+admission path authorized a write against its admitting grant only and then
+retired every record named in `supersedes`. A WRITE-only principal could
+therefore retire records (reproduced at `16491ab` on in-memory and SQLite).
+
+- A write whose `supersedes` is non-empty additionally requires MAINTAIN on
+  `request.namespace`, whatever grant admits it and whatever state admission
+  later assigns (a quarantined successor names a retirement too).
+- Without it the write is an authorization rejection: the receipt's verdict is
+  the MAINTAIN evaluation with `allowed=False`, and its reasons end with "a
+  write that supersedes records retires them, which requires a MAINTAIN grant
+  on the namespace (ADR-075)". The prior records are untouched.
+- With it, the admitting verdict stands and records "supersedes authorized by
+  MAINTAIN grant". Maintenance admissions, which already run under MAINTAIN,
+  are unchanged.
+- Ownership-scoped supersession (WRITE may retire only its own records) was
+  rejected: it contradicts the operator decision and the lifecycle table,
+  which grants retirement by authority, not authorship.
+
+Consequence: a hook principal (ADR-108) can hold no MAINTAIN grant, so a
+hook-lane governed candidate that supersedes is refused; that flow is with the
+decision owner and is not decided here. Existing tests that superseded with the
+WRITE-only fixture principal encoded the old contract and now use a MAINTAIN
+principal.
+
+Validation: the F06 cases in
+`tests/regression/test_l1_svc_admission_findings.py` fail at `16491ab` and
+pass with the change.

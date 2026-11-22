@@ -12,7 +12,8 @@
 
 Each case reproduces a defect observed at 16491ab on the real stores (in-memory,
 SQLite and, when ``L9_MEMORY_TEST_POSTGRES_DSN`` is set, PostgreSQL) and pins the
-decided contract recorded in ADR-109. Nothing below mocks the behaviour under
+decided contract recorded in the 2026-11-22 amendments to ADR-075 (F06) and
+ADR-007 (the rest). Nothing below mocks the behaviour under
 test: the F12 lookup probe wraps the real store and delegates every call.
 """
 
@@ -42,7 +43,7 @@ from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.services.memory_service import DRY_RUN_WARNING
 from tests.conftest import STORE_BACKENDS, make_store
 
-#: The default denial audit budget ADR-109 records: ten persisted denial
+#: The default denial audit budget the ADR-007 amendment records: ten persisted denial
 #: receipts per (tenant, principal) per sixty-second window. Spelled as
 #: literals so this file stays importable, and therefore red, at the base.
 DENIAL_LIMIT = 10

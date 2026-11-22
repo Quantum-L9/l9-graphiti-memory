@@ -228,20 +228,20 @@ def _dry_run_receipt(receipt: WriteReceipt) -> WriteReceipt:
 
 
 #: Carried by the reason of a write refused because it supersedes records
-#: without a MAINTAIN grant on the namespace (ADR-109).
+#: without a MAINTAIN grant on the namespace (ADR-075).
 SUPERSEDE_REQUIRES_MAINTAIN = (
     "a write that supersedes records retires them, which requires a MAINTAIN grant "
-    "on the namespace (ADR-109)"
+    "on the namespace (ADR-075)"
 )
 
 #: Carried by a denial receipt that the denial audit budget did not persist.
 DENIAL_AUDIT_COALESCED_WARNING = (
     "denial_audit_coalesced: this principal exhausted its denial audit budget for the "
-    "current window; the denial is returned but not persisted again (ADR-109)"
+    "current window; the denial is returned but not persisted again (ADR-007)"
 )
 
 #: Default denial audit budget: at most this many denial receipts persisted per
-#: (tenant, principal) per window, per service instance (ADR-109).
+#: (tenant, principal) per window, per service instance (ADR-007).
 DEFAULT_DENIAL_AUDIT_LIMIT = 10
 DEFAULT_DENIAL_AUDIT_WINDOW = timedelta(seconds=60)
 _DENIAL_AUDIT_MAX_PRINCIPALS = 4096
@@ -258,7 +258,7 @@ class _DenialAuditBudget:
     The key is the authenticated principal, never the namespace the caller
     names, so varying the namespace does not mint a fresh budget. Tracked
     principals are bounded; evicting the least recently denied one only resets
-    its window (ADR-109).
+    its window (ADR-007).
     """
 
     def __init__(self, *, limit: int, window: timedelta) -> None:
@@ -387,7 +387,7 @@ class MemoryService:
         and is refused rather than read as "no key" (L1-002). The minted key is
         opaque and bounded, never derived from the namespace: the store already
         scopes keys by tenant and namespace, and a long namespace must not push
-        the key past ``MemoryRecord.idempotency_key``'s bound (L1-001, ADR-109).
+        the key past ``MemoryRecord.idempotency_key``'s bound (L1-001, ADR-007).
         """
 
         if request.idempotency_key is not None:
@@ -409,7 +409,7 @@ class MemoryService:
         the ACTIVE -> SUPERSEDED transition, which requires MAINTAIN
         (``_LIFECYCLE_TRANSITIONS``, ADR-075). So a non-empty ``supersedes``
         additionally requires MAINTAIN on the namespace, whatever the admitting
-        grant; without it the write is refused as unauthorized (F06, ADR-109).
+        grant; without it the write is refused as unauthorized (F06, ADR-075).
         """
 
         authorization = self.namespace_policy.evaluate(principal, action, request.namespace)
