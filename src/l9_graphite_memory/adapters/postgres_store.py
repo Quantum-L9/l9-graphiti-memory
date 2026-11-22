@@ -176,6 +176,12 @@ class PostgresRecordStore:
         self.dsn = dsn
         self.statement_timeout_ms = statement_timeout_ms
         self._local = threading.local()
+        # Every connection any thread opened, so close() can release them all.
+        # The thread-local slot alone let close() reach only the calling
+        # thread's connection and leaked one server backend per worker thread
+        # (F04).
+        self._connections_lock = threading.Lock()
+        self._connections: list[Any] = []
         self._initialized = False
 
     # -- connection management ------------------------------------------------
@@ -201,6 +207,9 @@ class PostgresRecordStore:
             with connection.cursor() as cursor:
                 cursor.execute("SET statement_timeout = %s", (self.statement_timeout_ms,))
             connection.commit()
+            with self._connections_lock:
+                self._connections = [item for item in self._connections if not item.closed]
+                self._connections.append(connection)
             self._local.connection = connection
         return connection
 
@@ -634,11 +643,29 @@ class PostgresRecordStore:
             )
 
     def close(self) -> None:
-        connection = getattr(self._local, "connection", None)
-        if connection is not None and not connection.closed:
-            connection.close()
+        """Close every connection this store opened, on whichever thread.
+
+        A thread that uses the store afterwards finds its slot closed and
+        reconnects, exactly as after a server-side disconnect.
+        """
+
+        with self._connections_lock:
+            connections, self._connections = self._connections, []
+        errors: list[BaseException] = []
+        for connection in connections:
+            if connection.closed:
+                continue
+            try:
+                connection.close()
+            except Exception as exc:  # noqa: BLE001 - close the rest first
+                errors.append(exc)
         self._local.connection = None
         self._initialized = False
+        if errors:
+            raise StoreError(
+                f"postgres store close failed for {len(errors)} connection(s): "
+                f"{self._redact(str(errors[0]))}"
+            )
 
     def health(self) -> dict[str, Any]:
         try:
