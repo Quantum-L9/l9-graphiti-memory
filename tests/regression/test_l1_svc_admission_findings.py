@@ -323,9 +323,8 @@ def test_denied_write_does_not_consult_the_idempotency_index(service, store, mon
     assert receipt.status is WriteStatus.REJECTED
     assert lookups == []
     # The authorized caller's retry still consults it.
-    assert service.write(owner, _request(idempotency_key="shared")).status is (
-        WriteStatus.DUPLICATE
-    )
+    retry = service.write(owner, _request(idempotency_key="shared"))
+    assert retry.status is WriteStatus.DUPLICATE
     assert lookups == [("tenant-a", "repo-a", "shared")]
 
 
