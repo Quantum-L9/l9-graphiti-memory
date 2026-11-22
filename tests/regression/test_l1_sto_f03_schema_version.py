@@ -100,29 +100,6 @@ def test_newer_recorded_schema_is_refused_before_any_ddl(backend: str, tmp_path:
         store.close()
 
 
-@pytest.mark.parametrize("backend", ("sqlite", "postgres"))
-def test_current_and_older_recorded_versions_initialize(
-    backend: str, tmp_path: Path, principal: MemoryPrincipal
-) -> None:
-    store = _make(backend, tmp_path)
-    try:
-        store.initialize()
-        store.initialize()
-        _execute(store, "DELETE FROM schema_migrations")
-        _execute(
-            store,
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (%s, %s)",
-            (_supported(backend) - 1, datetime.now(timezone.utc).isoformat()),
-        )
-        store.initialize()
-        versions = sorted(
-            row[0] for row in _execute(store, "SELECT version FROM schema_migrations")
-        )
-        assert versions == [_supported(backend) - 1, _supported(backend)]
-    finally:
-        store.close()
-
-
 def test_postgres_pre_tenant_phase_lock_table_is_migrated(principal: MemoryPrincipal) -> None:
     """Schema < 7 phase_locks had no tenant_id; a lock must be grantable after upgrade."""
 

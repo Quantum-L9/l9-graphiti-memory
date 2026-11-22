@@ -34,10 +34,6 @@ from l9_graphite_memory.contracts import (
     Provenance,
     SearchReceipt,
 )
-from l9_graphite_memory.ports.record_store import (
-    SEARCH_CANDIDATE_WINDOW_FACTOR,
-    search_candidate_window,
-)
 from l9_graphite_memory.services import MemoryService
 from tests.conftest import STORE_BACKENDS, make_store
 
@@ -76,13 +72,24 @@ def test_tagged_record_survives_newer_untagged_noise(
     service = _service(backend, tmp_path)
     try:
         _write(service, principal, "capsule zebra continuation", ("session_continuation",))
-        request = MemorySearchRequest(
-            query="zebra", namespaces=("repo-a",), tags=("session_continuation",)
-        )
-        assert len(service.search(principal, request).hits) == 1
+
+        def request() -> MemorySearchRequest:
+            # Built at search time: ``valid_at`` defaults to construction time,
+            # and a request built before the noise would exclude the noise by
+            # valid time instead of exercising the window.
+            return MemorySearchRequest(
+                query="zebra", namespaces=("repo-a",), tags=("session_continuation",)
+            )
+
+        assert len(service.search(principal, request()).hits) == 1
         for index in range(_NOISE):
             _write(service, principal, f"untagged noise record number {index}")
-        hits = service.search(principal, request).hits
+        searched = request()
+        assert all(
+            record.temporal.valid_from <= searched.valid_at
+            for record in service.store.list_records("tenant-a", "repo-a", limit=None)
+        ), "every noise record must be visible at the search coordinate"
+        hits = service.search(principal, searched).hits
         assert [hit.record.content for hit in hits] == ["capsule zebra continuation"]
     finally:
         service.store.close()
@@ -92,6 +99,13 @@ def test_tagged_record_survives_newer_untagged_noise(
 def test_store_window_is_one_policy_and_reports_truncation(
     backend: str, tmp_path: Path, principal: MemoryPrincipal
 ) -> None:
+    # Imported here so the behavioural test above fails on its assertion, not
+    # at collection, against a store without the window port.
+    from l9_graphite_memory.ports.record_store import (
+        SEARCH_CANDIDATE_WINDOW_FACTOR,
+        search_candidate_window,
+    )
+
     service = _service(backend, tmp_path)
     store = service.store
     try:

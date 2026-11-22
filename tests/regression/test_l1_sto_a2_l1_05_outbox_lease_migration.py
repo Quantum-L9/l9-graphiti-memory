@@ -83,7 +83,8 @@ def test_pre_lease_outbox_table_migrates_and_keeps_data(
 ) -> None:
     store = _make(backend, tmp_path)
     service = MemoryService(store, NullProjection())
-    service.initialize()
+    service.initialize()  # a fresh schema initializes
+    assert store.outbox_backlog() == 0
     receipt = service.write(
         principal,
         MemoryWriteRequest(
@@ -159,13 +160,3 @@ def test_pre_lease_outbox_table_migrates_and_keeps_data(
         assert claimed[0].lease_id is not None
     finally:
         reopened.close()
-
-
-@pytest.mark.parametrize("backend", ("sqlite", "postgres"))
-def test_fresh_schema_initializes(backend: str, tmp_path: Path) -> None:
-    store = _make(backend, tmp_path)
-    try:
-        store.initialize()
-        assert store.outbox_backlog() == 0
-    finally:
-        store.close()

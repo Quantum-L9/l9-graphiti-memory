@@ -72,27 +72,15 @@ def test_close_releases_every_thread_connection() -> None:
         assert _backends(application_name) == _WORKERS + 1
         store.close()
         assert _backends(application_name) == 0
+        store.close()  # idempotent
+        # A closed store reconnects on next use and initializes again.
+        assert store.health()["healthy"] is False
+        store.initialize()
+        assert store.health()["healthy"] is True
+        store.close()
+        assert _backends(application_name) == 0
     finally:
         release.set()
         for thread in threads:
             thread.join(timeout=30)
         base.close()
-
-
-def test_a_thread_reconnects_after_close() -> None:
-    store = make_postgres_store()
-    store.initialize()
-    store.close()
-    store.initialize()
-    assert store.health()["healthy"] is True
-    store.close()
-
-
-def test_close_is_idempotent() -> None:
-    store = make_postgres_store()
-    store.initialize()
-    store.close()
-    store.close()
-    # A closed store is not healthy until it is initialized again.
-    assert store.health()["healthy"] is False
-    store.close()
