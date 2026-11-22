@@ -315,10 +315,12 @@ def build_runtime(
 
     settings = load_settings(config_path)
     configure_logging(settings.log_level, json_output=settings.json_logs)
-    # build_store owns store initialization: it initializes before the
-    # backend-transition guard reads the store (ADR-077). The service's own
-    # initialize() below is its lifecycle hook; reaching an already-current
-    # schema it runs no DDL (F09, ADR-109).
+    # build_store is the single initialization owner: it initializes the store
+    # before the backend-transition guard reads it (ADR-077). The service is
+    # not initialized a second time here; MemoryService.initialize() only
+    # re-initializes the store, which would re-run every DDL statement,
+    # including the outbox ALTERs a live worker contends with (A2-L1-06, F09;
+    # ADR-072 amendment 2026-11-22).
     store = build_store(settings)
     graph_intelligence: GraphIntelligencePort | None = None
     active_memory: ActiveMemoryBinding | None = None
@@ -333,7 +335,6 @@ def build_runtime(
         graph_intelligence = build_graph_intelligence(settings)
         active_memory = build_active_memory(settings, secret_provider=secret_provider)
         service = MemoryService(store, projections)
-        service.initialize()
         return MemoryRuntime(
             settings=settings,
             service=service,

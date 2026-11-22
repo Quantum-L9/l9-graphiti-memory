@@ -10,7 +10,7 @@
 
 """F01: a tag-selected record must survive any number of newer untagged records.
 
-Before ADR-109 every store cut its recency window (``limit * 20`` in SQLite
+Before the ADR-039 amendment of 2026-11-22 every store cut its recency window (``limit * 20`` in SQLite
 and PostgreSQL, ``limit * 10`` in memory) over tenant, namespace, state,
 confidence and time only, and the tag selector ran afterwards in the planner.
 401 newer untagged records pushed the one tagged record out of the window, and

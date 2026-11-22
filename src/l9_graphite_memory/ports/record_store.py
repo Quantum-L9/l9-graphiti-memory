@@ -49,7 +49,7 @@ from .service_capability import ServiceWriteCapability
 #: Canonical search candidate window, as a multiple of the request limit. One
 #: policy for every store: the stores used to disagree (x10 in memory, x20 in
 #: SQLite and PostgreSQL), so the same request could find a record on one
-#: backend and miss it on another (ADR-109).
+#: backend and miss it on another (ADR-039 amendment 2026-11-22).
 SEARCH_CANDIDATE_WINDOW_FACTOR: Final[int] = 20
 
 
@@ -69,7 +69,7 @@ class SearchCandidateWindow:
     ``window`` of them. ``truncated`` is True when more records matched those
     selectors than the window holds, so selection that happens after the store
     (lexical relevance) may have missed an older match. A store proves it by
-    reading one row past the window; it never guesses (ADR-109).
+    reading one row past the window; it never guesses (ADR-039 amendment 2026-11-22).
     """
 
     records: tuple[MemoryRecord, ...]

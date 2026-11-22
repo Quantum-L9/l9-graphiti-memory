@@ -303,7 +303,7 @@ class InMemoryRecordStore:
             if record.temporal.recorded_at > recorded_before:
                 continue
             # The tag selector belongs to the predicate, before the window is
-            # cut, exactly as in the SQL stores (ADR-109).
+            # cut, exactly as in the SQL stores (ADR-039 amendment 2026-11-22).
             if not wanted_tags <= set(record.tags):
                 continue
             results.append(record)

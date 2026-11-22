@@ -244,7 +244,7 @@ class SearchReceipt(BaseModel):
     stores_succeeded: tuple[str, ...] = ()
     stores_failed: dict[str, str] = Field(default_factory=dict)
     projection_evidence: tuple[ProjectionStrategyEvidence, ...] = ()
-    # ADR-109: True when the canonical store's recency window held fewer
+    # ADR-039 amendment 2026-11-22: True when the canonical store's recency window held fewer
     # records than matched the store-side selectors, so a match that only
     # post-store selection (lexical relevance) would admit may lie beyond it.
     # False means the window was not proven full -- the default, and the only

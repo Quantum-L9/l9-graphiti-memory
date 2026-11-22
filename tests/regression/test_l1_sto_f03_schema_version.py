@@ -10,7 +10,7 @@
 
 """F03: initialize() must read the recorded schema version and refuse a newer one.
 
-Before ADR-109 both SQL stores wrote their own version with ``ON CONFLICT DO
+Before the ADR-072 amendment of 2026-11-22 both SQL stores wrote their own version with ``ON CONFLICT DO
 NOTHING`` / ``INSERT OR IGNORE`` and never read the ledger, so a version-9
 release ran its DDL and backfills over a schema a version-10 release owned.
 The column audit also found that PostgreSQL schemas older than 7 keep a

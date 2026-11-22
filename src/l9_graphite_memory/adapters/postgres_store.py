@@ -92,7 +92,7 @@ _SEARCH_RECORDS_PREDICATES = (
 )
 _SEARCH_RECORDS_ORDER = " ORDER BY recorded_at DESC LIMIT %s"
 # The tag selector is part of the predicate, so the recency window is cut over
-# tag matches only and newer untagged records cannot displace one (ADR-109).
+# tag matches only and newer untagged records cannot displace one (ADR-039 amendment 2026-11-22).
 # Containment of a JSON array of strings is exact element equality, the same
 # rule the planner applies.
 _SEARCH_BY_CLASS = " AND memory_class IN %s"
@@ -464,21 +464,20 @@ class PostgresRecordStore:
                     "SELECT pg_advisory_xact_lock(hashtextextended("
                     "'l9-memory-schema-init:' || coalesce(current_schema(), ''), 0))"
                 )
-                # A schema that already records this version is complete: no
-                # DDL runs, so a repeat initialization -- a second process, or
-                # the service re-initializing a store the factory initialized
-                # -- takes no ALTER lock on the hot outbox table (F09).
-                if not self._schema_is_current(tx):
-                    self._migrate_phase_locks_to_tenants(tx)
-                    self._migrate_projection_links_to_targets(tx)
-                    for statement in statements:
-                        tx.execute(statement)
-                    self._backfill_source_selectors(tx)
-                    tx.execute(
-                        "INSERT INTO schema_migrations(version, applied_at) VALUES (%s, %s) "
-                        "ON CONFLICT (version) DO NOTHING",
-                        (_SCHEMA_VERSION, datetime.now(timezone.utc)),
-                    )
+                # Fails closed before any DDL on a newer schema (F03). On the
+                # current or an older one every statement below re-asserts its
+                # object, so initialization also repairs drift.
+                self._refuse_newer_schema(tx)
+                self._migrate_phase_locks_to_tenants(tx)
+                self._migrate_projection_links_to_targets(tx)
+                for statement in statements:
+                    tx.execute(statement)
+                self._backfill_source_selectors(tx)
+                tx.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (%s, %s) "
+                    "ON CONFLICT (version) DO NOTHING",
+                    (_SCHEMA_VERSION, datetime.now(timezone.utc)),
+                )
         except psycopg2.Error as exc:
             raise StoreError(
                 f"postgres schema initialization failed: {self._redact(str(exc))}"
@@ -549,14 +548,13 @@ class PostgresRecordStore:
         return None if row is None or row["version"] is None else int(row["version"])
 
     @classmethod
-    def _schema_is_current(cls, tx: Any) -> bool:
-        """True when the ledger already records this release's schema version.
+    def _refuse_newer_schema(cls, tx: Any) -> None:
+        """Fail closed before any DDL when a newer release owns this schema (F03).
 
-        Fails closed before any DDL when a newer release owns this schema
-        (F03). Read inside the initialization transaction, under the schema
-        advisory lock, so the check and the DDL it guards see one ledger. An
-        older release must never reshape, backfill, or write into tables a
-        newer one migrated: their meaning is not something this code can know.
+        Read inside the initialization transaction, under the schema advisory
+        lock, so the check and the DDL it guards see one ledger. An older
+        release must never reshape, backfill, or write into tables a newer one
+        migrated: their meaning is not something this code can know.
         """
 
         recorded = cls._recorded_schema_version(tx)
@@ -565,7 +563,6 @@ class PostgresRecordStore:
                 f"postgres store schema version {recorded} is newer than this release "
                 f"supports ({_SCHEMA_VERSION}); refusing to initialize"
             )
-        return recorded == _SCHEMA_VERSION
 
     @staticmethod
     def _migrate_phase_locks_to_tenants(tx: Any) -> None:
