@@ -455,6 +455,8 @@ class PostgresRecordStore:
                     "SELECT pg_advisory_xact_lock(hashtextextended("
                     "'l9-memory-schema-init:' || coalesce(current_schema(), ''), 0))"
                 )
+                self._refuse_newer_schema(tx)
+                self._migrate_phase_locks_to_tenants(tx)
                 self._migrate_projection_links_to_targets(tx)
                 for statement in statements:
                     tx.execute(statement)
@@ -521,6 +523,54 @@ class PostgresRecordStore:
                 selector.deactivated_at,
             ),
         )
+
+    @staticmethod
+    def _recorded_schema_version(tx: Any) -> int | None:
+        """Highest schema version the ledger records, or None on an empty schema."""
+
+        tx.execute("SELECT to_regclass('schema_migrations') IS NOT NULL AS present")
+        if not tx.fetchone()["present"]:
+            return None
+        tx.execute("SELECT max(version) AS version FROM schema_migrations")
+        row = tx.fetchone()
+        return None if row is None or row["version"] is None else int(row["version"])
+
+    @classmethod
+    def _refuse_newer_schema(cls, tx: Any) -> None:
+        """Fail closed before any DDL when a newer release owns this schema (F03).
+
+        Read inside the initialization transaction, under the schema advisory
+        lock, so the check and the DDL it guards see one ledger. An older
+        release must never reshape, backfill, or write into tables a newer one
+        migrated: their meaning is not something this code can know.
+        """
+
+        recorded = cls._recorded_schema_version(tx)
+        if recorded is not None and recorded > _SCHEMA_VERSION:
+            raise StoreError(
+                f"postgres store schema version {recorded} is newer than this release "
+                f"supports ({_SCHEMA_VERSION}); refusing to initialize"
+            )
+
+    @staticmethod
+    def _migrate_phase_locks_to_tenants(tx: Any) -> None:
+        """Schema < 7: drop the legacy phase-lock table keyed without a tenant.
+
+        Schema 7 keyed locks by ``(tenant_id, namespace, task_signature)``;
+        earlier tables lack ``tenant_id`` and ``CREATE TABLE IF NOT EXISTS``
+        would keep them, so every later lock insert would fail. Identical in
+        meaning to the SQLite migration: outstanding legacy locks are
+        invalidated rather than assigned an invented tenant owner. A phase
+        lock is a short-lived precondition, never canonical memory.
+        """
+
+        tx.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'phase_locks'"
+        )
+        columns = {str(row["column_name"]) for row in tx.fetchall()}
+        if columns and "tenant_id" not in columns:
+            tx.execute("DROP TABLE phase_locks")
 
     @staticmethod
     def _projection_link_columns(tx: Any) -> set[str]:

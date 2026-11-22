@@ -338,6 +338,14 @@ class SQLiteRecordStore:
             """,
         ]
         with self._transaction() as tx:
+            # Fail closed before any DDL when a newer release owns this file
+            # (F03): an older release must not reshape what it cannot read.
+            recorded = self._recorded_schema_version(tx)
+            if recorded is not None and recorded > _SCHEMA_VERSION:
+                raise StoreError(
+                    f"sqlite store schema version {recorded} is newer than this release "
+                    f"supports ({_SCHEMA_VERSION}); refusing to initialize"
+                )
             # Phase-lock tenant isolation migration: legacy databases keyed locks
             # by (namespace, task_signature) only, which lets two tenants sharing a
             # namespace/task signature collide on one lock slot. Detect the legacy
@@ -374,6 +382,18 @@ class SQLiteRecordStore:
                 (_SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
             )
         self._initialized = True
+
+    @staticmethod
+    def _recorded_schema_version(tx: sqlite3.Connection) -> int | None:
+        """Highest schema version the ledger records, or None on an empty file."""
+
+        present = tx.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone()
+        if present is None:
+            return None
+        row = tx.execute("SELECT max(version) FROM schema_migrations").fetchone()
+        return None if row is None or row[0] is None else int(row[0])
 
     @staticmethod
     def _migrate_projection_links_to_targets(tx: sqlite3.Connection) -> None:
