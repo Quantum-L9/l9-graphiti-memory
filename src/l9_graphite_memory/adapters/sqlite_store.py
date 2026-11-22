@@ -58,6 +58,10 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
+from l9_graphite_memory.ports.record_store import (
+    SearchCandidateWindow,
+    search_candidate_window,
+)
 from l9_graphite_memory.ports.service_capability import (
     ServiceWriteCapability,
     require_service_write_capability,
@@ -762,8 +766,17 @@ class SQLiteRecordStore:
         request: MemorySearchRequest,
         namespaces: tuple[str, ...],
     ) -> list[MemoryRecord]:
+        return list(self.search_record_window(tenant_id, request, namespaces).records)
+
+    def search_record_window(
+        self,
+        tenant_id: str,
+        request: MemorySearchRequest,
+        namespaces: tuple[str, ...],
+    ) -> SearchCandidateWindow:
+        window = search_candidate_window(request.limit)
         if not namespaces:
-            return []
+            return SearchCandidateWindow(records=(), window=window, truncated=False)
         states = [MemoryState.ACTIVE.value]
         if request.include_superseded:
             states.append(MemoryState.SUPERSEDED.value)
@@ -793,10 +806,24 @@ class SQLiteRecordStore:
             class_marks = ",".join("?" for _ in request.memory_classes)
             where.append(f"memory_class IN ({class_marks})")
             params.extend(item.value for item in request.memory_classes)
+        if request.tags:
+            # The tag selector is part of the predicate, so the recency window
+            # is cut over tag matches only (ADR-109): no requested tag may be
+            # missing from the record's tag array.
+            where.append(
+                "NOT EXISTS (SELECT 1 FROM json_each(?) AS wanted WHERE wanted.value "
+                "NOT IN (SELECT held.value FROM json_each(memory_records.tags_json) AS held))"
+            )
+            params.append(json.dumps(list(request.tags)))
         sql = f"SELECT record_json FROM memory_records WHERE {' AND '.join(where)} ORDER BY recorded_at DESC LIMIT ?"
-        params.append(request.limit * 20)
+        # One row past the window proves whether the window was exhausted.
+        params.append(window + 1)
         rows = self._connection().execute(sql, params).fetchall()
-        return [self._row_to_record(row) for row in rows]
+        return SearchCandidateWindow(
+            records=tuple(self._row_to_record(row) for row in rows[:window]),
+            window=window,
+            truncated=len(rows) > window,
+        )
 
     def list_records(
         self,

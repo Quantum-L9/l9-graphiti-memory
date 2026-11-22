@@ -58,6 +58,10 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
+from l9_graphite_memory.ports.record_store import (
+    SearchCandidateWindow,
+    search_candidate_window,
+)
 from l9_graphite_memory.ports.service_capability import (
     ServiceWriteCapability,
     require_service_write_capability,
@@ -87,9 +91,17 @@ _SEARCH_RECORDS_PREDICATES = (
     "AND (valid_to IS NULL OR valid_to > %s) AND recorded_at <= %s"
 )
 _SEARCH_RECORDS_ORDER = " ORDER BY recorded_at DESC LIMIT %s"
+# The tag selector is part of the predicate, so the recency window is cut over
+# tag matches only and newer untagged records cannot displace one (ADR-109).
+# Containment of a JSON array of strings is exact element equality, the same
+# rule the planner applies.
+_SEARCH_BY_CLASS = " AND memory_class IN %s"
+_SEARCH_BY_TAGS = " AND tags_json::jsonb @> %s::jsonb"
 _SEARCH_RECORDS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_RECORDS_ORDER
-_SEARCH_RECORDS_BY_CLASS_SQL = (
-    _SEARCH_RECORDS_PREDICATES + " AND memory_class IN %s" + _SEARCH_RECORDS_ORDER
+_SEARCH_RECORDS_BY_CLASS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_CLASS + _SEARCH_RECORDS_ORDER
+_SEARCH_RECORDS_BY_TAGS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_TAGS + _SEARCH_RECORDS_ORDER
+_SEARCH_RECORDS_BY_CLASS_AND_TAGS_SQL = (
+    _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_CLASS + _SEARCH_BY_TAGS + _SEARCH_RECORDS_ORDER
 )
 _LIST_RECORDS_PREDICATES = (
     "SELECT record_json FROM memory_records WHERE tenant_id = %s AND namespace = %s"
@@ -863,8 +875,17 @@ class PostgresRecordStore:
         request: MemorySearchRequest,
         namespaces: tuple[str, ...],
     ) -> list[MemoryRecord]:
+        return list(self.search_record_window(tenant_id, request, namespaces).records)
+
+    def search_record_window(
+        self,
+        tenant_id: str,
+        request: MemorySearchRequest,
+        namespaces: tuple[str, ...],
+    ) -> SearchCandidateWindow:
+        window = search_candidate_window(request.limit)
         if not namespaces:
-            return []
+            return SearchCandidateWindow(records=(), window=window, truncated=False)
         states = [MemoryState.ACTIVE.value]
         if request.include_superseded:
             states.append(MemoryState.SUPERSEDED.value)
@@ -884,14 +905,26 @@ class PostgresRecordStore:
         # constant string is selected.
         if request.memory_classes:
             params.append(tuple(item.value for item in request.memory_classes))
+        if request.tags:
+            params.append(_json(list(request.tags)))
+        if request.memory_classes and request.tags:
+            statement = _SEARCH_RECORDS_BY_CLASS_AND_TAGS_SQL
+        elif request.memory_classes:
             statement = _SEARCH_RECORDS_BY_CLASS_SQL
+        elif request.tags:
+            statement = _SEARCH_RECORDS_BY_TAGS_SQL
         else:
             statement = _SEARCH_RECORDS_SQL
-        params.append(request.limit * 20)
+        # One row past the window proves whether the window was exhausted.
+        params.append(window + 1)
         with self._cursor() as cursor:
             cursor.execute(statement, params)
             rows = cursor.fetchall()
-        return [self._row_to_record(row) for row in rows]
+        return SearchCandidateWindow(
+            records=tuple(self._row_to_record(row) for row in rows[:window]),
+            window=window,
+            truncated=len(rows) > window,
+        )
 
     def list_records(
         self,

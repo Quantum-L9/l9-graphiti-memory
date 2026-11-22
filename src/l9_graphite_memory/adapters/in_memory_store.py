@@ -51,6 +51,10 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
+from l9_graphite_memory.ports.record_store import (
+    SearchCandidateWindow,
+    search_candidate_window,
+)
 from l9_graphite_memory.ports.service_capability import (
     ServiceWriteCapability,
     require_service_write_capability,
@@ -263,6 +267,16 @@ class InMemoryRecordStore:
         request: MemorySearchRequest,
         namespaces: tuple[str, ...],
     ) -> list[MemoryRecord]:
+        return list(self.search_record_window(tenant_id, request, namespaces).records)
+
+    def search_record_window(
+        self,
+        tenant_id: str,
+        request: MemorySearchRequest,
+        namespaces: tuple[str, ...],
+    ) -> SearchCandidateWindow:
+        window = search_candidate_window(request.limit)
+        wanted_tags = set(request.tags)
         allowed_states = {MemoryState.ACTIVE}
         if request.include_superseded:
             allowed_states.add(MemoryState.SUPERSEDED)
@@ -284,10 +298,17 @@ class InMemoryRecordStore:
                 continue
             if record.temporal.recorded_at > recorded_before:
                 continue
+            # The tag selector belongs to the predicate, before the window is
+            # cut, exactly as in the SQL stores (ADR-109).
+            if not wanted_tags <= set(record.tags):
+                continue
             results.append(record)
-        return sorted(results, key=lambda item: item.temporal.recorded_at, reverse=True)[
-            : request.limit * 10
-        ]
+        ordered = sorted(results, key=lambda item: item.temporal.recorded_at, reverse=True)
+        return SearchCandidateWindow(
+            records=tuple(ordered[:window]),
+            window=window,
+            truncated=len(ordered) > window,
+        )
 
     def list_records(
         self,
