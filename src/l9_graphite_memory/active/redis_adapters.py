@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import asdict, dataclass, replace
@@ -33,10 +34,12 @@ from l9_graphite_memory.active.deployment import (
 from l9_graphite_memory.active.errors import (
     ActiveMemoryUnavailableError,
     ContextVersionConflictError,
+    DeploymentMismatchError,
     InvalidLimitError,
     LeaseExpiredError,
     LeaseHeldError,
     LeaseMismatchError,
+    SubscriptionClosedError,
 )
 from l9_graphite_memory.active.models import (
     ActiveContext,
@@ -51,12 +54,15 @@ from l9_graphite_memory.active.models import (
     AgentStatus,
     AgentSubscription,
     LeaseGrant,
+    catch_up_marker,
     check_context_size,
     decode_cursor,
     encode_cursor,
 )
 
 Clock = Callable[[], datetime]
+
+logger = logging.getLogger(__name__)
 
 
 def _redis_modules() -> tuple[Any, type[Exception], type[Exception]]:
@@ -177,6 +183,9 @@ class RedisHealth:
     capabilities: tuple[str, ...] = ()
     error: str | None = None
     credential_presented: bool = False
+    #: Bus probes only: did SUBSCRIBE to a channel inside the ACL patterns
+    #: succeed? ``None`` for the store, which never subscribes.
+    subscribe_proven: bool | None = None
 
 
 def _credential_presented(url: str, client: Any | None) -> bool:
@@ -931,14 +940,26 @@ class RedisAwarenessBus:
         self._d = deployment
         self._credential = _credential_presented(url, client)
         self._base = f"{channel_prefix}.v1.{derive_deployment_hash(deployment)}"
+        self._subscribe_timeout = connect_timeout_seconds
+        self._malformed = 0
+        self._closing = False
+        self._pubsubs: set[Any] = set()
 
     def _channel(self, group_id: str | None) -> str:
         return f"{self._base}.group.{group_id}" if group_id else f"{self._base}.global"
 
     async def publish(self, event: AgentEvent) -> None:
+        if event.deployment_id != self._d.deployment_id:
+            raise DeploymentMismatchError(
+                f"event deployment_id={event.deployment_id!r} is not this bus's deployment"
+            )
+        payload = _dump(event)
+        _, _, redis_error_cls = _redis_modules()
         try:
-            await self._r.publish(self._channel(event.group_id), _dump(event))
-        except Exception as exc:
+            await self._r.publish(self._channel(event.group_id), payload)
+        except redis_error_cls as exc:
+            # Only a transport failure is "unavailable"; a serialization or
+            # programming error surfaces as itself instead of being masked.
             raise ActiveMemoryUnavailableError(str(exc)) from exc
 
     @staticmethod
@@ -946,48 +967,110 @@ class RedisAwarenessBus:
         # The channel already partitions by deployment hash and group; the
         # scope's deployment and role filters are applied here so every
         # AwarenessBus adapter answers a subscription identically.
+        # group_id=None is the deployment-wide leg only.
         if event.deployment_id != scope.deployment_id:
             return False
         if scope.role is not None and event.role != scope.role:
             return False
         if not scope.permits_event_group(event.group_id):
             return False
-        return scope.group_id is None or event.group_id == scope.group_id
+        return event.group_id == scope.group_id
 
-    async def subscribe(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
+    @staticmethod
+    def _event(raw: Any) -> AgentEvent:
+        data = json.loads(raw)
+        return AgentEvent(
+            event_id=data["event_id"],
+            event_type=AgentEventType(data["event_type"]),
+            agent_id=data["agent_id"],
+            instance_id=data["instance_id"],
+            role=data["role"],
+            deployment_id=data["deployment_id"],
+            occurred_at=_dt(data["occurred_at"]),
+            schema_version=data.get("schema_version", 1),
+            group_id=data.get("group_id"),
+            state_version=data.get("state_version"),
+            trace_id=data.get("trace_id"),
+        )
+
+    @property
+    def malformed_frames(self) -> int:
+        """Frames skipped because they did not decode to a valid `AgentEvent`."""
+
+        return self._malformed
+
+    async def open_subscription(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
         subscription.scope.check_authorized()
         channel = self._channel(subscription.scope.group_id)
         _, _, redis_error_cls = _redis_modules()
+        pubsub = self._r.pubsub()
         try:
-            pubsub = self._r.pubsub()
             await pubsub.subscribe(channel)
-        except redis_error_cls as exc:
-            raise ActiveMemoryUnavailableError(str(exc)) from exc
+            # Eager: wait for the server's subscribe confirmation, so delivery
+            # is live before the caller first iterates.
+            while True:
+                message = await pubsub.get_message(timeout=self._subscribe_timeout)
+                if message is None:
+                    raise ActiveMemoryUnavailableError(
+                        f"subscribe to {channel!r} was not confirmed within "
+                        f"{self._subscribe_timeout} s"
+                    )
+                if message.get("type") == "subscribe":
+                    break
+        except BaseException as exc:
+            with contextlib.suppress(redis_error_cls):
+                await pubsub.aclose()
+            if isinstance(exc, redis_error_cls):
+                raise ActiveMemoryUnavailableError(str(exc)) from exc
+            raise
+        self._pubsubs.add(pubsub)
+        return self._stream(pubsub, channel, subscription.scope)
+
+    async def _stream(
+        self, pubsub: Any, channel: str, scope: AgentScope
+    ) -> AsyncIterator[AgentEvent]:
+        _, _, redis_error_cls = _redis_modules()
         try:
             async for message in pubsub.listen():
-                if message.get("type") != "message":
+                kind = message.get("type")
+                if kind == "subscribe":
+                    # redis-py re-subscribes on its own after a dropped
+                    # connection; anything published in between is lost. Say
+                    # so with a catch-up marker rather than continue as if
+                    # nothing happened, and never invent the missed events.
+                    yield catch_up_marker(
+                        self._d.deployment_id,
+                        scope.group_id,
+                        datetime.now(timezone.utc),
+                        uuid.uuid4().hex,
+                    )
                     continue
-                data = json.loads(message["data"])
-                event = AgentEvent(
-                    event_id=data["event_id"],
-                    event_type=AgentEventType(data["event_type"]),
-                    agent_id=data["agent_id"],
-                    instance_id=data["instance_id"],
-                    role=data["role"],
-                    deployment_id=data["deployment_id"],
-                    occurred_at=_dt(data["occurred_at"]),
-                    schema_version=data.get("schema_version", 1),
-                    group_id=data.get("group_id"),
-                    state_version=data.get("state_version"),
-                    trace_id=data.get("trace_id"),
-                )
-                if self._matches(subscription.scope, event):
+                if kind != "message":
+                    continue
+                try:
+                    event = self._event(message["data"])
+                except (ValueError, KeyError, TypeError):
+                    # A frame that is not a valid event is skipped and counted;
+                    # it neither ends the subscription nor becomes an event.
+                    self._malformed += 1
+                    logger.warning("skipped malformed awareness frame on %s", channel)
+                    continue
+                if self._matches(scope, event):
                     yield event
         except redis_error_cls as exc:
             # The port requires a typed error the session can catch to
             # resynchronize, never a silent end of the stream.
+            if self._closing:
+                raise SubscriptionClosedError("redis awareness bus closed") from exc
             raise ActiveMemoryUnavailableError(str(exc)) from exc
+        else:
+            # listen() returns once the pub/sub is no longer subscribed, which
+            # happens when the bus closes it. Never end the stream silently.
+            raise SubscriptionClosedError(
+                "redis awareness bus closed" if self._closing else "subscription ended"
+            )
         finally:
+            self._pubsubs.discard(pubsub)
             try:
                 await pubsub.unsubscribe(channel)
                 await pubsub.aclose()
@@ -997,6 +1080,11 @@ class RedisAwarenessBus:
                 # failure while releasing the socket adds nothing a caller
                 # could act on.
                 pass
+
+    async def subscribe(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
+        stream = await self.open_subscription(subscription)
+        async for event in stream:
+            yield event
 
     async def health(self) -> RedisHealth:
         """Probe PING and PUBLISH on the deployment's probe channel."""
@@ -1021,7 +1109,45 @@ class RedisAwarenessBus:
                 error=f"awareness probe failed: {exc}",
                 credential_presented=self._credential,
             )
-        return RedisHealth(capabilities=tuple(completed), credential_presented=self._credential)
+        return RedisHealth(
+            capabilities=tuple(completed),
+            credential_presented=self._credential,
+            subscribe_proven=await self._probe_subscribe(),
+        )
+
+    async def _probe_subscribe(self) -> bool:
+        """SUBSCRIBE and UNSUBSCRIBE a probe channel inside the ACL's channel patterns.
+
+        Reported as ``subscribe_proven`` only (ADR-068 amendment, ADP-24): the
+        capability list and readiness are unchanged. ``False`` when the server
+        refused or did not confirm the subscription.
+        """
+
+        _, _, redis_error_cls = _redis_modules()
+        channel = f"{self._base}.agent.probe"
+        pubsub = self._r.pubsub()
+        try:
+            await pubsub.subscribe(channel)
+            while True:
+                message = await pubsub.get_message(timeout=self._subscribe_timeout)
+                if message is None:
+                    return False
+                if message.get("type") == "subscribe":
+                    break
+            await pubsub.unsubscribe(channel)
+            return True
+        except redis_error_cls:
+            return False
+        finally:
+            with contextlib.suppress(redis_error_cls):
+                await pubsub.aclose()
 
     async def close(self) -> None:
+        """Close running subscriptions (they raise `SubscriptionClosedError`), then the client."""
+
+        self._closing = True
+        _, _, redis_error_cls = _redis_modules()
+        for pubsub in list(self._pubsubs):
+            with contextlib.suppress(redis_error_cls):
+                await pubsub.aclose()
         await self._r.aclose()

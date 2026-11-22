@@ -30,10 +30,12 @@ from l9_graphite_memory.active.deployment import ActiveDeployment
 from l9_graphite_memory.active.errors import (
     ActiveMemoryUnavailableError,
     ContextVersionConflictError,
+    DeploymentMismatchError,
     InvalidLimitError,
     LeaseExpiredError,
     LeaseHeldError,
     LeaseMismatchError,
+    SubscriptionClosedError,
 )
 from l9_graphite_memory.active.models import (
     ActiveContext,
@@ -405,6 +407,13 @@ class InMemoryActiveStore:
         return None
 
 
+class _Closed:
+    """Queue sentinel: the bus closed or went down under a running iterator."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+
+
 class InMemoryAwarenessBus:
     """Deterministic in-memory `AwarenessBus` implementation.
 
@@ -423,12 +432,27 @@ class InMemoryAwarenessBus:
         self._deployment = deployment
         self._simulate_unavailable = simulate_unavailable
         self._max_queue_size = max_queue_size
-        self._subscribers: list[tuple[AgentScope, asyncio.Queue[AgentEvent]]] = []
+        self._subscribers: list[tuple[AgentScope, asyncio.Queue[AgentEvent | _Closed]]] = []
         self._lock = asyncio.Lock()
 
     def set_unavailable(self, value: bool) -> None:
-        """Toggle simulated backend unavailability for outage tests."""
+        """Toggle simulated backend unavailability for outage tests.
+
+        Going unavailable ends every running subscription with
+        `SubscriptionClosedError`, as a dropped Redis connection does.
+        """
         self._simulate_unavailable = value
+        if value:
+            self._wake_all("in-memory awareness bus became unavailable")
+
+    def _wake_all(self, reason: str) -> None:
+        for _scope, queue in self._subscribers:
+            # Never blocks: a full queue drops its oldest event to make room,
+            # because the closing signal must reach the iterator.
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(_Closed(reason))
+        self._subscribers.clear()
 
     def _matches(self, scope: AgentScope, event: AgentEvent) -> bool:
         if event.deployment_id != scope.deployment_id:
@@ -437,15 +461,22 @@ class InMemoryAwarenessBus:
             return False
         if not scope.permits_event_group(event.group_id):
             return False
-        if scope.group_id is not None and event.group_id != scope.group_id:  # noqa: SIM103
-            return False
-        return True
+        # group_id=None is the deployment-wide leg only, never a wildcard over
+        # every group: identical to the Redis adapter's channel partitioning.
+        return event.group_id == scope.group_id
 
-    async def publish(self, event: AgentEvent) -> None:
+    def _check_available(self) -> None:
         if self._simulate_unavailable:
             raise ActiveMemoryUnavailableError(
                 f"in-memory awareness bus for deployment "
                 f"{self._deployment.deployment_id!r} is simulated unavailable"
+            )
+
+    async def publish(self, event: AgentEvent) -> None:
+        self._check_available()
+        if event.deployment_id != self._deployment.deployment_id:
+            raise DeploymentMismatchError(
+                f"event deployment_id={event.deployment_id!r} is not this bus's deployment"
             )
         async with self._lock:
             for scope, queue in self._subscribers:
@@ -457,25 +488,34 @@ class InMemoryAwarenessBus:
                         continue
                     queue.put_nowait(event)
 
-    async def subscribe(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
-        if self._simulate_unavailable:
-            raise ActiveMemoryUnavailableError(
-                f"in-memory awareness bus for deployment "
-                f"{self._deployment.deployment_id!r} is simulated unavailable"
-            )
+    async def open_subscription(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
+        self._check_available()
         subscription.scope.check_authorized()
-        queue: asyncio.Queue[AgentEvent] = asyncio.Queue(maxsize=self._max_queue_size)
+        queue: asyncio.Queue[AgentEvent | _Closed] = asyncio.Queue(maxsize=self._max_queue_size)
         entry = (subscription.scope, queue)
         async with self._lock:
             self._subscribers.append(entry)
+        return self._stream(entry)
+
+    async def _stream(
+        self, entry: tuple[AgentScope, asyncio.Queue[AgentEvent | _Closed]]
+    ) -> AsyncIterator[AgentEvent]:
+        _scope, queue = entry
         try:
             while True:
-                event = await queue.get()
-                yield event
+                item = await queue.get()
+                if isinstance(item, _Closed):
+                    raise SubscriptionClosedError(item.reason)
+                yield item
         finally:
             async with self._lock:
                 if entry in self._subscribers:
                     self._subscribers.remove(entry)
+
+    async def subscribe(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
+        stream = await self.open_subscription(subscription)
+        async for event in stream:
+            yield event
 
     async def health(
         self,
@@ -486,4 +526,4 @@ class InMemoryAwarenessBus:
 
     async def close(self) -> None:
         async with self._lock:
-            self._subscribers.clear()
+            self._wake_all("in-memory awareness bus closed")

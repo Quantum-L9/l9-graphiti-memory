@@ -297,3 +297,48 @@ adapters (ADP-18 is a guard that is green before and after).
 
 Revert a numbered item only with its conformance test; the adapters must stay
 identical, so no item is reverted on one adapter alone.
+
+## Amendment — awareness-bus contract (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WIs ADP-20 to ADP-26).
+
+### Decision
+
+1. **Deployment-wide leg (ADP-20).** A subscription with `group_id=None`
+   receives only events published with `group_id=None`, on every adapter. The
+   in-memory wildcard over every group is removed: under the ADR-065 amendment
+   (D1′) groups are an authorization boundary, and the Redis adapter, which
+   uses exact SUBSCRIBE channels only, never had it.
+2. **Malformed frames (ADP-21)** are skipped, counted
+   (`RedisAwarenessBus.malformed_frames`) and logged without their content.
+   They neither end the subscription nor become events.
+3. **Reconnects (ADP-22).** When the Redis client re-subscribes on its own
+   after a dropped connection (a client with a retry policy), the bus yields a
+   catch-up marker (`models.catch_up_marker`, `ACTIVE_MEMORY_RECOVERED` from
+   `CATCH_UP_AGENT_ID`, recognised by `models.is_catch_up_marker`) and then
+   resumes. The marker says events may have been missed, never which ones; the
+   subscriber re-reads the store. A drop without reconnection raises
+   `ActiveMemoryUnavailableError`, as before.
+4. **Closing (ADP-23).** `close()` on either bus, and the in-memory outage
+   toggle, end every running subscription with `SubscriptionClosedError`
+   (an `ActiveMemoryUnavailableError`) instead of leaving it blocked. A
+   subscription never ends silently.
+5. **Publish (ADP-24, ADP-25).** Only Redis errors map to
+   `ActiveMemoryUnavailableError`; a serialization or programming error
+   surfaces as itself. An event whose `deployment_id` is not the bus's
+   deployment raises `DeploymentMismatchError`.
+6. **Eager subscription (ADP-26).** New port operation
+   `open_subscription(subscription)`: when it returns, the backend has
+   confirmed the subscription, so events published before the first iteration
+   are delivered. `subscribe()` keeps its lazy form and is implemented on top.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_20.py` to `test_l3_adp_26.py` (ADP-21
+and ADP-22 on the Redis leg), red on 16491ab and green with this amendment.
+
+### Rollback condition
+
+Revert item 1 only together with a new operator decision replacing D1′; the
+other items are additive and revert with their tests.

@@ -215,3 +215,18 @@ this amendment.
 ### Rollback condition
 
 Remove the field only if no consumer reads it; nothing else depends on it.
+
+## Amendment — the bus probe proves SUBSCRIBE (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WI ADP-24; CTO decision option (b)).
+
+The manifest grants SUBSCRIBE, but the bus health probe exercised only PING
+and PUBLISH, so an ACL that refused SUBSCRIBE passed. The bus probe now
+subscribes to and unsubscribes from `{channel_prefix}.v1.{hash}.agent.probe`,
+inside the manifest's `agent.*` channel pattern, and reports the outcome as
+`subscribe_proven`. The capability list stays `["ping", "publish"]` and
+readiness is unchanged; a consumer that needs proof of SUBSCRIBE reads the
+field. Validation: `tests/conformance/active/test_l3_adp_24_subscribe.py`, red
+on 16491ab and green with this amendment. Rollback: remove the field and probe
+together; nothing else depends on them.

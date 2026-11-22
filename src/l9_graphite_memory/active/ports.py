@@ -217,18 +217,45 @@ class AwarenessBus(Protocol):
     """
 
     async def publish(self, event: AgentEvent) -> None:
-        """Publish an event. Must not raise on "no subscribers"."""
+        """Publish an event. Must not raise on "no subscribers".
+
+        Raises:
+            DeploymentMismatchError: if ``event.deployment_id`` is not the
+                deployment this bus is bound to.
+            ActiveMemoryUnavailableError: if the backend cannot be reached.
+        """
+        ...
+
+    async def open_subscription(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
+        """Subscribe eagerly and return the event iterator once delivery is live.
+
+        When this coroutine returns, the subscription is established at the
+        backend: every event published afterwards is delivered (subject to the
+        bus's lossy contract) even before the caller first iterates. Use it
+        when a caller must not lose events published between subscribing and
+        iterating; `subscribe` remains the lazy form. Events are filtered as
+        `subscribe` filters them.
+        """
         ...
 
     def subscribe(self, subscription: AgentSubscription) -> AsyncIterator[AgentEvent]:
         """Return an async iterator yielding events matching the scope.
+
+        Scope semantics, identical on every adapter: a ``group_id`` selects
+        that group's leg only; ``group_id=None`` selects the deployment-wide
+        leg only (events published with ``group_id=None``), never every
+        group (ADR-065 amendment, D1′). ``authorized_group_ids`` is enforced.
+        A malformed frame is skipped and counted, never yielded. When the bus
+        itself closes or becomes unavailable, a running iterator raises
+        `SubscriptionClosedError`.
 
         Implementations MUST support safe reconnection: if the
         underlying transport disconnects, the iterator must either
         raise a typed error the caller can catch to trigger
         resynchronization, or transparently reconnect and yield a
         catch-up marker event — but MUST NOT silently fabricate missed
-        events.
+        events. The Redis adapter does the latter: after a reconnect it
+        yields `models.catch_up_marker` (`models.is_catch_up_marker`).
         """
         ...
 
