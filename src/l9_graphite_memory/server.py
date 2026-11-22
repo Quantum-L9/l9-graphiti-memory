@@ -810,8 +810,9 @@ def create_http_app(runtime: MemoryRuntime) -> Any:
     @app.get("/readyz")
     async def readyz() -> JSONResponse:
         # Every capability family is probed on its own evidence (ADR-097):
-        # canonical and an enabled projection always gate; graph and active
-        # memory gate only when the deployment marks them required.
+        # canonical always gates; a projection gates only through an active
+        # target declared required (D3), and graph and active memory gate only
+        # when the deployment marks them required.
         readiness = await runtime.readiness()
         health = await await_health(runtime.service.health)
         content = public_readiness(
