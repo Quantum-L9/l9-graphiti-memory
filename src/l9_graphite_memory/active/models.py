@@ -545,3 +545,41 @@ class AgentEvent:
         validate_identifier(self.deployment_id, field_name="deployment_id")
         if self.group_id is not None:
             _validate_id_field(self.group_id, "group_id")
+
+
+#: ``agent_id`` of the catch-up marker an `AwarenessBus` yields after it
+#: transparently reconnected. Outside the agent namespace in spirit: no agent
+#: registers under it, and a subscriber recognises the marker with
+#: `is_catch_up_marker`.
+CATCH_UP_AGENT_ID = "active-memory.awareness-bus"
+
+
+def catch_up_marker(
+    deployment_id: str, group_id: str | None, occurred_at: datetime, event_id: str
+) -> AgentEvent:
+    """Build the marker a bus yields after a gap in delivery (ADR-067 amendment).
+
+    It reports that events may have been missed while the transport was
+    reconnecting, never which ones: the subscriber re-reads current state from
+    the store. It carries no agent's identity, context or state version.
+    """
+
+    return AgentEvent(
+        event_id=event_id,
+        event_type=AgentEventType.ACTIVE_MEMORY_RECOVERED,
+        agent_id=CATCH_UP_AGENT_ID,
+        instance_id=CATCH_UP_AGENT_ID,
+        role="system",
+        deployment_id=deployment_id,
+        occurred_at=occurred_at,
+        group_id=group_id,
+    )
+
+
+def is_catch_up_marker(event: AgentEvent) -> bool:
+    """Is ``event`` a bus catch-up marker rather than an agent's event?"""
+
+    return (
+        event.event_type is AgentEventType.ACTIVE_MEMORY_RECOVERED
+        and event.agent_id == CATCH_UP_AGENT_ID
+    )

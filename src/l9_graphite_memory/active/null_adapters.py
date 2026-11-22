@@ -125,6 +125,9 @@ class NullAwarenessBus:
     async def publish(self, _event: AgentEvent) -> None:
         raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
 
+    async def open_subscription(self, _subscription: object) -> AsyncIterator[AgentEvent]:
+        raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
+
     async def subscribe(self, _subscription: object) -> AsyncIterator[AgentEvent]:
         raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
         yield  # NOSONAR(S1763) - unreachable; makes this an async generator to match AwarenessBus.subscribe
