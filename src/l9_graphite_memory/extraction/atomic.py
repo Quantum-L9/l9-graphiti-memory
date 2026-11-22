@@ -28,7 +28,6 @@ from l9_graphite_memory.contracts import (
     SourceRange,
 )
 
-_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 # Clause boundaries a provider candidate may start or end on (X-05): sentence
 # or clause punctuation followed by whitespace or the end, or a spaced dash.
 _CLAUSE_SEPARATOR = re.compile(r"[.!?;:,]+(?=\s|$)|\s[\u2014\u2013-]\s")
@@ -71,34 +70,138 @@ class AtomicExtractionResult(BaseModel):
     extractor: str
 
 
-def _line_of(text: str, offset: int) -> int:
-    """1-based physical line holding character ``offset`` of the untouched input."""
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+_FENCE = re.compile(r"^\s{0,3}(?:```|~~~)")
 
-    return text.count("\n", 0, offset) + 1
 
+def _physical_lines(text: str) -> list[tuple[int, int]]:
+    """``(start, end)`` character offsets of each line, matching ``str.splitlines``.
 
-def _sentence_spans(text: str) -> list[tuple[str, int, int]]:
-    """Sentences with physical line coordinates taken from character offsets.
-
-    Line numbers come from the offsets of each sentence in the original text,
-    never from counting split fragments: the separator consumes newlines, so a
-    fragment count drifts on two sentences sharing a line and on blank lines
-    (X-01).
+    Line breaks are ``\n``, ``\r\n`` and ``\r``; ``end`` excludes the break.
     """
 
-    spans: list[tuple[str, int, int]] = []
+    lines: list[tuple[int, int]] = []
     cursor = 0
-    boundaries = [(match.start(), match.end()) for match in _SENTENCE.finditer(text)]
-    boundaries.append((len(text), len(text)))
-    for separator_start, separator_end in boundaries:
-        raw = text[cursor:separator_start]
-        stripped = raw.strip()
-        if stripped:
-            first = cursor + (len(raw) - len(raw.lstrip()))
-            last = first + len(stripped) - 1
-            spans.append((stripped, _line_of(text, first), _line_of(text, last)))
-        cursor = separator_end
+    for match in _LINE_BREAK.finditer(text):
+        lines.append((cursor, match.start()))
+        cursor = match.end()
+    if cursor < len(text):
+        lines.append((cursor, len(text)))
+    return lines
+
+
+def _blocks(text: str) -> list[list[int]]:
+    """Group physical line indexes into paragraphs whose soft wraps join (X-06).
+
+    A blank line, a markdown list item, a heading and a fenced-code boundary
+    each end a paragraph. A heading is its own block; each line inside a fence
+    is its own block, since code is not wrapped prose.
+    """
+
+    blocks: list[list[int]] = []
+    current: list[int] = []
+    in_fence = False
+
+    def close() -> None:
+        nonlocal current
+        if current:
+            blocks.append(current)
+            current = []
+
+    for index, (start, end) in enumerate(_physical_lines(text)):
+        line = text[start:end]
+        if _FENCE.match(line):
+            close()
+            in_fence = not in_fence
+            blocks.append([index])
+            continue
+        if in_fence or not line.strip():
+            close()
+            if line.strip():
+                blocks.append([index])
+            continue
+        if _HEADING.match(line):
+            close()
+            blocks.append([index])
+            continue
+        if _LIST_ITEM.match(line):
+            close()
+        current.append(index)
+    close()
+    return blocks
+
+
+def _sentence_spans(text: str) -> list[tuple[str, int, int, int, int]]:
+    """Sentences as ``(content, start_line, end_line, start_offset, end_offset)``.
+
+    Coordinates come from character offsets in the untouched input, never from
+    counting split fragments (X-01): lines are 1-based physical lines as
+    ``str.splitlines`` numbers them, offsets index the original text with an
+    exclusive end. Soft-wrapped lines of one paragraph are joined with a single
+    space before sentence splitting, so a wrapped sentence is one candidate
+    whose range spans every line it occupies (X-06).
+    """
+
+    lines = _physical_lines(text)
+    spans: list[tuple[str, int, int, int, int]] = []
+    for block in _blocks(text):
+        # Joined paragraph text, with each joined character's original offset.
+        joined: list[str] = []
+        origin: list[int] = []
+        for position, index in enumerate(block):
+            start, end = lines[index]
+            # A soft wrap is one space: the break and the indentation of the
+            # continuation line fold away; the line's own text is untouched.
+            while end > start and text[end - 1] in " \t":
+                end -= 1
+            if position:
+                while start < end and text[start] in " \t":
+                    start += 1
+                joined.append(" ")
+                origin.append(start)
+            joined.extend(text[start:end])
+            origin.extend(range(start, end))
+        paragraph = "".join(joined)
+        cursor = 0
+        # "1. item": the marker's period is not a sentence end.
+        marker = _LIST_ITEM.match(paragraph)
+        cuts = [
+            (m.start(), m.end())
+            for m in _SENTENCE_END.finditer(paragraph, marker.end() if marker else 0)
+        ]
+        cuts.append((len(paragraph), len(paragraph)))
+        for cut_start, cut_end in cuts:
+            raw = paragraph[cursor:cut_start]
+            stripped = raw.strip()
+            if stripped:
+                first = cursor + (len(raw) - len(raw.lstrip()))
+                last = first + len(stripped) - 1
+                start_offset, end_offset = origin[first], origin[last] + 1
+                spans.append(
+                    (
+                        stripped,
+                        _line_index(lines, start_offset) + 1,
+                        _line_index(lines, end_offset - 1) + 1,
+                        start_offset,
+                        end_offset,
+                    )
+                )
+            cursor = cut_end
     return spans
+
+
+def _line_index(lines: list[tuple[int, int]], offset: int) -> int:
+    low, high = 0, len(lines) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if lines[middle][0] <= offset:
+            low = middle
+        else:
+            high = middle - 1
+    return low
 
 
 def _normalize(value: str) -> str:
@@ -144,11 +247,12 @@ def _is_whole_unit(content: str, excerpt: str) -> bool:
     return False
 
 
-def _grounded_term(term: str | None, excerpt: str) -> bool:
-    if not term or not term.strip():
-        return False
-    pattern = r"(?<!\w)" + re.escape(_normalize(term)) + r"(?!\w)"
-    return re.search(pattern, _normalize(excerpt)) is not None
+def _assertion_key(assertion: MemoryAssertion) -> tuple[str, str, str]:
+    return (
+        _normalize(assertion.subject or ""),
+        _normalize(assertion.predicate or ""),
+        _normalize(assertion.object or ""),
+    )
 
 
 class StructuredExtractionProvider(Protocol):
@@ -196,11 +300,16 @@ class DeterministicAtomicExtractor:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         candidates: list[AtomicMemoryCandidate] = []
         rejected: list[str] = []
-        for sentence, start_line, end_line in _sentence_spans(text):
+        for sentence, start_line, end_line, start_offset, end_offset in _sentence_spans(text):
             if len(sentence) < 8:
                 rejected.append(f"source lines {start_line}-{end_line}: below minimum length")
                 continue
-            source_range = SourceRange(start_line=start_line, end_line=end_line)
+            source_range = SourceRange(
+                start_line=start_line,
+                end_line=end_line,
+                start_offset=start_offset,
+                end_offset=end_offset,
+            )
             evidence = EvidenceRef(
                 kind=EvidenceKind.SOURCE_EXCERPT,
                 description=f"Exact source lines {start_line}-{end_line}",
@@ -242,34 +351,35 @@ class EvidenceBoundProviderExtractor:
         self.provider = provider
 
     @staticmethod
-    def _grounded_assertion(
-        data: object, excerpt: str, *, index: int, rejected: list[str]
+    def _derived_assertion(
+        data: object, content: str, *, index: int, rejected: list[str]
     ) -> MemoryAssertion | None:
-        """The provider's assertion only when every term occurs in the excerpt.
+        """The assertion derived from the grounded content, never the provider's.
 
-        An ungrounded or malformed assertion is dropped and named; the grounded
-        content it accompanied is kept (X-05).
+        A provider assertion is not evidence: maintenance plans SUPERSEDE from
+        assertions, so an ungrounded one ("Service uses MongoDB" beside a source
+        saying PostgreSQL) would retire a correct record. The assertion is
+        always ``DeterministicAtomicExtractor._assertion(content)``; a provider
+        assertion that differs from it is discarded and named (X-05).
         """
 
+        derived = DeterministicAtomicExtractor._assertion(content)
         if not data:
-            return None
+            return derived
         try:
-            assertion = MemoryAssertion.model_validate(data)
+            supplied = MemoryAssertion.model_validate(data)
         except ValidationError as exc:
-            rejected.append(f"candidate {index}: assertion dropped: invalid assertion ({exc})")
-            return None
-        ungrounded = [
-            name
-            for name in ("subject", "predicate", "object")
-            if not _grounded_term(getattr(assertion, name), excerpt)
-        ]
-        if ungrounded:
             rejected.append(
-                f"candidate {index}: assertion dropped: "
-                f"{', '.join(ungrounded)} not grounded in the declared source range"
+                f"candidate {index}: provider assertion discarded: invalid ({exc.error_count()} "
+                "error(s)); assertion derived from content"
             )
-            return None
-        return assertion
+            return derived
+        if _assertion_key(supplied) != (_assertion_key(derived) if derived else None):
+            rejected.append(
+                f"candidate {index}: provider assertion discarded: differs from the assertion "
+                "derived from the grounded content"
+            )
+        return derived
 
     def extract(self, text: str, *, source_id: str) -> AtomicExtractionResult:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -290,8 +400,8 @@ class EvidenceBoundProviderExtractor:
                     )
                 memory_class = MemoryClass(str(item.get("memory_class", "semantic")))
                 source_range = SourceRange(start_line=start_line, end_line=end_line)
-                assertion = self._grounded_assertion(
-                    item.get("assertion"), excerpt, index=index, rejected=rejected
+                assertion = self._derived_assertion(
+                    item.get("assertion"), content, index=index, rejected=rejected
                 )
                 confidence_score = min(
                     float(item.get("confidence", 0.7)), PROVIDER_CONFIDENCE_CEILING

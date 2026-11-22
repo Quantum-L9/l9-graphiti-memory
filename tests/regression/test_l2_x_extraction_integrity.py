@@ -11,7 +11,7 @@
 """Layer 2 lane X: extraction coordinates, distill keys and receipt counts.
 
 X-01 line coordinates, X-02/X-03 idempotency key (D1), X-04 receipt counts,
-X-05 provider grounding. Each test fails at 16491ab and passes at the fix.
+X-05 provider grounding, X-06 soft-wrapped prose. Each test fails at 16491ab and passes at the fix.
 """
 
 from __future__ import annotations
@@ -58,9 +58,31 @@ def service(request: pytest.FixtureRequest, tmp_path: Path) -> MemoryService:
 
 def _lines(text: str) -> list[tuple[str, int | None, int | None]]:
     result = DeterministicAtomicExtractor().extract(text, source_id="s.md")
+    _assert_grounded(text, result)
     return [
         (c.content, c.source_range.start_line, c.source_range.end_line) for c in result.candidates
     ]
+
+
+def _assert_grounded(text: str, result: AtomicExtractionResult) -> None:
+    """The provider-path rule, applied to deterministic output.
+
+    Every range is inside ``str.splitlines()`` of the input, the declared lines
+    contain the content (whitespace-normalized, since a soft wrap joins with
+    one space), and the offsets slice exactly that content back out.
+    """
+
+    physical = text.splitlines()
+    for candidate in result.candidates:
+        start, end = candidate.source_range.start_line, candidate.source_range.end_line
+        assert start is not None and end is not None
+        assert 1 <= start <= end <= len(physical), (candidate.content, start, end)
+        excerpt = " ".join(line.strip() for line in physical[start - 1 : end])
+        assert " ".join(candidate.content.split()) in " ".join(excerpt.split())
+        lo, hi = candidate.source_range.start_offset, candidate.source_range.end_offset
+        assert lo is not None and hi is not None
+        assert " ".join(text[lo:hi].split()) == " ".join(candidate.content.split())
+        assert candidate.evidence[0].source_range == candidate.source_range
 
 
 # --- X-01 -------------------------------------------------------------------
@@ -73,12 +95,55 @@ def test_l2_x01_two_sentences_on_one_line_share_that_line() -> None:
     ]
 
 
+def test_l2_x01_blank_line_between_sentences() -> None:
+    assert _lines("Service uses PostgreSQL.\n\nWorkers require receipts.") == [
+        ("Service uses PostgreSQL.", 1, 1),
+        ("Workers require receipts.", 3, 3),
+    ]
+
+
+def test_l2_x01_leading_blank_lines() -> None:
+    assert _lines("\n\nService uses PostgreSQL.") == [("Service uses PostgreSQL.", 3, 3)]
+
+
 def test_l2_x01_blank_lines_are_counted() -> None:
     text = "First fact is here.\n\n\nSecond fact is here.\n  \nThird fact is here."
     assert _lines(text) == [
         ("First fact is here.", 1, 1),
         ("Second fact is here.", 4, 4),
         ("Third fact is here.", 6, 6),
+    ]
+
+
+def test_l2_x01_markdown_items_keep_their_physical_lines() -> None:
+    text = (
+        "# Storage decisions\n"
+        "\n"
+        "The canonical store is PostgreSQL. Workers require receipts.\n"
+        "- Projections are derived views\n"
+        "- Receipts are append-only records\n"
+        "* Exports require a digest\n"
+        "1. Rollback keeps the ledger\n"
+    )
+    assert _lines(text) == [
+        ("# Storage decisions", 1, 1),
+        ("The canonical store is PostgreSQL.", 3, 3),
+        ("Workers require receipts.", 3, 3),
+        ("- Projections are derived views", 4, 4),
+        ("- Receipts are append-only records", 5, 5),
+        ("* Exports require a digest", 6, 6),
+        ("1. Rollback keeps the ledger", 7, 7),
+    ]
+
+
+def test_l2_x01_crlf_and_cr_line_breaks_match_splitlines() -> None:
+    assert _lines("A first sentence.\r\n\r\nWorkers require receipts.") == [
+        ("A first sentence.", 1, 1),
+        ("Workers require receipts.", 3, 3),
+    ]
+    assert _lines("A first sentence.\r\rWorkers require receipts.") == [
+        ("A first sentence.", 1, 1),
+        ("Workers require receipts.", 3, 3),
     ]
 
 
@@ -92,13 +157,56 @@ def test_l2_x01_rejected_fragment_names_its_physical_line() -> None:
 def test_l2_x01_coordinates_match_the_untouched_input_and_digest_is_unchanged() -> None:
     text = "Alpha uses beta. Gamma requires delta.\n\n\tEpsilon is zeta!  Eta prefers theta?\n"
     result = DeterministicAtomicExtractor().extract(text, source_id="s.md")
-    physical = text.splitlines()
-    for candidate in result.candidates:
-        start = candidate.source_range.start_line
-        assert start is not None
-        assert candidate.content in physical[start - 1]
-        assert candidate.evidence[0].source_range == candidate.source_range
+    _assert_grounded(text, result)
+    assert len(result.candidates) == 4
     assert result.source_digest == hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# --- X-06 -------------------------------------------------------------------
+
+
+def test_l2_x06_hard_wrapped_sentence_is_one_candidate_spanning_its_lines() -> None:
+    text = "The memory service uses\nPostgreSQL for canonical records."
+    result = DeterministicAtomicExtractor().extract(text, source_id="s.md")
+    _assert_grounded(text, result)
+    assert [
+        (c.content, c.source_range.start_line, c.source_range.end_line) for c in result.candidates
+    ] == [("The memory service uses PostgreSQL for canonical records.", 1, 2)]
+    assertion = result.candidates[0].assertion
+    assert assertion is not None
+    assert (assertion.subject, assertion.predicate, assertion.object) == (
+        "The memory service",
+        "uses",
+        "PostgreSQL for canonical records",
+    )
+
+
+def test_l2_x06_paragraph_boundaries_still_split() -> None:
+    text = (
+        "Workers require\n"
+        "   signed receipts. The ledger is\n"
+        "append-only.\n"
+        "\n"
+        "## Projections are derived\n"
+        "- Items are separate facts\n"
+        "  wrapped onto two lines.\n"
+        "- Second item stands alone\n"
+        "```\n"
+        "service = uses(postgres)\n"
+        "workers = require(receipts)\n"
+        "```\n"
+        "Closing text follows the fence.\n"
+    )
+    assert _lines(text) == [
+        ("Workers require signed receipts.", 1, 2),
+        ("The ledger is append-only.", 2, 3),
+        ("## Projections are derived", 5, 5),
+        ("- Items are separate facts wrapped onto two lines.", 6, 7),
+        ("- Second item stands alone", 8, 8),
+        ("service = uses(postgres)", 10, 10),
+        ("workers = require(receipts)", 11, 11),
+        ("Closing text follows the fence.", 13, 13),
+    ]
 
 
 # --- X-02 / X-03 (D1) -------------------------------------------------------
@@ -286,7 +394,7 @@ def test_l2_x05_whole_sentence_and_whole_clause_are_grounded() -> None:
     assert all("not grounded" in item for item in result.rejected_items)
 
 
-def test_l2_x05_ungrounded_assertion_is_dropped_and_content_kept() -> None:
+def test_l2_x05_provider_assertion_is_replaced_by_the_derived_one() -> None:
     result = _provider(
         [
             {
@@ -299,20 +407,56 @@ def test_l2_x05_ungrounded_assertion_is_dropped_and_content_kept() -> None:
                 "content": "Service uses PostgreSQL.",
                 "start_line": 2,
                 "end_line": 2,
-                "assertion": {"subject": "Service", "predicate": "uses", "object": "PostgreSQL"},
+                "assertion": {"subject": "service", "predicate": "uses", "object": "PostgreSQL"},
             },
+            {"content": "Operators like plain text", "start_line": 3, "end_line": 3},
         ],
-        "Workers require receipts.\nService uses PostgreSQL.",
+        "Workers require receipts.\nService uses PostgreSQL.\nOperators like plain text",
     )
     assert [c.content for c in result.candidates] == [
         "Workers require receipts.",
         "Service uses PostgreSQL.",
+        "Operators like plain text",
     ]
-    assert result.candidates[0].assertion is None
-    assert result.candidates[1].assertion is not None
+    first, second, third = (c.assertion for c in result.candidates)
+    assert first is not None and second is not None
+    assert (first.subject, first.predicate, first.object) == ("Workers", "requires", "receipts")
+    assert (second.subject, second.predicate, second.object) == ("Service", "uses", "PostgreSQL")
+    assert third is None
     assert result.rejected_items == (
-        "candidate 1: assertion dropped: predicate not grounded in the declared source range",
+        (
+            "candidate 1: provider assertion discarded: differs from the assertion derived "
+            "from the grounded content"
+        ),
     )
+
+
+def test_l2_x05_ungrounded_provider_assertion_never_persists(
+    service: MemoryService, principal: MemoryPrincipal
+) -> None:
+    """Source says PostgreSQL; the provider asserts MongoDB. Nothing stores MongoDB."""
+
+    extractor = EvidenceBoundProviderExtractor(
+        _Provider(
+            [
+                {
+                    "content": "Service uses PostgreSQL",
+                    "start_line": 1,
+                    "end_line": 1,
+                    "assertion": {"subject": "Service", "predicate": "uses", "object": "MongoDB"},
+                }
+            ]
+        )
+    )
+    receipt = SourceDistiller(service, extractor).distill_text(
+        principal, "Service uses PostgreSQL", source_id="s.md", namespace="repo-a"
+    )
+    assert receipt.written_count == 1
+    records = service.store.list_records("tenant-a", "repo-a")
+    assert len(records) == 1
+    assert "mongodb" not in records[0].model_dump_json().casefold()
+    assert records[0].assertion is not None
+    assert records[0].assertion.object == "PostgreSQL"
 
 
 def test_l2_x05_provider_confidence_is_capped_below_deterministic() -> None:

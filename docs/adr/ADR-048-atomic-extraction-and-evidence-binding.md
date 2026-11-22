@@ -85,9 +85,19 @@ none of them.
 
 **Coordinates (X-01).** A deterministic candidate's `source_range` is the
 physical line of its first and last character in the untouched input, derived
-from character offsets. It is never a count of split fragments: the sentence
-separator consumes newlines, so a fragment count mislabels two sentences that
-share a line and drops blank lines. The source digest is unchanged.
+from character offsets against a line table that matches `str.splitlines()`
+(`\n`, `\r\n`, `\r`). It is never a count of split fragments: the old
+separator consumed newlines, so a fragment count mislabelled two sentences that
+share a line and dropped blank lines. `start_offset` and `end_offset`
+(exclusive) are populated from the same offsets. The source digest is
+unchanged.
+
+**Soft-wrapped prose (X-06).** Lines of one paragraph are joined with a single
+space before sentence splitting, so a hard-wrapped sentence is one candidate
+whose range spans every line it occupies. A blank line, a markdown list item, a
+heading and a fenced-code boundary each end a paragraph; a heading and each
+line inside a fence are their own unit, and a numbered-list marker's period is
+not a sentence end. This lands with D1 so sources are re-keyed once.
 
 **Distill idempotency key (D1, X-02, X-03).** The key is
 `distill:v2:<sha256(namespace | source digest | normalized sentence)>`, where
@@ -114,9 +124,13 @@ was a dry run. A quarantined record is stored but is not counted as written.
 **Provider grounding (X-05).** A provider candidate's content must be the
 declared excerpt or a run of whole sentences or clauses of it: a casefolded
 substring is not grounding ("deploy on Friday" inside "Never deploy on
-Friday."). A provider assertion is kept only when its subject, predicate and
-object each occur, on word boundaries, in the excerpt; otherwise it is dropped,
-the grounded content is kept, and the drop is named in `rejected_items`.
+Friday."). A provider assertion is never stored: the candidate's assertion is always the
+one the deterministic extractor derives from the grounded content, because
+maintenance plans SUPERSEDE from assertions and an ungrounded provider
+assertion (source "Service uses PostgreSQL", provider "Service uses MongoDB")
+would retire a correct record. A provider assertion that is invalid or differs
+from the derived one is discarded and named in `rejected_items`; the candidate
+is kept.
 Provider confidence is capped at 0.80, below the deterministic 0.85.
 
 **Ingest root (D4, S-01).** `memory.distill` reads only files inside the
