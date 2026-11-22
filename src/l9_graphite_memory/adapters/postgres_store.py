@@ -335,11 +335,13 @@ class PostgresRecordStore:
                 event_json TEXT NOT NULL
             )
             """,
-            "CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox_events(status, next_attempt_at)",
-            "CREATE INDEX IF NOT EXISTS idx_outbox_lease ON outbox_events(status, lease_expires_at)",
+            # A pre-lease outbox table gains its lease columns before any index
+            # that names them is created (A2-L1-05).
             "ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS lease_id TEXT",
             "ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS lease_owner TEXT",
             "ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ",
+            "CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox_events(status, next_attempt_at)",
+            "CREATE INDEX IF NOT EXISTS idx_outbox_lease ON outbox_events(status, lease_expires_at)",
             # One row per durable provider copy, keyed by target identity
             # (ADR-084).
             """

@@ -152,6 +152,10 @@ _OUTBOX_LEASE_COLUMN_DDL: tuple[tuple[str, str], ...] = (
     ("lease_owner", "ALTER TABLE outbox_events ADD COLUMN lease_owner TEXT"),
     ("lease_expires_at", "ALTER TABLE outbox_events ADD COLUMN lease_expires_at TEXT"),
 )
+# Depends on lease_expires_at, so it runs only after the columns above exist.
+_OUTBOX_LEASE_INDEX_DDL = (
+    "CREATE INDEX IF NOT EXISTS idx_outbox_lease ON outbox_events(status, lease_expires_at)"
+)
 
 
 def _json(value: Any) -> str:
@@ -288,7 +292,8 @@ class SQLiteRecordStore:
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox_events(status, next_attempt_at)",
-            "CREATE INDEX IF NOT EXISTS idx_outbox_lease ON outbox_events(status, lease_expires_at)",
+            # idx_outbox_lease is created after the lease columns are added
+            # below: a pre-lease table has no lease_expires_at yet (A2-L1-05).
             _PROJECTION_LINKS_DDL.format(table="projection_links"),
             "CREATE INDEX IF NOT EXISTS idx_projection_links_locator ON projection_links(projection_name, locator)",
             "CREATE INDEX IF NOT EXISTS idx_projection_links_target ON projection_links(target_identity, locator)",
@@ -362,6 +367,7 @@ class SQLiteRecordStore:
             for column, column_ddl in _OUTBOX_LEASE_COLUMN_DDL:
                 if column not in outbox_columns:
                     tx.execute(column_ddl)
+            tx.execute(_OUTBOX_LEASE_INDEX_DDL)
             self._backfill_source_selectors(tx)
             tx.execute(
                 "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
