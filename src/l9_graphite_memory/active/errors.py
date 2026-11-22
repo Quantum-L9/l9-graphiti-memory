@@ -65,6 +65,25 @@ class LeaseExpiredError(ActiveMemoryError):
         )
 
 
+class LeaseHeldError(ActiveMemoryError):
+    """Raised when registration meets a live lease issued to another holder.
+
+    The store mints and verifies leases (ADR-067 amendment, 2026-11-22): a
+    registration for an ``(agent_id, instance_id)`` whose current lease is
+    live and carries a different ``lease_id`` is refused, never overwritten.
+    The holder keeps its registration; the caller must use a new
+    ``instance_id`` or wait for the holder's lease to lapse.
+    """
+
+    def __init__(self, agent_id: str, instance_id: str) -> None:
+        self.agent_id = agent_id
+        self.instance_id = instance_id
+        super().__init__(
+            f"a live lease is held for agent_id={agent_id!r} instance_id={instance_id!r} "
+            "by another holder; registration refused"
+        )
+
+
 class SchemaCompatibilityError(ActiveMemoryError):
     """Raised when a record's schema_version is not supported.
 

@@ -31,6 +31,7 @@ from l9_graphite_memory.active.models import (
     AgentLease,
     AgentPresence,
     AgentScope,
+    LeaseGrant,
 )
 
 _DISABLED_MESSAGE = (
@@ -60,6 +61,15 @@ class NullActiveStore:
     memory is disabled, so parameter names and `async` are load-bearing
     for Liskov compatibility, not incidental.
     """
+
+    async def register_lease(
+        self,
+        _identity: AgentIdentity,
+        *,
+        lease_ttl_seconds: int,
+        heartbeat_interval_seconds: int,
+    ) -> LeaseGrant:
+        raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
 
     async def register(self, _identity: AgentIdentity, _lease: AgentLease) -> AgentPresence:
         raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)

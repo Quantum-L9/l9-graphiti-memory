@@ -68,3 +68,35 @@ def test_explicit_development_nopass():
 
 def test_psubscribe_not_granted():
     assert "+psubscribe" not in mod.render(arguments(), manifest())
+
+
+def test_injective_instance_keys_stay_inside_the_rendered_acl():
+    """ADP-03: the length-prefixed instance keys match the rendered key patterns."""
+
+    import fnmatch
+
+    from l9_graphite_memory.active.deployment import (
+        ActiveDeployment,
+        DeploymentEnvironment,
+        derive_deployment_hash,
+    )
+    from l9_graphite_memory.active.redis_adapters import RedisActiveStore
+
+    deployment = ActiveDeployment(
+        deployment_id="acl-test",
+        trust_domain="acl",
+        environment=DeploymentEnvironment.TEST,
+    )
+    store = RedisActiveStore("redis://unused", deployment, client=object())
+    out = mod.render(arguments(deployment_hash=derive_deployment_hash(deployment)), manifest())
+    patterns = [token[1:] for token in out.split() if token.startswith("~")]
+    keys = [
+        store._presence_key("a:b", "c"),
+        store._context_key("a", "b:c"),
+        store._lease_key("agent.x-1", "instance:9"),
+        store._index_key(),
+    ]
+    assert len(set(keys[:2])) == 2
+    for key in keys:
+        assert any(fnmatch.fnmatchcase(key, p) for p in patterns), key
+    assert store._presence_key("a:b", "c") != store._presence_key("a", "b:c")
