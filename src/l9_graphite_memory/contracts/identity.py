@@ -17,6 +17,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .limits import PRINCIPAL_COMPONENT_MAX_LENGTH
+
 #: Local realization of the global ``l9.identity-assertion/v1`` schema.
 #: This is evidence of ActorIdentity resolution. It grants no role or namespace.
 IDENTITY_ASSERTION_SCHEMA = "l9.identity-assertion/v1"
@@ -94,8 +96,10 @@ class MemoryPrincipal(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    principal_id: str = Field(min_length=1, max_length=200)
-    tenant_id: str = Field(min_length=1, max_length=200)
+    # ``audit_subject`` joins these two; every field that stores it accepts
+    # ``AUDIT_SUBJECT_MAX_LENGTH`` (L1-03).
+    principal_id: str = Field(min_length=1, max_length=PRINCIPAL_COMPONENT_MAX_LENGTH)
+    tenant_id: str = Field(min_length=1, max_length=PRINCIPAL_COMPONENT_MAX_LENGTH)
     organization_id: str = Field(default="default", min_length=1, max_length=200)
     workspace_id: str = Field(default="default", min_length=1, max_length=200)
     user_id: str | None = Field(default=None, max_length=200)

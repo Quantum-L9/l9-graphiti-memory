@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .limits import AUDIT_SUBJECT_MAX_LENGTH, NAMESPACE_MAX_LENGTH
 from .receipts import AuthorizationReceipt
 from .temporal import utc_now
 
@@ -56,7 +57,7 @@ class ProjectionLink(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     record_id: UUID
-    namespace: str = Field(min_length=1, max_length=255)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     projection_name: str = Field(min_length=1, max_length=128)
     # ``projection-name:vN:provider-type:target`` for a manifest target; the
     # projection name itself for a legacy scalar target.
@@ -100,7 +101,7 @@ class ProjectionRetirementReceipt(BaseModel):
 
     receipt_id: UUID = Field(default_factory=uuid4)
     record_id: UUID
-    namespace: str = Field(min_length=1, max_length=255)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     projection_name: str = Field(min_length=1, max_length=128)
     # The exact provider copy that was withdrawn. None only on receipts
     # written before target identity existed (ADR-084).
@@ -165,7 +166,7 @@ class LegacyProjectionReleaseReceipt(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     receipt_id: UUID = Field(default_factory=uuid4)
-    namespace: str = Field(min_length=1, max_length=255)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     projection_name: str = Field(min_length=1, max_length=128)
     applied: bool = False
     released_record_ids: tuple[UUID, ...] = ()
@@ -174,7 +175,7 @@ class LegacyProjectionReleaseReceipt(BaseModel):
     authorization: AuthorizationReceipt
     store_destruction_reference: str = Field(min_length=1, max_length=400)
     reason: str = Field(min_length=1, max_length=2_000)
-    actor: str = Field(min_length=1, max_length=400)
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     created_at: datetime = Field(default_factory=utc_now)
     #: The graph cutover whose closed rollback window authorized this release
     #: (ADR-093). None only on receipts written before cutover receipts existed.
@@ -197,7 +198,7 @@ class GraphCutoverReceipt(BaseModel):
     receipt_id: UUID = Field(default_factory=uuid4)
     #: Receipts are scoped like the records they govern: tenant and namespace.
     tenant_id: str = Field(min_length=1, max_length=255)
-    namespace: str = Field(min_length=1, max_length=255)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     projection_name: str = Field(min_length=1, max_length=128)
     applied: bool = False
     previous_binding: str = Field(min_length=1, max_length=400)
@@ -215,7 +216,7 @@ class GraphCutoverReceipt(BaseModel):
     ready: bool
     authorization: AuthorizationReceipt
     reason: str = Field(min_length=1, max_length=2_000)
-    actor: str = Field(min_length=1, max_length=400)
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -231,7 +232,7 @@ class ProjectionRebuildReceipt(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     receipt_id: UUID = Field(default_factory=uuid4)
-    namespace: str = Field(min_length=1, max_length=255)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     projection_name: str = Field(min_length=1, max_length=128)
     applied: bool = False
     considered_record_count: int = Field(default=0, ge=0)
@@ -248,5 +249,5 @@ class ProjectionRebuildReceipt(BaseModel):
     queued_by_target: dict[str, tuple[UUID, ...]] = Field(default_factory=dict)
     authorization: AuthorizationReceipt
     reason: str = Field(min_length=1, max_length=2_000)
-    actor: str = Field(min_length=1, max_length=400)
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     created_at: datetime = Field(default_factory=utc_now)

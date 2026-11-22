@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .enums import ConfidenceMethod, EvidenceKind, MemoryClass
 from .evidence import Confidence, EvidenceRef, Provenance
+from .limits import NAMESPACE_MAX_LENGTH, require_namespace, require_namespaces
 from .memory import MemoryAssertion
 from .privacy import ConsentGrant
 from .temporal import require_utc, utc_now
@@ -28,7 +29,7 @@ from .temporal import require_utc, utc_now
 class MemoryWriteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    namespace: str = Field(min_length=1, max_length=300)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     memory_class: MemoryClass = MemoryClass.OBSERVATION
     content: str = Field(min_length=1, max_length=64_000)
     assertion: MemoryAssertion | None = None
@@ -45,11 +46,18 @@ class MemoryWriteRequest(BaseModel):
     # "this is a new operation": identical content submitted twice without a
     # key is admitted twice, and semantic duplication is resolved later by
     # scheduled maintenance rather than at admission (ADR-071).
-    idempotency_key: str | None = Field(default=None, max_length=300)
+    # An empty key is no operation identity at all, so it is refused rather
+    # than persisted as one (L1-002).
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
     supersedes: tuple[UUID, ...] = ()
     references: tuple[UUID, ...] = ()
     consent: ConsentGrant | None = None
     dry_run: bool = False
+
+    @field_validator("namespace")
+    @classmethod
+    def literal_namespace(cls, value: str) -> str:
+        return require_namespace(value)
 
     @field_validator("valid_from", "valid_to", "source_observed_at")
     @classmethod
@@ -100,6 +108,11 @@ class MemorySearchRequest(BaseModel):
     @classmethod
     def require_utc_coordinates(cls, value: datetime | None) -> datetime | None:
         return require_utc(value)
+
+    @field_validator("namespaces")
+    @classmethod
+    def literal_namespaces(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return require_namespaces(value)
 
     @field_validator("tags")
     @classmethod
@@ -169,6 +182,11 @@ class HydrationRequest(BaseModel):
     max_records: int = Field(default=40, ge=1, le=200)
     tags: tuple[str, ...] = ()
 
+    @field_validator("namespaces")
+    @classmethod
+    def literal_namespaces(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return require_namespaces(value)
+
     @field_validator("tags")
     @classmethod
     def normalize_tags(cls, value: tuple[str, ...]) -> tuple[str, ...]:
@@ -198,9 +216,14 @@ class PromotionRequest(BaseModel):
 class PhaseLockRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    namespace: str = Field(min_length=1, max_length=300)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     task_signature: str = Field(min_length=8, max_length=128)
     ttl_seconds: int = Field(default=1_800, ge=60, le=86_400)
+
+    @field_validator("namespace")
+    @classmethod
+    def literal_namespace(cls, value: str) -> str:
+        return require_namespace(value)
 
 
 class DeletionRequest(BaseModel):
@@ -215,7 +238,7 @@ class DeletionRequest(BaseModel):
 class CloseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    namespace: str = Field(min_length=1, max_length=300)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     summary: str = Field(min_length=1, max_length=8_000)
     session_id: str | None = Field(default=None, max_length=200)
     capsule_digest: str | None = Field(default=None, max_length=128)
@@ -224,3 +247,8 @@ class CloseRequest(BaseModel):
     # second logical close (ADR-082). Absent, every call is a distinct close.
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
     dry_run: bool = False
+
+    @field_validator("namespace")
+    @classmethod
+    def literal_namespace(cls, value: str) -> str:
+        return require_namespace(value)

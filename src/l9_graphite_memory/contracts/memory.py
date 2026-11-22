@@ -22,6 +22,7 @@ from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION
 
 from .enums import MemoryClass, MemoryState
 from .evidence import Confidence, EvidenceRef, Provenance
+from .limits import AUDIT_SUBJECT_MAX_LENGTH, NAMESPACE_MAX_LENGTH
 from .privacy import ConsentGrant
 from .temporal import TemporalCoordinates, coerce_utc, utc_now
 
@@ -48,7 +49,7 @@ class MemoryRecord(BaseModel):
     record_id: UUID = Field(default_factory=uuid4)
     schema_version: str = MEMORY_SCHEMA_VERSION
     tenant_id: str = Field(min_length=1, max_length=200)
-    namespace: str = Field(min_length=1, max_length=300)
+    namespace: str = Field(min_length=1, max_length=NAMESPACE_MAX_LENGTH)
     memory_class: MemoryClass
     content: str = Field(min_length=1, max_length=64_000)
     assertion: MemoryAssertion | None = None
@@ -66,7 +67,8 @@ class MemoryRecord(BaseModel):
     references: tuple[UUID, ...] = ()
     consent: ConsentGrant | None = None
     conflicts_with: tuple[UUID, ...] = ()
-    created_by: str = Field(min_length=1, max_length=300)
+    # Holds ``MemoryPrincipal.audit_subject`` (L1-03).
+    created_by: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     created_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("tags")
@@ -92,7 +94,8 @@ class MemoryStatusEvent(BaseModel):
     previous_state: MemoryState | None = None
     new_state: MemoryState
     reason: str = Field(min_length=1, max_length=2_000)
-    actor: str = Field(min_length=1, max_length=300)
+    # Holds ``MemoryPrincipal.audit_subject`` (L1-03).
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     occurred_at: datetime = Field(default_factory=utc_now)
     receipt_id: UUID | None = None
 
