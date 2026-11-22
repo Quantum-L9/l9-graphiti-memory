@@ -10,9 +10,12 @@
 
 """Bind projection-derived graph observations back to canonical memory (ADR-087).
 
-A Graphiti episode UUID is the canonical ``record_id`` (ADR-085), so the
-episodes that support an entity, edge, path, or score are candidate canonical
-records. Each candidate is re-read from ``RecordStore`` and admitted only when
+An episode's canonical support id is the ``record_id`` its canonical name
+``memory:<record_id>`` carries (ADR-091); only an episode created under the
+legacy ``uuid = record_id`` convention (ADR-085, superseded) is identified by
+its provider uuid. The graph adapter performs that mapping, so the support ids
+of an entity, edge, path, or score are candidate canonical records. Each
+candidate is re-read from ``RecordStore`` and admitted only when
 tenant, authorized namespace, lifecycle state, valid time, and transaction
 time all agree with the request (GI-025). An observation with no admitted
 support is an ``unsupported_projection_observation`` and is excluded from the
