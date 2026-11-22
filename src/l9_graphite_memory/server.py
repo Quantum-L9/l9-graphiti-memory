@@ -116,7 +116,11 @@ class MCPServer:
             raise ValueError("an MCP transport must support at least one protocol version")
         self.runtime = runtime
         self.protocol_versions = protocol_versions
-        self.tools = MCPToolApplication(runtime.service, runtime.graph_service)
+        self.tools = MCPToolApplication(
+            runtime.service,
+            runtime.graph_service,
+            distill_ingest_root=runtime.settings.distill_ingest_root,
+        )
 
     def negotiate(self, requested: Any) -> str:
         """The revision answered for a requested one (MCP lifecycle negotiation)."""
