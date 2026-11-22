@@ -228,10 +228,10 @@ def _dry_run_receipt(receipt: WriteReceipt) -> WriteReceipt:
 
 
 #: Carried by the reason of a write refused because it supersedes records
-#: without a MAINTAIN grant on the namespace (ADR-075).
+#: without a MAINTAIN grant on the namespace (ADR-007).
 SUPERSEDE_REQUIRES_MAINTAIN = (
     "a write that supersedes records retires them, which requires a MAINTAIN grant "
-    "on the namespace (ADR-075)"
+    "on the namespace (ADR-007)"
 )
 
 #: Carried by a denial receipt that the denial audit budget did not persist.
@@ -409,7 +409,7 @@ class MemoryService:
         the ACTIVE -> SUPERSEDED transition, which requires MAINTAIN
         (``_LIFECYCLE_TRANSITIONS``, ADR-075). So a non-empty ``supersedes``
         additionally requires MAINTAIN on the namespace, whatever the admitting
-        grant; without it the write is refused as unauthorized (F06, ADR-075).
+        grant; without it the write is refused as unauthorized (F06, ADR-007).
         """
 
         authorization = self.namespace_policy.evaluate(principal, action, request.namespace)

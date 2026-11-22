@@ -12,9 +12,8 @@
 
 Each case reproduces a defect observed at 16491ab on the real stores (in-memory,
 SQLite and, when ``L9_MEMORY_TEST_POSTGRES_DSN`` is set, PostgreSQL) and pins the
-decided contract recorded in the 2026-11-22 amendments to ADR-075 (F06) and
-ADR-007 (the rest). Nothing below mocks the behaviour under
-test: the F12 lookup probe wraps the real store and delegates every call.
+decided contract recorded in the 2026-11-22 amendments to ADR-007. Nothing
+below mocks the behaviour under test: the F12 lookup probe wraps the real store and delegates every call.
 """
 
 from __future__ import annotations

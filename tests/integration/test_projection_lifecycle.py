@@ -70,7 +70,7 @@ class LifecycleProjection:
 
 
 def _maintainer(principal):
-    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-075)."""
+    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-007)."""
 
     return principal.model_copy(update={"maintain_namespaces": ("repo-a",)})
 
