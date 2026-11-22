@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .limits import AUDIT_SUBJECT_MAX_LENGTH, NAMESPACE_MAX_LENGTH
+from .identity import AUDIT_SUBJECT_MAX_LENGTH, NAMESPACE_MAX_LENGTH
 from .receipts import AuthorizationReceipt
 from .temporal import utc_now
 

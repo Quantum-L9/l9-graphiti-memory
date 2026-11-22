@@ -109,7 +109,8 @@ Four bounds disagreed with each other:
 
 #### One constant per bound
 
-`contracts/limits.py` holds the shared bounds:
+`contracts/identity.py` holds the shared bounds (kept in an existing module so
+the production-module count is unchanged):
 
 - `NAMESPACE_MAX_LENGTH = 300` bounds every contract in this lane's paths that
   carries a namespace. 300 is the value every persisted namespace already
@@ -164,7 +165,7 @@ is a separate decision.
 
 #### Exact wiring path
 
-`contracts/limits.py` → `contracts/requests.py` (field bounds and namespace
+`contracts/identity.py` (shared bounds) → `contracts/requests.py` (field bounds and namespace
 validators), `contracts/memory.py`, `contracts/projection.py`,
 `contracts/identity.py` (field bounds); `authz/policy.py`
 (`NamespacePolicy._matches` documentation). The service, CLI, MCP and SDK

@@ -22,7 +22,7 @@ from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION
 
 from .enums import MemoryClass, MemoryState
 from .evidence import Confidence, EvidenceRef, Provenance
-from .limits import AUDIT_SUBJECT_MAX_LENGTH, NAMESPACE_MAX_LENGTH
+from .identity import AUDIT_SUBJECT_MAX_LENGTH, NAMESPACE_MAX_LENGTH
 from .privacy import ConsentGrant
 from .temporal import TemporalCoordinates, coerce_utc, utc_now
 

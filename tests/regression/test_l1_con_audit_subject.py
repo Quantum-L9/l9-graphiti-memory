@@ -23,7 +23,7 @@ from l9_graphite_memory.contracts import (
 from l9_graphite_memory.contracts.enums import MemoryState
 from l9_graphite_memory.services import MemoryService
 
-#: ``contracts.limits.AUDIT_SUBJECT_MAX_LENGTH``: 200 + 1 + 200.
+#: ``contracts.identity.AUDIT_SUBJECT_MAX_LENGTH``: 200 + 1 + 200.
 AUDIT_SUBJECT_MAX_LENGTH = 401
 
 # (tenant length, principal length) -> audit_subject length
@@ -41,7 +41,7 @@ def _principal(tenant_len: int, principal_len: int) -> MemoryPrincipal:
 
 
 def test_bound_is_the_longest_subject_a_principal_produces() -> None:
-    from l9_graphite_memory.contracts import limits
+    from l9_graphite_memory.contracts import identity as limits
 
     assert limits.AUDIT_SUBJECT_MAX_LENGTH == AUDIT_SUBJECT_MAX_LENGTH
     assert len(_principal(200, 200).audit_subject) == AUDIT_SUBJECT_MAX_LENGTH

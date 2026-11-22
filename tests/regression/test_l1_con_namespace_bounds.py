@@ -20,7 +20,7 @@ from l9_graphite_memory.contracts import (
 )
 from l9_graphite_memory.contracts.enums import MemoryClass
 
-#: The one namespace bound (``contracts.limits.NAMESPACE_MAX_LENGTH``).
+#: The one namespace bound (``contracts.identity.NAMESPACE_MAX_LENGTH``).
 NAMESPACE_MAX_LENGTH = 300
 
 NAMESPACED_MODELS: tuple[type[BaseModel], ...] = (
@@ -43,7 +43,7 @@ def _bound(model: type[BaseModel]) -> int:
 
 
 def test_every_namespaced_contract_shares_one_bound() -> None:
-    from l9_graphite_memory.contracts import limits
+    from l9_graphite_memory.contracts import identity as limits
 
     assert limits.NAMESPACE_MAX_LENGTH == NAMESPACE_MAX_LENGTH
     assert {model.__name__: _bound(model) for model in NAMESPACED_MODELS} == {

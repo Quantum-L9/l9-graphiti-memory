@@ -60,7 +60,7 @@ class NamespacePolicy:
         * ``?`` matches one character, and ``[...]`` a character class.
 
         The namespace side is a literal: the request contracts refuse ``*?[]``
-        in a namespace (``contracts.limits.require_namespace``), so a request
+        in a namespace (``contracts.identity.require_namespace``), so a request
         cannot name a namespace that reads as a pattern.
         """
 

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .enums import ConfidenceMethod, EvidenceKind, MemoryClass
 from .evidence import Confidence, EvidenceRef, Provenance
-from .limits import NAMESPACE_MAX_LENGTH, require_namespace, require_namespaces
+from .identity import NAMESPACE_MAX_LENGTH, require_namespace, require_namespaces
 from .memory import MemoryAssertion
 from .privacy import ConsentGrant
 from .temporal import require_utc, utc_now
