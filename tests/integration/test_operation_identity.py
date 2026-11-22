@@ -97,7 +97,10 @@ def test_default_operation_identity_is_not_derived_from_content(service, princip
 
     assert receipt.normalized_digest not in receipt.idempotency_key
     assert receipt.original_digest not in receipt.idempotency_key
-    assert receipt.idempotency_key.startswith("operation:repo-a:")
+    # Opaque and bounded: the store scopes keys by tenant and namespace, so the
+    # key carries neither the namespace nor the content (L1-001, ADR-109).
+    assert receipt.idempotency_key.startswith("operation:")
+    assert "repo-a" not in receipt.idempotency_key
 
 
 def test_semantic_digest_survives_as_a_maintenance_candidate_signal(service, principal) -> None:

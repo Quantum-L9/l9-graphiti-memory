@@ -335,6 +335,12 @@ def test_namespace_local_requires_namespace() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _maintainer(principal):
+    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-109)."""
+
+    return principal.model_copy(update={"maintain_namespaces": ("repo-a",)})
+
+
 def _refined_candidate(prior_record_id: str) -> dict[str, Any]:
     refined = continuation_candidate()
     refined["candidate_id"] = "cursor-continuation:session-42:refined01"
@@ -354,7 +360,9 @@ def test_refined_continuation_supersedes_the_prior_record(memory_service, princi
     service = GeneratedDataService(memory_service)
     first = service.ingest_governed_candidate(principal, continuation_candidate())
     assert first.status is MemoryCandidateIngestionStatus.ADMITTED
-    second = service.ingest_governed_candidate(principal, _refined_candidate(str(first.record_id)))
+    second = service.ingest_governed_candidate(
+        _maintainer(principal), _refined_candidate(str(first.record_id))
+    )
     assert second.status is MemoryCandidateIngestionStatus.ADMITTED
     assert second.record_id != first.record_id
     assert second.superseded_record_ids == [first.record_id]
@@ -385,7 +393,9 @@ def test_refused_supersession_rejects_the_refinement_and_keeps_the_prior_active(
 
     service = GeneratedDataService(memory_service)
     first = service.ingest_governed_candidate(principal, continuation_candidate())
-    refused = service.ingest_governed_candidate(principal, _refined_candidate(str(uuid4())))
+    refused = service.ingest_governed_candidate(
+        _maintainer(principal), _refined_candidate(str(uuid4()))
+    )
     assert refused.status is MemoryCandidateIngestionStatus.REJECTED
     assert refused.record_id is None and refused.storage_committed is False
     assert refused.reason and refused.reason.startswith("supersession refused")

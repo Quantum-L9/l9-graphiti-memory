@@ -130,6 +130,12 @@ class Clock:
         self.current += timedelta(seconds=seconds)
 
 
+def _maintainer(principal):
+    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-109)."""
+
+    return principal.model_copy(update={"maintain_namespaces": ("repo-a",)})
+
+
 def compile_facts(
     *,
     graphiti_mode: str = "active",
@@ -416,7 +422,9 @@ def test_graphiti_failure_does_not_settle_zep_falsely(harness, principal, graphi
 def test_supersession_retires_every_persisted_target(harness, principal, graphiti, zep) -> None:
     original = _write(harness, principal, "original fact")
     harness.run()
-    replacement = _write(harness, principal, "replacement fact", supersedes=(original.record_id,))
+    replacement = _write(
+        harness, _maintainer(principal), "replacement fact", supersedes=(original.record_id,)
+    )
 
     harness.run()
 
