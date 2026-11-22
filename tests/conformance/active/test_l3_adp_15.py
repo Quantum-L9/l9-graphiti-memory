@@ -26,6 +26,7 @@ from l9_graphite_memory.active.errors import (
     LeaseExpiredError,
     LeaseMismatchError,
 )
+from l9_graphite_memory.active.lifecycle import LifecycleTransitionError
 from l9_graphite_memory.active.models import AgentScope
 
 
@@ -33,6 +34,7 @@ from l9_graphite_memory.active.models import AgentScope
     "error",
     [
         DeploymentIdentityError,
+        LifecycleTransitionError,
         CredentialResolutionError,
         AmbiguousCredentialSourceError,
         InvalidCursorError,

@@ -20,8 +20,10 @@ from __future__ import annotations
 
 from enum import Enum
 
+from l9_graphite_memory.active.errors import ActiveMemoryError
 
-class LifecycleTransitionError(ValueError):
+
+class LifecycleTransitionError(ActiveMemoryError, ValueError):
     """Raised when an illegal state transition is attempted."""
 
 
