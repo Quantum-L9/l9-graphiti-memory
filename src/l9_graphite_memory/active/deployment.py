@@ -25,12 +25,17 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 
+from l9_graphite_memory.active.errors import ActiveMemoryError
+
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z0-9._:-]{1,128}$")
 _HASH_ALGORITHM_VERSION = "v1"
 
 
-class DeploymentIdentityError(ValueError):
-    """Raised when a deployment identifier or environment is invalid."""
+class DeploymentIdentityError(ActiveMemoryError, ValueError):
+    """Raised when a deployment identifier or environment is invalid.
+
+    `ValueError` stays a base so existing handlers keep catching it.
+    """
 
 
 class DeploymentEnvironment(str, Enum):
