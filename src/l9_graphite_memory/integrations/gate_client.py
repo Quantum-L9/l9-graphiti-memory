@@ -97,16 +97,17 @@ def _sdk_transport_errors() -> tuple[type[BaseException], ...]:
                 httpx.RequestError,
             )
         )
-    try:
-        sdk = import_module("constellation_node_sdk")
-    except ImportError:
-        sdk = None
-    if sdk is not None:
-        for name in ("TransportError", "GateClientError"):
-            klass = getattr(sdk, name, None)
-            if isinstance(klass, type) and issubclass(klass, BaseException):
-                types.append(klass)
     return tuple(types)
+
+
+def _is_mappable(exc: Exception) -> bool:
+    """True for every failure ``_raise_mapped`` owns, SDK families included.
+
+    The SDK families are recognized by name and module, so the mapping holds
+    whether or not the SDK is importable in this process.
+    """
+
+    return isinstance(exc, _sdk_transport_errors()) or _is_sdk_error(exc)
 
 
 def _raised_before_send(exc: BaseException) -> bool:
@@ -354,7 +355,9 @@ class CanonicalGateClient:
             )
         try:
             response = await self._client.send_to_gate(raw)
-        except _sdk_transport_errors() as exc:
+        except Exception as exc:
+            if not _is_mappable(exc):
+                raise
             _raise_mapped(exc)
         if not isinstance(response, self._packet_type):
             raise GateMalformedReceiptError(
@@ -368,7 +371,9 @@ class CanonicalGateClient:
     async def ahealth(self) -> dict[str, Any]:
         try:
             body = await self._client.health()
-        except _sdk_transport_errors() as exc:
+        except Exception as exc:
+            if not _is_mappable(exc):
+                raise
             try:
                 _raise_mapped(exc)
             except GateTimeoutError:
