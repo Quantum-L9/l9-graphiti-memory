@@ -206,11 +206,17 @@ therefore retire records (reproduced at `16491ab` on in-memory and SQLite).
   rejected: it contradicts the operator decision and the lifecycle table,
   which grants retirement by authority, not authorship.
 
-Consequence: a hook principal (ADR-108) can hold no MAINTAIN grant, so a
-hook-lane governed candidate that supersedes is refused; that flow is with the
-decision owner and is not decided here. Existing tests that superseded with the
-WRITE-only fixture principal encoded the old contract and now use a MAINTAIN
-principal.
+- The rule has no exception, for hook principals included (operator decision
+  2026-11-22). A hook principal (ADR-108) can hold no MAINTAIN grant, so it can
+  never supersede: the sessionEnd Phase B refinement that names the Phase A
+  continuation in `supersedes` is rejected by design, and governed ingestion
+  reports it as a REJECTED result with `storage_committed=False` while the
+  Phase A record stays ACTIVE. Continuation capsules written by hooks therefore
+  accumulate rather than replace one another; retiring superseded capsules is
+  maintenance work under MAINTAIN.
+
+Existing tests that superseded with the WRITE-only fixture principal encoded
+the old contract and now use a MAINTAIN principal.
 
 Validation: the F06 cases in
 `tests/regression/test_l1_svc_admission_findings.py` fail at `16491ab` and

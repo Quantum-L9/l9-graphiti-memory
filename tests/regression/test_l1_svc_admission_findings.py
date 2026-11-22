@@ -38,10 +38,21 @@ from l9_graphite_memory.contracts import (
     Provenance,
     WriteStatus,
 )
+from l9_graphite_memory.contracts.generated_data import MemoryCandidateIngestionStatus
+from l9_graphite_memory.contracts.identity import (
+    HOOK_AUTH_METHOD,
+    HOOK_PRINCIPAL_TYPE,
+    HookEnvelope,
+)
 from l9_graphite_memory.errors import AdmissionError
 from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.generated_data import GeneratedDataService
 from l9_graphite_memory.services.memory_service import DRY_RUN_WARNING
 from tests.conftest import STORE_BACKENDS, make_store
+from tests.unit.test_control_plane_transport_parity import (
+    _refined_candidate,
+    continuation_candidate,
+)
 
 #: The default denial audit budget the ADR-007 amendment records: ten persisted denial
 #: receipts per (tenant, principal) per sixty-second window. Spelled as
@@ -87,6 +98,25 @@ def _principal(namespace: str = "repo-a", *, maintain: bool = False) -> MemoryPr
         read_namespaces=(namespace,),
         write_namespaces=(namespace,),
         maintain_namespaces=(namespace,) if maintain else (),
+    )
+
+
+def _hook() -> MemoryPrincipal:
+    """A hook principal (ADR-108): it can never hold MAINTAIN."""
+
+    return MemoryPrincipal(
+        principal_id="hook-client",
+        tenant_id="tenant-a",
+        read_namespaces=("repo-a",),
+        write_namespaces=("repo-a",),
+        auth_method=HOOK_AUTH_METHOD,
+        principal_type=HOOK_PRINCIPAL_TYPE,
+        hook_envelope=HookEnvelope(
+            surface="claude-code",
+            operations=("write", "ingest_candidate"),
+            max_records=100,
+            max_bytes=1_000_000,
+        ),
     )
 
 
@@ -190,6 +220,39 @@ def test_maintainer_retires_records_on_write(service, store) -> None:
     assert "supersedes authorized by MAINTAIN grant" in receipt.authorization.reasons
     prior = store.get_record(first.record_id)
     assert prior is not None and prior.state is MemoryState.SUPERSEDED
+
+
+def test_hook_principal_cannot_supersede(service, store) -> None:
+    """Operator decision 2026-11-22: no exception for the hook principal."""
+
+    hook = _hook()
+    first = service.write(hook, _request("phase A"))
+    assert first.status is WriteStatus.ADMITTED
+
+    receipt = service.write(hook, _request("phase B", supersedes=(first.record_id,)))
+
+    assert receipt.status is WriteStatus.REJECTED
+    assert receipt.authorization.action is AuthorizationAction.MAINTAIN
+    prior = store.get_record(first.record_id)
+    assert prior is not None and prior.state is MemoryState.ACTIVE
+
+
+def test_hook_continuation_refinement_is_rejected_explicitly(service, store) -> None:
+    """The sessionEnd Phase B refinement is refused with a readable result."""
+
+    ingest = GeneratedDataService(service)
+    hook = _hook()
+    first = ingest.ingest_governed_candidate(hook, continuation_candidate())
+    assert first.status is MemoryCandidateIngestionStatus.ADMITTED
+
+    refined = ingest.ingest_governed_candidate(hook, _refined_candidate(str(first.record_id)))
+
+    assert refined.status is MemoryCandidateIngestionStatus.REJECTED
+    assert refined.storage_committed is False
+    assert refined.superseded_record_ids == []
+    prior = store.get_record(first.record_id)
+    assert prior is not None and prior.state is MemoryState.ACTIVE
+    assert _records(store) == 1
 
 
 # -- L1-001: the minted operation key is bounded -----------------------------
