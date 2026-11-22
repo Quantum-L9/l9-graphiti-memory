@@ -71,7 +71,8 @@ def _team_star() -> MemoryPrincipal:
     ("namespace", "allowed"),
     [
         ("team-a", True),
-        # Documented reach: ``*`` crosses every separator (ADR-109).
+        # Documented reach (ADR-006 amendment 2026-11-22): ``*`` crosses
+        # every separator.
         ("team-a/secret", True),
         ("team-a:other", True),
         ("team-", True),

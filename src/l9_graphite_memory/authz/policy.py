@@ -8,7 +8,11 @@
 #   version: 2.2.0
 #   updated: 2026-07-22
 
-"""Namespace policy with exact and glob-based grants.\n\nGrant patterns follow ``fnmatchcase`` with no separator awareness; see\n:meth:`NamespacePolicy._matches` and ADR-109.\n"""
+"""Namespace policy with exact and glob-based grants.
+
+Grant patterns follow ``fnmatchcase`` with no separator awareness; see
+:meth:`NamespacePolicy._matches` and the ADR-006 amendment of 2026-11-22.
+"""
 
 from __future__ import annotations
 
@@ -42,7 +46,9 @@ class NamespacePolicy:
 
     @staticmethod
     def _matches(namespace: str, patterns: tuple[str, ...]) -> bool:
-        """Whether *namespace* matches any grant pattern (ADR-109).
+        """Whether *namespace* matches any grant pattern.
+
+        Semantics recorded in the ADR-006 amendment of 2026-11-22.
 
         Grant glob semantics, exactly as ``fnmatch.fnmatchcase`` defines them:
 

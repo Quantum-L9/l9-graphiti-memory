@@ -8,7 +8,9 @@
 #   version: 3.1.0
 #   updated: 2026-11-22
 
-"""Shared contract bounds and the namespace grammar (ADR-109).
+"""Shared contract bounds and the namespace grammar.
+
+Recorded in the ADR-006 amendment of 2026-11-22.
 
 One constant per bound, so a producer and its consumers cannot drift apart:
 
