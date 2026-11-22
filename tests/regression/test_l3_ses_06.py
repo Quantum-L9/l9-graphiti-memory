@@ -32,7 +32,12 @@ def _clock() -> datetime:
 
 
 class _GatedRegisterStore(InMemoryActiveStore):
-    """Commits a registration, then waits on a gate before returning it."""
+    """Commits a registration, then waits on a gate before returning it.
+
+    Both registration paths are gated: the base client registers through
+    ``register`` and the fixed client through the store-minted
+    ``register_lease`` (SES-01).
+    """
 
     def __init__(self) -> None:
         super().__init__(_DEPLOYMENT, clock=_clock)
@@ -44,6 +49,12 @@ class _GatedRegisterStore(InMemoryActiveStore):
         self.committed.set()
         await self.gate.wait()
         return presence
+
+    async def register_lease(self, identity: AgentIdentity, **kwargs: int):  # type: ignore[no-untyped-def]
+        grant = await super().register_lease(identity, **kwargs)  # type: ignore[misc]
+        self.committed.set()
+        await self.gate.wait()
+        return grant
 
 
 def _client(store: InMemoryActiveStore) -> ActiveAgentClient:
@@ -115,10 +126,12 @@ async def test_close_during_registration_reaches_closed_and_releases_the_lease()
     await store.committed.wait()
     assert session.state is ActiveAgentSessionState.REGISTERING
 
-    await session.close()
+    closing = asyncio.ensure_future(session.close())
+    await asyncio.sleep(0)
+    store.gate.set()
+    await closing
     assert session.state is ActiveAgentSessionState.CLOSED
 
-    store.gate.set()
     with pytest.raises(ActiveMemoryUnavailableError):
         await start
     assert session.state is ActiveAgentSessionState.CLOSED
@@ -136,6 +149,9 @@ async def test_a_cancelled_registration_the_store_committed_is_released_on_close
         await start
     assert await store.get_presence("agent-ses-06", session.instance_id) is not None
 
-    await session.close()
+    closing = asyncio.ensure_future(session.close())
+    await asyncio.sleep(0)
+    store.gate.set()
+    await closing
     assert session.state is ActiveAgentSessionState.CLOSED
     assert await store.get_presence("agent-ses-06", session.instance_id) is None

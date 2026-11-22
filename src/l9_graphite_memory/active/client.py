@@ -30,7 +30,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from enum import Enum
 
 from l9_graphite_memory.active.errors import (
@@ -52,6 +52,7 @@ from l9_graphite_memory.active.models import (
     AgentScope,
     AgentStatus,
     AgentSubscription,
+    LeaseGrant,
 )
 from l9_graphite_memory.active.ports import ActiveStore, AwarenessBus
 
@@ -374,11 +375,10 @@ class ActiveAgentSession:
         self._lifecycle = SessionLifecycle()
         self._instance_id = self._generate_instance_id()
         self._lease: AgentLease | None = None
-        # A lease handed to the store whose registration has not been
-        # confirmed back to this session. If the registration is cancelled or
-        # fails after the store committed it, close() still releases it
-        # (SES-06).
-        self._pending_lease: AgentLease | None = None
+        # A registration in flight at the store. It runs shielded, so a
+        # cancelled start() cannot drop a lease the store has already minted:
+        # close() awaits it and releases the lease it returned (SES-06).
+        self._pending_registration: asyncio.Future[LeaseGrant] | None = None
         self._last_context: ActiveContext | None = None
         self._signals: list[ActiveSessionSignal] = []
         self._signal_listeners: list[SignalListener] = []
@@ -492,7 +492,6 @@ class ActiveAgentSession:
         self._heartbeat_task = asyncio.ensure_future(self._heartbeat_loop())
 
     async def _register(self) -> None:
-        now = self._clock()
         identity = AgentIdentity(
             agent_id=self._agent_id,
             instance_id=self._instance_id,
@@ -502,34 +501,56 @@ class ActiveAgentSession:
             session_id=self._session_id,
             memory_group_ids=self._group_ids,
         )
-        lease = AgentLease(
-            lease_id=uuid.uuid4().hex,
-            agent_id=self._agent_id,
-            instance_id=self._instance_id,
-            issued_at=now,
-            expires_at=now + timedelta(seconds=self._runtime_config.lease_ttl_seconds),
-            heartbeat_interval_seconds=self._runtime_config.heartbeat_interval_seconds,
+        # The store mints the lease (ADR-067 amendment, ADP-01): its id and
+        # validity window come from the store, never from this client (SES-01).
+        pending = asyncio.ensure_future(
+            self._store.register_lease(
+                identity,
+                lease_ttl_seconds=self._runtime_config.lease_ttl_seconds,
+                heartbeat_interval_seconds=self._runtime_config.heartbeat_interval_seconds,
+            )
         )
-        stale_pending = self._pending_lease
-        if stale_pending is not None:
-            # An earlier registration attempt that never confirmed may still
-            # have committed; release it before issuing another (SES-06).
-            await self._release(stale_pending)
-        self._pending_lease = lease
-        presence = await self._store.register(identity, lease)
+        self._pending_registration = pending
+        try:
+            grant = await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            # The registration keeps running; close() collects and releases it.
+            raise
+        except BaseException:
+            self._pending_registration = None
+            raise
+        self._pending_registration = None
         if self._closed.is_set():
-            # close() ran while the store was registering: it could not see
-            # this lease yet, so release it here rather than leave a live
-            # presence behind a closed session (SES-06).
-            await self._release(lease)
-            self._pending_lease = None
+            # close() ran while the store was registering. Releasing is
+            # idempotent for the lease holder, so this is safe even when
+            # close() already collected the same registration (SES-06).
+            await self._release(grant.lease)
             raise ActiveMemoryUnavailableError(
                 f"session for agent_id={self._agent_id!r} closed during registration"
             )
-        self._lease = lease
-        self._pending_lease = None
+        self._lease = grant.lease
         self._heartbeat_failures = 0
-        await self._announce(AgentEventType.AGENT_REGISTERED, presence.presence_version)
+        await self._announce(AgentEventType.AGENT_REGISTERED, grant.presence.presence_version)
+
+    async def _collect_pending_registration(self) -> None:
+        """Release the lease of a registration still in flight at close()."""
+
+        pending, self._pending_registration = self._pending_registration, None
+        if pending is None:
+            return
+        try:
+            grant = await asyncio.wait_for(
+                asyncio.shield(pending), timeout=self._runtime_config.lease_ttl_seconds
+            )
+        except asyncio.TimeoutError:
+            # A registration that has not answered within one lease TTL is
+            # abandoned; any lease it minted lapses on its own.
+            pending.cancel()
+            return
+        except Exception as exc:  # noqa: BLE001 - nothing was registered to release
+            logger.debug("in-flight registration for %s ended with %s", self._agent_id, exc)
+            return
+        await self._release(grant.lease)
 
     async def _release(self, lease: AgentLease) -> bool:
         """Unregister ``lease`` best effort; True when the store accepted it."""
@@ -867,9 +888,7 @@ class ActiveAgentSession:
             ActiveAgentSessionState.FAILED,
         ):
             self._lifecycle.transition_to(ActiveAgentSessionState.DRAINING)
-        pending, self._pending_lease = self._pending_lease, None
-        if pending is not None:
-            await self._release(pending)
+        await self._collect_pending_registration()
         lease, self._lease = self._lease, None
         if lease is not None and await self._release(lease):
             await self._announce(
