@@ -22,7 +22,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class GateDispatchReceipt(BaseModel):
-    """Evidence returned by Gate after resolving and admitting one intent packet."""
+    """Evidence returned by Gate after resolving and admitting one intent packet.
+
+    Every field is read from Gate's response, never copied from the request
+    (ADR-060 amendment, 2026-11-22): ``packet_id`` is the response packet's
+    own id, ``correlation_id`` is the correlation Gate echoed, and
+    ``dispatched_packet_id`` is the request packet Gate names as the cause of
+    its response (``header.causation_id``) when Gate supplies one.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -34,6 +41,7 @@ class GateDispatchReceipt(BaseModel):
     status: str = Field(default="accepted", min_length=1, max_length=80)
     authorization: str | None = Field(default=None, max_length=200)
     correlation_id: str | None = Field(default=None, max_length=300)
+    dispatched_packet_id: str | None = Field(default=None, min_length=1, max_length=300)
 
 
 @runtime_checkable

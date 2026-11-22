@@ -97,6 +97,16 @@ def load_authoritative_transport() -> tuple[Any, Any, str]:
     return packet_type, create, installed
 
 
+def _routing_provenance_type() -> Any | None:
+    """Return the SDK's RoutingProvenance, or None when this SDK lacks it."""
+
+    try:
+        module = import_module("constellation_node_sdk")
+    except ImportError:
+        return None
+    return getattr(module, "RoutingProvenance", None)
+
+
 def _reject_forbidden_payload(payload: object) -> None:
     name = type(payload).__name__
     module = getattr(type(payload), "__module__", "")
@@ -119,12 +129,61 @@ def _intent_payload(intent: MemoryGateIntent) -> dict[str, Any]:
     }
 
 
+def _native_lineage(packet: Any) -> tuple[str, str | None, int]:
+    """Read ``(root_id, parent_id, generation)`` from the SDK's TransportLineage."""
+
+    lineage = getattr(packet, "lineage", None)
+    if lineage is None:
+        raise BoundaryAlignmentError("canonical packet carries no native lineage")
+    root_id = getattr(lineage, "root_id", None)
+    parent_id = getattr(lineage, "parent_id", None)
+    generation = getattr(lineage, "generation", None)
+    if root_id is None or not isinstance(generation, int) or generation < 0:
+        raise BoundaryAlignmentError("canonical packet native lineage is malformed")
+    return str(root_id), (str(parent_id) if parent_id is not None else None), generation
+
+
+def _checked_ancestry(packet: Any, ancestry: tuple[str, ...]) -> tuple[str, ...]:
+    """Prove an ancestry tuple against the packet's native lineage (GATE-04).
+
+    The tuple lists packet ids from the root to the direct parent. It must have
+    ``generation`` entries, start at the native ``root_id`` and end at the
+    native ``parent_id``; a root (generation 0) has no ancestry. An unwrapped
+    first-generation packet's ancestry is fully determined by its native
+    lineage, so it is derived rather than supplied.
+    """
+
+    root_id, parent_id, generation = _native_lineage(packet)
+    if generation == 0:
+        if ancestry or parent_id is not None:
+            raise BoundaryAlignmentError("root packet must have no lineage parent")
+        if root_id != str(packet.header.packet_id):
+            raise BoundaryAlignmentError("root packet native root_id is not its own packet_id")
+        return ()
+    if parent_id is None:
+        raise BoundaryAlignmentError("derived packet native lineage has no parent_id")
+    if not ancestry and generation == 1 and root_id == parent_id:
+        return (parent_id,)
+    if len(ancestry) != generation:
+        raise BoundaryAlignmentError("lineage length does not match native generation")
+    if ancestry[-1] != parent_id:
+        raise BoundaryAlignmentError("lineage does not end at the native parent_id")
+    if ancestry[0] != root_id:
+        raise BoundaryAlignmentError("lineage does not start at the native root_id")
+    return ancestry
+
+
 class CanonicalTransportPacket:
-    """Port adapter over an authoritative TransportPacket instance."""
+    """Port adapter over an authoritative TransportPacket instance.
+
+    ``lineage`` is checked against the SDK-native ``TransportLineage`` at
+    construction, so it is evidence about the packet rather than bookkeeping
+    the adapter vouches for itself.
+    """
 
     def __init__(self, packet: Any, *, lineage: tuple[str, ...] = ()) -> None:
         self._packet = packet
-        self._lineage = lineage
+        self._lineage = _checked_ancestry(packet, tuple(lineage))
 
     @property
     def packet_id(self) -> str:
@@ -133,6 +192,16 @@ class CanonicalTransportPacket:
     @property
     def trace_id(self) -> str:
         return str(self._packet.header.trace_id)
+
+    @property
+    def correlation_id(self) -> str | None:
+        value = self._packet.header.correlation_id
+        return str(value) if value is not None else None
+
+    @property
+    def idempotency_key(self) -> str | None:
+        value = self._packet.header.idempotency_key
+        return str(value) if value is not None else None
 
     @property
     def lineage(self) -> tuple[str, ...]:
@@ -172,6 +241,7 @@ class CanonicalTransportPacketFactory:
         packet_type, create, installed = load_authoritative_transport()
         self._packet_type = packet_type
         self._create = create
+        self._provenance_type = _routing_provenance_type()
         self.sdk_version = installed
 
     def create(self, *, payload: BaseModel, trace_id: str) -> TransportPacketPort:
@@ -185,9 +255,26 @@ class CanonicalTransportPacketFactory:
             "tenant": self._tenant,
             "trace_id": trace_id.strip(),
         }
+        # GATE-06: the request's idempotency key travels on the packet, so Gate
+        # and any retry de-duplicate by key. packet_id stays a fresh uuid4 per
+        # create (SDK), so it is never a de-duplication key.
+        idempotency_key = getattr(intent.request, "idempotency_key", None)
+        if idempotency_key is not None:
+            create_kwargs["idempotency_key"] = idempotency_key
         if self._local_node:
             create_kwargs["source_node"] = self._local_node
             create_kwargs["reply_to"] = self._local_node
+            # GATE-10: node-level routing provenance only; it is value-identical
+            # to the SDK default for a node origin, so Gate receives the same
+            # packet. RoutingProvenance has no principal slot: per-agent
+            # authority does not cross the boundary (ADR-026 amendment).
+            if self._provenance_type is not None:
+                create_kwargs["provenance"] = self._provenance_type(
+                    origin_kind="node",
+                    requested_action=intent.operation,
+                    resolved_by_gate=False,
+                    original_source_node=self._local_node,
+                )
         packet = self._create(**create_kwargs)
         if not isinstance(packet, self._packet_type):
             raise BoundaryAlignmentError(
