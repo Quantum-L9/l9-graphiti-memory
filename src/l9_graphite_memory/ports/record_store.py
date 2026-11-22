@@ -112,7 +112,24 @@ class RecordStore(Protocol):
         """
         ...
 
-    def get_record(self, record_id: UUID) -> MemoryRecord | None: ...
+    def get_record(self, record_id: UUID) -> MemoryRecord | None:
+        """Identity-only read: the record with this id, whatever its tenant.
+
+        Confinement is the caller's job. Code serving a principal reads
+        through :meth:`get_record_for_tenant` instead, so a record of another
+        tenant is indistinguishable from a missing one (F13). This primitive
+        remains for system processes that hold no tenant, such as the outbox
+        worker resolving an event's aggregate.
+        """
+        ...
+
+    def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
+        """The record with this id only if it belongs to ``tenant_id``.
+
+        The tenant is part of the store's own predicate, so a mismatch reads
+        as ``None`` and never returns another tenant's payload (F13).
+        """
+        ...
 
     def find_by_idempotency(
         self,

@@ -255,6 +255,10 @@ class InMemoryRecordStore:
     def get_record(self, record_id: UUID) -> MemoryRecord | None:
         return self.records.get(record_id)
 
+    def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
+        record = self.records.get(record_id)
+        return record if record is not None and record.tenant_id == tenant_id else None
+
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str
     ) -> MemoryRecord | None:

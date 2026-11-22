@@ -774,6 +774,17 @@ class SQLiteRecordStore:
         )
         return self._row_to_record(row) if row else None
 
+    def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
+        row = (
+            self._connection()
+            .execute(
+                "SELECT record_json FROM memory_records WHERE record_id = ? AND tenant_id = ?",
+                (str(record_id), tenant_id),
+            )
+            .fetchone()
+        )
+        return self._row_to_record(row) if row else None
+
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str
     ) -> MemoryRecord | None:

@@ -940,6 +940,15 @@ class PostgresRecordStore:
             row = cursor.fetchone()
         return self._row_to_record(row) if row else None
 
+    def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
+        with self._cursor() as cursor:
+            cursor.execute(
+                "SELECT record_json FROM memory_records WHERE record_id = %s AND tenant_id = %s",
+                (str(record_id), tenant_id),
+            )
+            row = cursor.fetchone()
+        return self._row_to_record(row) if row else None
+
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str
     ) -> MemoryRecord | None:
