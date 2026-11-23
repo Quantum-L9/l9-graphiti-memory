@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -87,6 +88,21 @@ def render(args, manifest):
     return prefix + " ".join(rules)
 
 
+def _confined(path: Path) -> Path:
+    """Resolve a command-line path and require it inside the invocation directory.
+
+    A caller, a person or an agent, cannot make this tool write a file outside
+    the directory it was started from: ``../`` and symlinks resolve first.
+    """
+
+    resolved = os.path.realpath(path)
+    base_dir = os.path.realpath(os.getcwd())
+    if resolved != base_dir and not resolved.startswith(base_dir + os.sep):
+        msg = f"path {os.fspath(path)!r} is outside the directory the tool was invoked from"
+        raise ValueError(msg)
+    return Path(resolved)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--username", required=True)
@@ -113,9 +129,14 @@ def main(argv=None):
     if a.check or not a.output:
         sys.stdout.write(text)
         return 0
-    a.output.parent.mkdir(parents=True, exist_ok=True)
-    a.output.write_text(text, encoding="utf-8")
-    a.output.chmod(0o600)
+    try:
+        output = _confined(a.output)
+    except ValueError as e:
+        sys.stderr.write("ERROR: " + str(e) + "\n")
+        return 1
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    output.chmod(0o600)
     return 0
 
 
