@@ -37,6 +37,7 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
 from phase6_integrity import (
+    confined,
     canonical,
     contained_path,
     key_fingerprint,
@@ -601,17 +602,17 @@ def evaluate(run_dir: Path, ledger_public_key, evidence_public_key) -> dict[str,
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    config = load_json(Path(args.config))
+    config = load_json(confined(args.config))
     config_errors = validate_config(config)
     if config_errors:
         print(json.dumps({"status": "FAIL", "errors": config_errors}, indent=2))
         return 2
-    ledger_private_key = load_private_key(Path(args.ledger_signing_key))
-    evidence_public_key = load_public_key(Path(args.trusted_evidence_public_key))
+    ledger_private_key = load_private_key(confined(args.ledger_signing_key))
+    evidence_public_key = load_public_key(confined(args.trusted_evidence_public_key))
     if public_key_pem(ledger_private_key.public_key()) == public_key_pem(evidence_public_key):
         raise ValueError("ledger and evidence authority keys must be distinct")
     run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-phase6h2"
-    run_dir = Path(args.run_root) / run_id
+    run_dir = confined(args.run_root) / run_id
     run_dir.mkdir(parents=True)
     (run_dir / "evidence/records").mkdir(parents=True)
     (run_dir / "evidence/artifacts").mkdir(parents=True)
@@ -647,15 +648,15 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 def cmd_add_evidence(args: argparse.Namespace) -> int:
-    run_dir = Path(args.run_dir)
-    ledger_private_key = ledger_private_key_for_run(run_dir, Path(args.ledger_signing_key))
+    run_dir = confined(args.run_dir)
+    ledger_private_key = ledger_private_key_for_run(run_dir, confined(args.ledger_signing_key))
     ledger_public_key = ledger_private_key.public_key()
     evidence_public_key = embedded_evidence_public_key(run_dir)
     ledger_errors, _ = verify_ledger(run_dir, ledger_public_key)
     if ledger_errors:
         print(json.dumps({"status": "FAIL", "errors": ledger_errors}, indent=2))
         return 2
-    source_file = Path(args.file)
+    source_file = confined(args.file)
     record = load_json(source_file)
     policy = load_policy()
     config = load_json(run_dir / "input.snapshot.json")
@@ -681,7 +682,7 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
     if destination.exists():
         print("evidence records are append-once; duplicate check_id rejected", file=sys.stderr)
         return 2
-    imported = import_artifacts(run_dir, Path(args.artifact_root), record)
+    imported = import_artifacts(run_dir, confined(args.artifact_root), record)
     destination.write_bytes(source_file.read_bytes())
     append_event(
         run_dir,
@@ -703,7 +704,7 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
 
 def cmd_add_evidence_batch(args: argparse.Namespace) -> int:
     result = 0
-    for item in sorted(Path(args.directory).glob("*.json")):
+    for item in sorted(confined(args.directory).glob("*.json")):
         try:
             candidate = load_json(item)
         except Exception:
@@ -723,8 +724,8 @@ def cmd_add_evidence_batch(args: argparse.Namespace) -> int:
 
 
 def cmd_derive(args: argparse.Namespace) -> int:
-    run_dir = Path(args.run_dir)
-    ledger_private_key = ledger_private_key_for_run(run_dir, Path(args.ledger_signing_key))
+    run_dir = confined(args.run_dir)
+    ledger_private_key = ledger_private_key_for_run(run_dir, confined(args.ledger_signing_key))
     output = evaluate(run_dir, ledger_private_key.public_key(), embedded_evidence_public_key(run_dir))
     dump_json(run_dir / "derived-decision.json", output)
     append_event(run_dir, "decision_derived", {"decision": output["decision"], "decision_digest": output["decision_digest"]}, ledger_private_key)
@@ -774,8 +775,8 @@ def render_report(decision: dict[str, Any]) -> str:
 
 
 def cmd_generate_report(args: argparse.Namespace) -> int:
-    run_dir = Path(args.run_dir)
-    ledger_private_key = ledger_private_key_for_run(run_dir, Path(args.ledger_signing_key))
+    run_dir = confined(args.run_dir)
+    ledger_private_key = ledger_private_key_for_run(run_dir, confined(args.ledger_signing_key))
     decision = evaluate(run_dir, ledger_private_key.public_key(), embedded_evidence_public_key(run_dir))
     dump_json(run_dir / "derived-decision.json", decision)
     report = run_dir / "GO_NO_GO_REPORT.md"
@@ -795,9 +796,9 @@ def cmd_generate_report(args: argparse.Namespace) -> int:
 
 
 def cmd_validate_evidence(args: argparse.Namespace) -> int:
-    run_dir = Path(args.run_dir)
+    run_dir = confined(args.run_dir)
     ledger_public_key, evidence_public_key = trusted_public_keys_for_run(
-        run_dir, Path(args.trusted_ledger_public_key), Path(args.trusted_evidence_public_key)
+        run_dir, confined(args.trusted_ledger_public_key), confined(args.trusted_evidence_public_key)
     )
     errors: list[str] = []
     decision = evaluate(run_dir, ledger_public_key, evidence_public_key)
@@ -847,8 +848,8 @@ def canary_variants(value: str) -> dict[str, bytes]:
 
 
 def cmd_scan_canary(args: argparse.Namespace) -> int:
-    root = Path(args.root).resolve()
-    output_root = Path(args.output_root).resolve()
+    root = confined(args.root).resolve()
+    output_root = confined(args.output_root).resolve()
     value = os.environ.get("PHASE6_CANARY_VALUE")
     if not value:
         print("PHASE6_CANARY_VALUE is required", file=sys.stderr)
