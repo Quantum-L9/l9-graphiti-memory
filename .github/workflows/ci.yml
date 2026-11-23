@@ -27,10 +27,10 @@
 #
 # Coverage (ADR-104 amendment, 2026-11-23): Core's required check judges the
 # test selection every pull-request and push job runs (l9-ci-core
-# tools/pr_expense_guard.py, make-v2) and blocks a whole-tree pytest there. On
-# `pull_request` and `push`, `validate` therefore collects coverage over a
-# literal, bounded path list with its own measured floor; the whole suite with
-# branch coverage runs in `validate` on `schedule` and `workflow_dispatch`.
+# tools/pr_expense_guard.py, make-v2) and blocks a whole-tree pytest there.
+# `validate` therefore collects coverage over a literal, bounded path list
+# with its own measured floor, and the nightly-lane job `coverage-full` runs
+# the whole suite with branch coverage on `schedule` and `workflow_dispatch`.
 name: CI
 on:
   push:
@@ -64,10 +64,8 @@ jobs:
         run: python3 tools/ci/nightly_head_gate.py --workflow ci.yml
 
   validate:
-    # PR lane, plus the nightly and dispatched whole-suite coverage run.
-    if: >-
-      github.event_name == 'pull_request' || github.event_name == 'push' ||
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # PR lane only.
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -160,22 +158,15 @@ jobs:
       # PostgreSQL and Redis still provisioned, so the store, ledger, outbox
       # and conformance matrices still run against the real backends. Measured
       # 2026-11-23: 44.09% branch coverage of l9_graphite_memory, so the floor
-      # is 44. Deployment, external-runtime and qualification tests run in the
-      # whole-suite step below and in scripts/validate_release.sh.
+      # is 44. Deployment, external-runtime and qualification tests run in
+      # scripts/validate_release.sh above and in the nightly `coverage-full`
+      # job, which collects the whole suite's coverage.
       - name: Collect coverage report (bounded PR selection)
-        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: >-
           PYTHONPATH=src pytest -q -p no:cacheprovider
           --cov=l9_graphite_memory --cov-branch --cov-fail-under=44
           --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
           tests/unit tests/regression tests/security tests/conformance tests/integration
-      - name: Collect coverage report (whole suite, nightly and dispatch)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: >-
-          PYTHONPATH=src pytest -q -p no:cacheprovider
-          --cov=l9_graphite_memory --cov-branch
-          --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
-          tests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -404,6 +395,67 @@ jobs:
   # PostgreSQL or Redis, so the suite that proves the composed chain, the
   # per-family readiness verdict and the Redis outage behavior gets the three
   # backends here and fails if any of its cases skips. Nightly lane.
+  # Nightly lane: the whole suite with branch coverage, against the same
+  # PostgreSQL and Redis services `validate` provisions. Core's PR test-expense
+  # judge keeps a whole-tree pytest out of the PR lane, so the full coverage
+  # report is collected here, once a night when main changed, and on dispatch.
+  coverage-full:
+    needs: nightly-gate
+    if: needs.nightly-gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: l9memtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      L9_MEMORY_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres dbname=l9memtest
+      L9_MEMORY_TEST_REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          python-version: '3.12'
+      - name: Sync locked environment
+        run: uv sync --frozen --no-install-project --no-build --extra dev --extra server --extra postgres --extra active --extra zep
+      # The event test is redundant at run time (this job runs only in the
+      # nightly lane) but states the lane statically, which is what Core's PR
+      # test-expense judge reads (as in l9-ci-sdk's ci.yml).
+      - name: Collect coverage report (whole suite)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: >-
+          PYTHONPATH=src .venv/bin/python -m pytest -q -p no:cacheprovider
+          --cov=l9_graphite_memory --cov-branch
+          --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+          tests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-full-py3.12
+          path: coverage.xml
+          if-no-files-found: error
+
   full-capability-live:
     needs: nightly-gate
     if: needs.nightly-gate.outputs.should_run == 'true'
