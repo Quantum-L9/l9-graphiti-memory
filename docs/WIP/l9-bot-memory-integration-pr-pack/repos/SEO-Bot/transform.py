@@ -8,11 +8,21 @@
 #   version: 2.2.0
 #   updated: 2026-07-22
 
+import os
 from pathlib import Path
 
 
+def confined(path: str) -> Path:
+    """Resolve *path* inside the checkout this transform runs in, or refuse it."""
+    resolved = os.path.realpath(path)
+    base_dir = os.path.realpath(os.getcwd())
+    if resolved != base_dir and not resolved.startswith(base_dir + os.sep):
+        raise SystemExit(f"{path!r} is outside the checkout the transform runs in")
+    return Path(resolved)
+
+
 def replace_once(path: str, old: str, new: str) -> None:
-    p = Path(path)
+    p = confined(path)
     text = p.read_text()
     if old not in text:
         raise SystemExit(f"Expected anchor not found in {path}: {old[:80]!r}")
@@ -58,7 +68,7 @@ replace_once(
 )
 
 # Document runtime configuration without requiring it in optional mode.
-env = Path('.env.example')
+env = confined('.env.example')
 if env.exists():
     text = env.read_text()
     block = """

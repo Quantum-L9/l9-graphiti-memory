@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.0
-#   updated: 2026-11-20
+#   version: 2.6.0
+#   updated: 2026-11-23
 
 # Two lanes, one workflow (ADR-093 and ADR-097 amendments, 2026-11-20):
 #
@@ -24,6 +24,13 @@
 #
 # Each live suite still fails on a skip. The expensive ones run once a night,
 # and only when main changed.
+#
+# Coverage (ADR-104 amendment, 2026-11-23): Core's required check judges the
+# test selection every pull-request and push job runs (l9-ci-core
+# tools/pr_expense_guard.py, make-v2) and blocks a whole-tree pytest there.
+# `validate` therefore collects coverage over a literal, bounded path list
+# with its own measured floor, and the nightly-lane job `coverage-full` runs
+# the whole suite with branch coverage on `schedule` and `workflow_dispatch`.
 name: CI
 on:
   push:
@@ -106,7 +113,7 @@ jobs:
       # SonarQube Cloud step below. Never echoed, never written to a file.
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           # Full history: SonarQube Cloud new-code detection and blame need it.
           fetch-depth: 0
@@ -130,7 +137,7 @@ jobs:
       # global law from the pinned semantic authority (release binding
       # authority.revision); nothing from it is copied into this repository.
       - name: Check out the bound semantic authority
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: Quantum-L9/.github
           ref: d4397e53f8f4c23458a80f87db9552463ad9e26f
@@ -141,21 +148,31 @@ jobs:
         env:
           L9_SEMANTIC_AUTHORITY_ROOT: build/semantic-authority
       # Release evidence (audit P2-03): a coverage report the release-analysis
-      # tooling can map to new code. Collected as a separate run against the
-      # full suite so the release-validation run that V-001 derives its suite
-      # proof from (ADR-101) is untouched; coverage.xml is uploaded next to the
+      # tooling can map to new code. Collected as a separate run so the
+      # release-validation run that V-001 derives its suite proof from
+      # (ADR-101) is untouched; coverage.xml is uploaded next to the
       # validation manifest.
-      - name: Collect coverage report
+      #
+      # Pull requests and pushes collect it over a literal, bounded path list
+      # (Core's PR test-expense judge rejects a whole-tree pytest here) with
+      # PostgreSQL and Redis still provisioned, so the store, ledger, outbox
+      # and conformance matrices still run against the real backends. Measured
+      # 2026-11-23: 44.09% branch coverage of l9_graphite_memory, so the floor
+      # is 44. Deployment, external-runtime and qualification tests run in
+      # scripts/validate_release.sh above and in the nightly `coverage-full`
+      # job, which collects the whole suite's coverage.
+      - name: Collect coverage report (bounded PR selection)
         run: >-
           PYTHONPATH=src pytest -q -p no:cacheprovider
-          --cov=l9_graphite_memory --cov-branch
+          --cov=l9_graphite_memory --cov-branch --cov-fail-under=44
           --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
-      - uses: actions/upload-artifact@v4
+          tests/unit tests/regression tests/security tests/conformance tests/integration
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: validation-py${{ matrix.python-version }}
           path: validation/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: coverage-py${{ matrix.python-version }}
@@ -218,7 +235,7 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           enable-cache: true
@@ -378,6 +395,67 @@ jobs:
   # PostgreSQL or Redis, so the suite that proves the composed chain, the
   # per-family readiness verdict and the Redis outage behavior gets the three
   # backends here and fails if any of its cases skips. Nightly lane.
+  # Nightly lane: the whole suite with branch coverage, against the same
+  # PostgreSQL and Redis services `validate` provisions. Core's PR test-expense
+  # judge keeps a whole-tree pytest out of the PR lane, so the full coverage
+  # report is collected here, once a night when main changed, and on dispatch.
+  coverage-full:
+    needs: nightly-gate
+    if: needs.nightly-gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: l9memtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      L9_MEMORY_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres dbname=l9memtest
+      L9_MEMORY_TEST_REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          python-version: '3.12'
+      - name: Sync locked environment
+        run: uv sync --frozen --no-install-project --no-build --extra dev --extra server --extra postgres --extra active --extra zep
+      # The event test is redundant at run time (this job runs only in the
+      # nightly lane) but states the lane statically, which is what Core's PR
+      # test-expense judge reads (as in l9-ci-sdk's ci.yml).
+      - name: Collect coverage report (whole suite)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: >-
+          PYTHONPATH=src .venv/bin/python -m pytest -q -p no:cacheprovider
+          --cov=l9_graphite_memory --cov-branch
+          --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+          tests
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: coverage-full-py3.12
+          path: coverage.xml
+          if-no-files-found: error
+
   full-capability-live:
     needs: nightly-gate
     if: needs.nightly-gate.outputs.should_run == 'true'

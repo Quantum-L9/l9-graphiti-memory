@@ -359,3 +359,39 @@ def test_build_backend_is_pinned_exactly() -> None:
     assert requirements and all(
         re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9A-Za-z.]*", r) for r in requirements
     )
+
+
+# --- archive member names that escape the archive root (Zip Slip) -------------
+
+
+def _sdist_with(member: tarfile.TarInfo, payload: bytes | None = None) -> bytes:
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+        tar.addfile(member, io.BytesIO(payload) if payload is not None else None)
+    return raw.getvalue()
+
+
+@pytest.mark.parametrize("name", ["../escape.py", "pkg-1.0/../../escape.py", "/etc/passwd"])
+def test_an_sdist_member_escaping_the_archive_root_is_refused(name: str) -> None:
+    member = tarfile.TarInfo(name)
+    member.size = 2
+    data = _sdist_with(member, b"x\n")
+    with pytest.raises(ra.ReproducibilityError, match="escapes the archive root"):
+        ra.canonical_sdist(data, 1784592000)
+
+
+def test_an_sdist_symlink_pointing_outside_the_archive_is_refused() -> None:
+    member = tarfile.TarInfo("pkg-1.0/link")
+    member.type = tarfile.SYMTYPE
+    member.linkname = "../../../etc/passwd"
+    with pytest.raises(ra.ReproducibilityError, match="points outside the archive root"):
+        ra.canonical_sdist(_sdist_with(member), 1784592000)
+
+
+def test_an_sdist_symlink_inside_the_archive_is_kept() -> None:
+    member = tarfile.TarInfo("pkg-1.0/docs/link")
+    member.type = tarfile.SYMTYPE
+    member.linkname = "../README.md"
+    canonical = ra.canonical_sdist(_sdist_with(member), 1784592000)
+    with tarfile.open(fileobj=io.BytesIO(canonical), mode="r:gz") as tar:
+        assert tar.getmember("pkg-1.0/docs/link").linkname == "../README.md"
