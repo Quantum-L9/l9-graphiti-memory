@@ -31,7 +31,7 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
-from phase6_integrity import sha256_file
+from phase6_integrity import confined, sha256_file
 
 ROOT = Path(__file__).resolve().parents[1]
 RECEIPT_KEYS = {"schema", "check_id", "repository", "run_id", "artifact_id", "captured_at", "details"}
@@ -108,9 +108,13 @@ def main() -> int:
     parser.add_argument("--receipt", required=True, type=Path)
     parser.add_argument("--output-root", required=True, type=Path)
     args = parser.parse_args()
-    config = load_object(args.config)
-    run = load_object(args.run_json)
-    receipt = load_object(args.receipt)
+    config_path = confined(args.config)
+    run_json_path = confined(args.run_json)
+    receipt_path = confined(args.receipt)
+    output_root = confined(args.output_root)
+    config = load_object(config_path)
+    run = load_object(run_json_path)
+    receipt = load_object(receipt_path)
     policy = yaml.safe_load((ROOT / "references/GO_NO_GO_POLICY.yaml").read_text(encoding="utf-8"))
     spec = policy.get("checks", {}).get(args.check_id)
     if not isinstance(spec, dict) or spec.get("producer_id") != "collect_workflow_evidence":
@@ -130,12 +134,12 @@ def main() -> int:
     if details.get("production_contact") is not False:
         raise ValueError("workflow receipt indicates production contact")
 
-    proof_dir = args.output_root / f"evidence/artifacts/{args.check_id}"
+    proof_dir = output_root / f"evidence/artifacts/{args.check_id}"
     proof_dir.mkdir(parents=True, exist_ok=True)
     receipt_copy = proof_dir / "live-receipt.json"
     run_copy = proof_dir / "github-run.json"
-    receipt_copy.write_bytes(args.receipt.read_bytes())
-    run_copy.write_bytes(args.run_json.read_bytes())
+    receipt_copy.write_bytes(receipt_path.read_bytes())
+    run_copy.write_bytes(run_json_path.read_bytes())
     required_role = spec["artifact_requirements"]["required_roles"][0]
     proof_path = proof_dir / "workflow-proof.json"
     proof = {
@@ -151,8 +155,8 @@ def main() -> int:
         "media_type": "application/json",
         "details": details,
         "related_artifacts": [
-            {"path": receipt_copy.relative_to(args.output_root).as_posix(), "role": required_role, "media_type": "application/json"},
-            {"path": run_copy.relative_to(args.output_root).as_posix(), "role": "github_run_metadata", "media_type": "application/json"},
+            {"path": receipt_copy.relative_to(output_root).as_posix(), "role": required_role, "media_type": "application/json"},
+            {"path": run_copy.relative_to(output_root).as_posix(), "role": "github_run_metadata", "media_type": "application/json"},
         ],
     }
     proof_path.write_text(json.dumps(proof, indent=2, sort_keys=True) + "\n", encoding="utf-8")
