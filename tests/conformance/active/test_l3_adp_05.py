@@ -8,12 +8,13 @@
 #   version: 3.1.0
 #   updated: 2026-11-22
 
-"""ADP-05 (P2): unregister without a stored lease must not delete state.
+"""ADP-05: a missing lease record does not keep the previous incarnation.
 
-With no stored lease there is no proof the caller owns the registration, so
-presence and context stay; the call stays idempotent and never raises. Runs on
-every ActiveStore adapter, using each adapter's own lease removal to reach the
-"presence alive, no lease stored" state the Redis TTLs produce.
+The lease key can lapse before presence and the index do. Unregister of that
+instance still removes the presence, because a missing lease is not a different
+holder. The call stays idempotent and never raises. Runs on every ActiveStore
+adapter, using each adapter's own lease removal to reach the "presence alive,
+no lease stored" state the Redis TTLs produce.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ async def _drop_stored_lease(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_unregister_with_no_stored_lease_keeps_presence(store, clock) -> None:
+async def test_unregister_with_no_stored_lease_removes_the_previous_presence(store, clock) -> None:
     now = clock()
     lease = AgentLease(
         lease_id="lease-1",
@@ -57,5 +58,6 @@ async def test_unregister_with_no_stored_lease_keeps_presence(store, clock) -> N
     await _drop_stored_lease(store)
 
     await store.unregister(lease)
+    await store.unregister(lease)
 
-    assert await store.get_presence("agent-a", "instance-1") is not None
+    assert await store.get_presence("agent-a", "instance-1") is None

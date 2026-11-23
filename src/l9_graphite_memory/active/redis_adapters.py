@@ -338,12 +338,14 @@ return {1}
     )
 
     # KEYS: presence, context, lease, index, lex, ctxver.  ARGV: lease_id, member.
-    # Deletes only when the stored lease carries this lease id; idempotent.
+    # A different stored lease id is someone else's hold. A missing lease
+    # record is this instance's lapsed registration: presence and the index
+    # outlive the lease key, and re-registration has to remove them.
     _UNREGISTER = (
         _LUA_LEASE
         + """
 local held_id = lease_of(redis.call('GET', KEYS[3]))
-if not held_id or held_id ~= ARGV[1] then return 0 end
+if held_id and held_id ~= ARGV[1] then return 0 end
 redis.call('UNLINK', KEYS[1], KEYS[2], KEYS[3], KEYS[6])
 redis.call('ZREM', KEYS[4], ARGV[2])
 redis.call('ZREM', KEYS[5], ARGV[2])
@@ -659,8 +661,10 @@ return #gone
 
     async def unregister(self, lease: AgentLease) -> None:
         a, i = lease.agent_id, lease.instance_id
-        # Idempotent for the holder, inert for anyone else, and a no-op when
-        # no lease is stored: without one there is no proof of ownership.
+        # Idempotent for the holder. A different stored lease is not this
+        # holder. A missing lease record still belongs to this instance:
+        # drop its presence and index members so a lapsed lease cannot leave
+        # the previous incarnation listed.
         await self._eval(
             self._UNREGISTER,
             [

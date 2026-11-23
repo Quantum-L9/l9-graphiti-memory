@@ -262,10 +262,11 @@ class InMemoryActiveStore:
         async with self._lock:
             key = (lease.agent_id, lease.instance_id)
             stored = self._leases.get(key)
-            if stored is None or stored.lease_id != lease.lease_id:
-                # Idempotent for the holder, inert for anyone else: with no
-                # stored lease there is no proof this caller owns the state.
+            if stored is not None and stored.lease_id != lease.lease_id:
+                # A different lease still holds this instance.
                 return
+            # No stored lease is this instance's lapsed registration. Presence
+            # can outlive the lease record; re-registration has to remove it.
             self._presences.pop(key, None)
             self._contexts.pop(key, None)
             self._leases.pop(key, None)

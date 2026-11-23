@@ -443,3 +443,49 @@ Items 1 and 2 revert only together with the port amendments they consume (D2
 and D1′). The others are additive and revert with their tests. Revert item 7
 only if a consumer depends on a heartbeat that stops on the first untyped
 failure.
+
+## Amendment — a lapsed lease does not keep the previous incarnation (2026-11-23)
+
+**Decision date:** 2026-11-23
+
+### The gap
+
+The 2026-11-22 store-minted-lease amendment, decision 5, made `unregister` a
+no-op when no lease is stored. The lease key and the presence record do not
+share a lifetime. After an outage longer than the lease, Redis has already
+deleted the lease key while the presence and index members remain.
+`_reregister` already calls `unregister` on the previous lease, and the script
+returned without deleting, so `list_active` showed both incarnations. The
+lease key's TTL is the store clock. It does not own the session's identity.
+
+### Decision
+
+This supersedes only the "no stored lease is a no-op" clause of that decision
+5. A different stored `lease_id` is still a no-op: that hold belongs to
+someone else.
+
+When no lease is stored for the instance, `unregister` removes that instance's
+presence, context, context-version counter, and index members. The call stays
+idempotent and does not raise. The in-memory reference adapter and the Redis
+adapter both do this. Redis is the realization of the same rule.
+
+### Consequences
+
+A caller who knows an agent id and instance id can clear an instance whose
+lease has already lapsed. They cannot clear an instance a different lease
+still holds. After re-registration, peers see the new incarnation only.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_05.py` expects the presence to be gone
+once the stored lease has been removed. A different lease id is still refused
+by `tests/conformance/active/test_store_contract.py`.
+`tests/integration/test_active_memory_redis_live.py::test_a_real_outage_degrades_and_recovery_re_registers`
+is unchanged.
+
+### Rollback condition
+
+Revert this amendment if a consumer depends on an orphaned presence surviving
+`unregister` after the lease record is gone. Recovery would list both
+incarnations again, and the fix would have to be a session-owned operation
+other than `unregister`.

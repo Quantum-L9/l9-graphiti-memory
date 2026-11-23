@@ -121,9 +121,11 @@ class ActiveStore(Protocol):
         """Gracefully remove presence and context for this instance.
 
         Must be idempotent: unregistering an already-unregistered or
-        expired lease must not raise. Removes state only when the stored
-        lease carries this lease's ``lease_id``; with no stored lease, or a
-        different one, it is a no-op.
+        expired lease must not raise. Removes this instance's presence and
+        context when the stored lease carries this lease's ``lease_id``,
+        and when no lease is stored: a lapsed lease record is not another
+        holder, and the previous incarnation must not stay listed. A
+        different stored lease is a no-op.
         """
         ...
 

@@ -850,8 +850,9 @@ class ActiveAgentSession:
             # The old incarnation is gone with its lease, but its presence and
             # context keys may outlive it until their own TTL (a backend that
             # persisted through the outage keeps them). Clear them so peers
-            # do not list two instances of one agent; the store's unregister
-            # is idempotent and inert for a lease it no longer recognizes.
+            # do not list two instances of one agent. Unregister removes that
+            # previous presence even when the lease record has already lapsed,
+            # and stays inert only when a different lease holds the instance.
             try:
                 await self._store.unregister(previous)
             except ActiveMemoryUnavailableError as exc:
