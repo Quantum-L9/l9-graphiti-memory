@@ -82,3 +82,80 @@ operation consults an injected reviewer under a review policy, releases what
 it clears through `MemoryService.transition_lifecycle` with the verdict as
 evidence, and escalates only serious findings to a person. Admission itself
 is unchanged and remains deterministic.
+
+## Amendment 2026-11-22 — Operation identity, dry-run receipts, and the denial audit budget
+
+Campaign layer1-memory-repair-v1, lane SVC (findings L1-001, L1-002, L1-004,
+F12, reproduced at `16491ab` on the in-memory, SQLite and PostgreSQL stores).
+Refines ADR-071's operation identity on the admission path; nothing else in
+this decision changes.
+
+- **Bounded minted identity (L1-001).** A write without a key mints
+  `operation:{uuid4().hex}` (42 characters). The old form
+  `operation:{namespace}:{uuid4}` was 47 characters longer than the namespace
+  and overflowed `MemoryRecord.idempotency_key` (max 300) for admissible
+  namespaces of 254-300 characters. The store already scopes keys by tenant
+  and namespace (ADR-071), so the namespace in the key carried nothing; no
+  code parses the old form, and existing records keep their old keys.
+- **One "supplied" rule (L1-002).** A key is supplied exactly when it is not
+  `None`, for the operation identity, the duplicate lookup and every receipt.
+  A supplied empty key is refused with `AdmissionError` before anything is read
+  or written; it is never read as "no key".
+- **Dry run named once (L1-004).** `MemoryService._admit` decorates a dry-run
+  receipt at its single return boundary, whatever verdict produced it,
+  duplicate included. A dry run still commits nothing.
+- **Denied writes (F12).** The idempotency lookup runs only when authorization
+  allows the write, so a denied principal never reads the index. A denial
+  receipt is evidence and is persisted within a budget: per `MemoryService`
+  instance, at most 10 authorization-denial receipts per (tenant, principal)
+  per fixed 60-second window of the service clock
+  (`denial_audit_limit`, `denial_audit_window`). Denials beyond it are still
+  returned as REJECTED with a `denial_audit_coalesced` warning and are not
+  stored. The budget is keyed on the authenticated principal, never on the
+  namespace the caller names, so varying the namespace mints no fresh budget;
+  at most 4096 principals are tracked, and evicting one only resets its
+  window. Rejections for any other reason are not budgeted. A per-namespace
+  key was rejected (an attacker-chosen string mints rows); a store-level budget
+  was deferred because it needs a port and schema change outside this lane.
+
+Validation: `tests/regression/test_l1_svc_admission_findings.py`; each finding
+case fails at `16491ab` and passes with the change.
+
+## Amendment 2026-11-22 — Supersession on the write path requires MAINTAIN
+
+Campaign layer1-memory-repair-v1, lane SVC, finding F06; operator decision
+2026-11-22. ADR-075 assigns retiring current truth (ACTIVE ->
+SUPERSEDED) to MAINTAIN, and `_LIFECYCLE_TRANSITIONS` encodes it, but the
+admission path authorized a write against its admitting grant only and then
+retired every record named in `supersedes`. A WRITE-only principal could
+therefore retire records (reproduced at `16491ab` on in-memory and SQLite).
+
+- A write whose `supersedes` is non-empty additionally requires MAINTAIN on
+  `request.namespace`, whatever grant admits it and whatever state admission
+  later assigns (a quarantined successor names a retirement too).
+- Without it the write is an authorization rejection: the receipt's verdict is
+  the MAINTAIN evaluation with `allowed=False`, and its reasons end with "a
+  write that supersedes records retires them, which requires a MAINTAIN grant
+  on the namespace (ADR-007)". The prior records are untouched.
+- With it, the admitting verdict stands and records "supersedes authorized by
+  MAINTAIN grant". Maintenance admissions, which already run under MAINTAIN,
+  are unchanged.
+- Ownership-scoped supersession (WRITE may retire only its own records) was
+  rejected: it contradicts the operator decision and the lifecycle table,
+  which grants retirement by authority, not authorship.
+
+- The rule has no exception, for hook principals included (operator decision
+  2026-11-22). A hook principal (ADR-108) can hold no MAINTAIN grant, so it can
+  never supersede: the sessionEnd Phase B refinement that names the Phase A
+  continuation in `supersedes` is rejected by design, and governed ingestion
+  reports it as a REJECTED result with `storage_committed=False` while the
+  Phase A record stays ACTIVE. Continuation capsules written by hooks therefore
+  accumulate rather than replace one another; retiring superseded capsules is
+  maintenance work under MAINTAIN.
+
+Existing tests that superseded with the WRITE-only fixture principal encoded
+the old contract and now use a MAINTAIN principal.
+
+Validation: the F06 cases in
+`tests/regression/test_l1_svc_admission_findings.py` fail at `16491ab` and
+pass with the change.

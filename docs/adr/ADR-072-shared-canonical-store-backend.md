@@ -138,3 +138,81 @@ Extends ADR-025: the canonical store remains the single source of truth, and
 this decision only widens where that store may live.
 
 No later ADR supersedes this decision as of 2026-08-20.
+
+## Amendment 2026-11-22 — Schema ledger, initialization ownership, connection lifecycle, tenant-scoped read
+
+Campaign `layer1-memory-repair-v1`, lane STO, findings A2-L1-05, F03,
+A2-L1-06 / F09 / F10, F04 and F13 (protocol half). Everything above stands.
+
+**Outbox lease migration (A2-L1-05).** Both SQL stores created
+`idx_outbox_lease` on `lease_expires_at` before adding that column, so a
+database whose outbox predated leasing could not initialize. The lease columns
+are now added before the index in both stores.
+
+**Schema ledger (F03).** `initialize()` reads `max(version)` from
+`schema_migrations` inside the initialization transaction (on PostgreSQL under
+the existing schema advisory lock). If the recorded version is above
+`_SCHEMA_VERSION`, it raises `StoreError` before any DDL. On the current or an
+older version, initialization stays fully idempotent: every statement
+re-asserts its column, index or table, so it also repairs drift, such as lease
+columns missing under a current ledger.
+
+Column audit over the complete PostgreSQL history, from the first schema
+(`ad1b474`, version 4) to version 9:
+
+| Version | Change | Migration path |
+|---|---|---|
+| 4 | first schema; `memory_records` already has all of its current columns, `references_json` included | none needed: no `memory_records` column postdates it |
+| 5 | `outbox_events.lease_id`, `lease_owner`, `lease_expires_at` | `ADD COLUMN IF NOT EXISTS`, now ahead of the lease index |
+| 6 | `maintenance_runs`, `maintenance_actions` tables | `CREATE TABLE IF NOT EXISTS` |
+| 7 | `phase_locks.tenant_id` with a tenant-scoped unique key | **was missing on PostgreSQL**: a v4–v6 table survived `CREATE TABLE IF NOT EXISTS` and every lock insert would fail. It is now dropped and recreated, the same way SQLite already does (outstanding legacy locks are invalidated, never given an invented tenant) |
+| 8 | `projection_links` rekeyed by target identity | existing rekey migration |
+| 9 | selector, invalidation and revalidation tables | `CREATE TABLE IF NOT EXISTS` plus backfill |
+
+The SQLite history has no further gap. UNKNOWN: whether any PostgreSQL
+deployment ever ran schema 4–6 is not recorded in this repository.
+
+**Initialization ownership (A2-L1-06, F09, F10).** `build_store` is the
+single initialization owner, because the ADR-077 backend-transition guard
+reads an initialized store. `build_runtime` no longer calls
+`MemoryService.initialize()` afterwards, which only initialized the store a
+second time and re-ran every DDL statement, including the outbox
+`ALTER TABLE` a live worker contends with. `MemoryService.initialize()` is
+unchanged for composers that build a service around a store they have not
+initialized. All composition after the store is acquired is guarded: on any
+failure `build_runtime` closes the active-memory binding, graph intelligence
+and the store, in reverse order. Each close runs even if an earlier one fails,
+and the composition error is re-raised. Initialization stays idempotent rather
+than short-circuiting on a recorded version, so a second process starting on
+an initialized schema still re-asserts it. That costs DDL locks at startup,
+and drift repair takes precedence.
+
+**Connection lifecycle (F04).** PostgreSQL connections are per thread. Every
+connection a thread opens is now held in a lock-guarded registry, and
+`close()` closes all of them, from whichever thread calls it. A thread that
+uses the store afterwards reconnects, as after a server disconnect. SQLite is
+unchanged: its connections refuse use from another thread, and a SQLite file
+is a process-local authority.
+
+**Tenant-scoped read (F13, protocol half).**
+`RecordStore.get_record_for_tenant(tenant_id, record_id)` puts the tenant into
+each store's predicate, so another tenant's record reads as `None`. The
+identity-only `get_record` stays, documented as the read for tenant-less
+system processes. The outbox worker's three reads stay on it, with the reason
+at each call site: an outbox event carries no tenant, the worker serves no
+principal, and the aggregate id is not caller input, because the service
+committed the event in the same transaction as the record. Callers that serve
+a principal move to the scoped read in a later change.
+
+**Migration impact.** No table or column is added to a current (v9) schema,
+and the version is not bumped. PostgreSQL v4–v6 databases have their legacy
+`phase_locks` table dropped and recreated at upgrade. Pre-lease outbox tables
+now migrate, with records and pending events preserved. An older release
+refuses to start against a newer schema; rolling forward is the operator's
+decision.
+
+**Validation.** `tests/regression/test_l1_sto_a2_l1_05_outbox_lease_migration.py`,
+`test_l1_sto_f03_schema_version.py`, `test_l1_sto_f04_postgres_connection_close.py`,
+`test_l1_sto_f09_f10_runtime_initialization.py` and
+`tests/conformance/test_l1_sto_f13_tenant_scoped_read.py`, on SQLite and
+PostgreSQL (and in memory where a store-agnostic contract applies).
