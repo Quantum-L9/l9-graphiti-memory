@@ -31,7 +31,7 @@ from typing import Any
 
 import jwt
 
-from phase6_integrity import canonical, sha256_bytes, sha256_file
+from phase6_integrity import canonical, confined, sha256_bytes, sha256_file
 
 ISSUER = "https://token.actions.githubusercontent.com"
 OFFICIAL_JWKS_URL = f"{ISSUER}/.well-known/jwks"
@@ -51,6 +51,21 @@ def load_jwks(file_path: Path | None, url: str) -> dict[str, Any]:
     if not isinstance(value, dict) or not isinstance(value.get("keys"), list):
         raise ValueError("JWKS must contain a keys array")
     return value
+
+
+class _LoadedJWKClient(jwt.PyJWKClient):
+    """Key selection over a JWKS this tool already loaded (official endpoint or test file).
+
+    PyJWT picks the key whose ``kid`` matches the token; the token's header and
+    claims are then read only from the signature-verified ``decode_complete``.
+    """
+
+    def __init__(self, jwks: dict[str, Any]) -> None:
+        super().__init__(OFFICIAL_JWKS_URL, cache_jwk_set=False)
+        self._loaded = jwks
+
+    def fetch_data(self) -> Any:
+        return self._loaded
 
 
 def load_exchange_proof(path: Path) -> dict[str, Any]:
@@ -87,38 +102,43 @@ def main() -> int:
     parser.add_argument("--exchange-proof", required=True, type=Path)
     parser.add_argument("--output-root", required=True, type=Path)
     args = parser.parse_args()
+    token_file = confined(args.token_file)
 
-    token = args.token_file.read_text(encoding="utf-8").strip()
+    token = token_file.read_text(encoding="utf-8").strip()
     try:
-        if args.jwks_file and not args.test_mode:
+        # Inside the try: a rejected path still deletes the token below.
+        jwks_file = confined(args.jwks_file) if args.jwks_file else None
+        exchange_proof = confined(args.exchange_proof)
+        output_root = confined(args.output_root)
+        if jwks_file and not args.test_mode:
             raise ValueError("local JWKS files are forbidden outside explicit test mode")
-        if not args.jwks_file and args.jwks_url != OFFICIAL_JWKS_URL:
+        if not jwks_file and args.jwks_url != OFFICIAL_JWKS_URL:
             raise ValueError("live OIDC verification must use the official GitHub issuer JWKS endpoint")
-        header = jwt.get_unverified_header(token)
-        if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
-            raise ValueError("GitHub OIDC token must use RS256 and include kid")
-        jwks = load_jwks(args.jwks_file, args.jwks_url)
-        jwks_source = "local-test-jwks" if args.jwks_file else OFFICIAL_JWKS_URL
+        jwks = load_jwks(jwks_file, args.jwks_url)
+        jwks_source = "local-test-jwks" if jwks_file else OFFICIAL_JWKS_URL
         jwks_sha256 = sha256_bytes(canonical(jwks))
-        matching = [item for item in jwks["keys"] if isinstance(item, dict) and item.get("kid") == header["kid"]]
+        signing_key = _LoadedJWKClient(jwks).get_signing_key_from_jwt(token)
+        matching = [item for item in jwks["keys"] if isinstance(item, dict) and item.get("kid") == signing_key.key_id]
         if len(matching) != 1:
             raise ValueError("JWKS did not contain exactly one matching key")
-        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(matching[0]))
-        claims = jwt.decode(
+        decoded = jwt.decode_complete(
             token,
-            public_key,
+            signing_key.key,
             algorithms=["RS256"],
             issuer=ISSUER,
             audience=args.expected_audience,
             leeway=30,
             options={"require": ["exp", "iat", "nbf", "iss", "aud", "sub", "jti", "repository", "environment", "run_id"]},
         )
+        header, claims = decoded["header"], decoded["payload"]
+        if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
+            raise ValueError("GitHub OIDC token must use RS256 and include kid")
         if claims.get("repository") != args.expected_token_repository:
             raise ValueError("repository claim mismatch")
         if claims.get("environment") != args.expected_environment:
             raise ValueError("environment claim mismatch")
         run_id = int(claims["run_id"])
-        exchange = load_exchange_proof(args.exchange_proof)
+        exchange = load_exchange_proof(exchange_proof)
         authorization_class = "AUTHORIZED" if claims.get("repository") == CANONICAL_REPOSITORY and claims.get("environment") == "staging" else "UNAUTHORIZED"
         expected_subject = f"repo:{claims['repository']}:environment:{claims['environment']}"
         if claims.get("sub") != expected_subject:
@@ -164,10 +184,10 @@ def main() -> int:
             "production_contact": False,
         }
         check_id = "oidc_positive_exchange_passed" if args.mode == "positive" else "oidc_negative_exchange_denied"
-        directory = args.output_root / f"evidence/artifacts/{check_id}"
+        directory = output_root / f"evidence/artifacts/{check_id}"
         directory.mkdir(parents=True, exist_ok=True)
         exchange_copy = directory / "infisical-exchange.json"
-        exchange_copy.write_bytes(args.exchange_proof.read_bytes())
+        exchange_copy.write_bytes(exchange_proof.read_bytes())
         jwks_copy = directory / "github-oidc-jwks.json"
         jwks_copy.write_text(json.dumps(jwks, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         proof_path = directory / "oidc-verification.json"
@@ -184,8 +204,8 @@ def main() -> int:
             "media_type": "application/json",
             "details": details,
             "related_artifacts": [
-                {"path": exchange_copy.relative_to(args.output_root).as_posix(), "role": "infisical_exchange_receipt", "media_type": "application/json"},
-                {"path": jwks_copy.relative_to(args.output_root).as_posix(), "role": "github_oidc_jwks", "media_type": "application/json"},
+                {"path": exchange_copy.relative_to(output_root).as_posix(), "role": "infisical_exchange_receipt", "media_type": "application/json"},
+                {"path": jwks_copy.relative_to(output_root).as_posix(), "role": "github_oidc_jwks", "media_type": "application/json"},
             ],
         }
         proof_path.write_text(json.dumps(proof, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -194,7 +214,7 @@ def main() -> int:
         print(json.dumps({"status": status, "proof": str(proof_path), "signature_verified": True}, indent=2))
         return 0 if status == "PASS" else 3
     finally:
-        args.token_file.unlink(missing_ok=True)
+        token_file.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
