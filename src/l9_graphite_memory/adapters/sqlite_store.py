@@ -58,6 +58,10 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
+from l9_graphite_memory.ports.record_store import (
+    SearchCandidateWindow,
+    search_candidate_window,
+)
 from l9_graphite_memory.ports.service_capability import (
     ServiceWriteCapability,
     require_service_write_capability,
@@ -147,6 +151,10 @@ _OUTBOX_LEASE_COLUMN_DDL: tuple[tuple[str, str], ...] = (
     ("lease_id", "ALTER TABLE outbox_events ADD COLUMN lease_id TEXT"),
     ("lease_owner", "ALTER TABLE outbox_events ADD COLUMN lease_owner TEXT"),
     ("lease_expires_at", "ALTER TABLE outbox_events ADD COLUMN lease_expires_at TEXT"),
+)
+# Depends on lease_expires_at, so it runs only after the columns above exist.
+_OUTBOX_LEASE_INDEX_DDL = (
+    "CREATE INDEX IF NOT EXISTS idx_outbox_lease ON outbox_events(status, lease_expires_at)"
 )
 
 
@@ -284,7 +292,8 @@ class SQLiteRecordStore:
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox_events(status, next_attempt_at)",
-            "CREATE INDEX IF NOT EXISTS idx_outbox_lease ON outbox_events(status, lease_expires_at)",
+            # idx_outbox_lease is created after the lease columns are added
+            # below: a pre-lease table has no lease_expires_at yet (A2-L1-05).
             _PROJECTION_LINKS_DDL.format(table="projection_links"),
             "CREATE INDEX IF NOT EXISTS idx_projection_links_locator ON projection_links(projection_name, locator)",
             "CREATE INDEX IF NOT EXISTS idx_projection_links_target ON projection_links(target_identity, locator)",
@@ -329,6 +338,14 @@ class SQLiteRecordStore:
             """,
         ]
         with self._transaction() as tx:
+            # Fail closed before any DDL when a newer release owns this file
+            # (F03): an older release must not reshape what it cannot read.
+            recorded = self._recorded_schema_version(tx)
+            if recorded is not None and recorded > _SCHEMA_VERSION:
+                raise StoreError(
+                    f"sqlite store schema version {recorded} is newer than this release "
+                    f"supports ({_SCHEMA_VERSION}); refusing to initialize"
+                )
             # Phase-lock tenant isolation migration: legacy databases keyed locks
             # by (namespace, task_signature) only, which lets two tenants sharing a
             # namespace/task signature collide on one lock slot. Detect the legacy
@@ -358,12 +375,25 @@ class SQLiteRecordStore:
             for column, column_ddl in _OUTBOX_LEASE_COLUMN_DDL:
                 if column not in outbox_columns:
                     tx.execute(column_ddl)
+            tx.execute(_OUTBOX_LEASE_INDEX_DDL)
             self._backfill_source_selectors(tx)
             tx.execute(
                 "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
                 (_SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
             )
         self._initialized = True
+
+    @staticmethod
+    def _recorded_schema_version(tx: sqlite3.Connection) -> int | None:
+        """Highest schema version the ledger records, or None on an empty file."""
+
+        present = tx.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone()
+        if present is None:
+            return None
+        row = tx.execute("SELECT max(version) FROM schema_migrations").fetchone()
+        return None if row is None or row[0] is None else int(row[0])
 
     @staticmethod
     def _migrate_projection_links_to_targets(tx: sqlite3.Connection) -> None:
@@ -740,6 +770,17 @@ class SQLiteRecordStore:
         )
         return self._row_to_record(row) if row else None
 
+    def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
+        row = (
+            self._connection()
+            .execute(
+                "SELECT record_json FROM memory_records WHERE record_id = ? AND tenant_id = ?",
+                (str(record_id), tenant_id),
+            )
+            .fetchone()
+        )
+        return self._row_to_record(row) if row else None
+
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str
     ) -> MemoryRecord | None:
@@ -762,8 +803,17 @@ class SQLiteRecordStore:
         request: MemorySearchRequest,
         namespaces: tuple[str, ...],
     ) -> list[MemoryRecord]:
+        return list(self.search_record_window(tenant_id, request, namespaces).records)
+
+    def search_record_window(
+        self,
+        tenant_id: str,
+        request: MemorySearchRequest,
+        namespaces: tuple[str, ...],
+    ) -> SearchCandidateWindow:
+        window = search_candidate_window(request.limit)
         if not namespaces:
-            return []
+            return SearchCandidateWindow(records=(), window=window, truncated=False)
         states = [MemoryState.ACTIVE.value]
         if request.include_superseded:
             states.append(MemoryState.SUPERSEDED.value)
@@ -793,10 +843,24 @@ class SQLiteRecordStore:
             class_marks = ",".join("?" for _ in request.memory_classes)
             where.append(f"memory_class IN ({class_marks})")
             params.extend(item.value for item in request.memory_classes)
+        if request.tags:
+            # The tag selector is part of the predicate, so the recency window
+            # is cut over tag matches only (ADR-039 amendment 2026-11-22): no requested tag may be
+            # missing from the record's tag array.
+            where.append(
+                "NOT EXISTS (SELECT 1 FROM json_each(?) AS wanted WHERE wanted.value "
+                "NOT IN (SELECT held.value FROM json_each(memory_records.tags_json) AS held))"
+            )
+            params.append(json.dumps(list(request.tags)))
         sql = f"SELECT record_json FROM memory_records WHERE {' AND '.join(where)} ORDER BY recorded_at DESC LIMIT ?"
-        params.append(request.limit * 20)
+        # One row past the window proves whether the window was exhausted.
+        params.append(window + 1)
         rows = self._connection().execute(sql, params).fetchall()
-        return [self._row_to_record(row) for row in rows]
+        return SearchCandidateWindow(
+            records=tuple(self._row_to_record(row) for row in rows[:window]),
+            window=window,
+            truncated=len(rows) > window,
+        )
 
     def list_records(
         self,
