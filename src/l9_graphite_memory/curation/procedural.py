@@ -102,7 +102,8 @@ class PatternProceduralSynthesizer:
         records: list[MemoryRecord] = []
         refused: list[UUID] = []
         for record_id in dict.fromkeys(source_record_ids):
-            record = self.store.get_record(record_id)
+            # Tenant-scoped read (F13): another tenant's id reads as missing.
+            record = self.store.get_record_for_tenant(tenant_id, record_id)
             if record is None or record.tenant_id != tenant_id or record.namespace != namespace:
                 refused.append(record_id)
                 continue

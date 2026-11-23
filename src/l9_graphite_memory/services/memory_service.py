@@ -587,7 +587,7 @@ class MemoryService:
 
         status_events: list[MemoryStatusEvent] = []
         for record_id in effective_supersedes:
-            prior = self.store.get_record(record_id)
+            prior = self.store.get_record_for_tenant(principal.tenant_id, record_id)
             if prior is None:
                 raise StoreError(f"superseded record does not exist: {record_id}")
             if prior.tenant_id != principal.tenant_id or prior.namespace != request.namespace:
@@ -836,7 +836,7 @@ class MemoryService:
         required: set[AuthorizationAction] = set()
         evidence_items: list[EvidenceRef] = list(evidence)
         for record_id in dict.fromkeys(record_ids):
-            record = self.store.get_record(record_id)
+            record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
             if record is None:
                 raise StoreError(f"record not found: {record_id}")
             if record.tenant_id != principal.tenant_id or record.namespace != namespace:
@@ -976,7 +976,7 @@ class MemoryService:
                 record_ids[record_id] = None
         by_namespace: dict[str, list[UUID]] = {}
         for record_id in record_ids:
-            record = self.store.get_record(record_id)
+            record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
             if record is None or record.tenant_id != principal.tenant_id:
                 continue
             by_namespace.setdefault(record.namespace, []).append(record_id)
@@ -1209,7 +1209,11 @@ class MemoryService:
             status = OperationStatus.COMPLETE
             record_id = write_receipt.record_id
             replayed = True
-            stored = self.store.get_record(record_id) if record_id is not None else None
+            stored = (
+                self.store.get_record_for_tenant(principal.tenant_id, record_id)
+                if record_id is not None
+                else None
+            )
             stored_digest = stored.normalized_digest if stored is not None else None
             replay_payload_matched = (
                 stored_digest == write_receipt.normalized_digest
@@ -1243,8 +1247,22 @@ class MemoryService:
             authorization=write_receipt.authorization,
         )
 
+    def _read_for(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
+        """Read a record on behalf of ``principal`` (F13).
+
+        Every caller serving a principal reads through the tenant-scoped store
+        read, so another tenant's record is indistinguishable from a missing
+        one. The one exception is a principal that may cross tenants by explicit
+        grant (``can_cross_tenant``): its authority is the identity read, and
+        the caller still checks tenant and namespace on what comes back.
+        """
+
+        if principal.can_cross_tenant:
+            return self.store.get_record(record_id)
+        return self.store.get_record_for_tenant(principal.tenant_id, record_id)
+
     def get(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
-        record = self.store.get_record(record_id)
+        record = self._read_for(principal, record_id)
         if record is None:
             return None
         if record.tenant_id != principal.tenant_id and not principal.can_cross_tenant:
@@ -1403,7 +1421,7 @@ class MemoryService:
             seen.add((pair[0], pair[1]))
             sides = []
             for record_id in pair:
-                record = self.store.get_record(record_id)
+                record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
                 if record is None:
                     raise StoreError(f"conflict link target not found: {record_id}")
                 if record.tenant_id != principal.tenant_id or record.namespace != namespace:
@@ -1491,7 +1509,7 @@ class MemoryService:
         record_id: UUID,
     ) -> LineageReplay:
         self.namespace_policy.require(principal, AuthorizationAction.READ, namespace)
-        record = self.store.get_record(record_id)
+        record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
         if record is None:
             raise StoreError(f"record not found: {record_id}")
         if record.tenant_id != principal.tenant_id or record.namespace != namespace:
@@ -1504,7 +1522,7 @@ class MemoryService:
             raise StoreError(f"record not found: {request.record_id}")
         self.namespace_policy.require(principal, AuthorizationAction.PROMOTE, record.namespace)
         for supporting_id in request.supporting_record_ids:
-            supporting = self.store.get_record(supporting_id)
+            supporting = self.store.get_record_for_tenant(principal.tenant_id, supporting_id)
             if supporting is None:
                 raise StoreError(f"supporting record not found: {supporting_id}")
             if (
@@ -1639,8 +1657,35 @@ class MemoryService:
             created_at=now,
         )
 
+    def complete_verified_deletion(
+        self,
+        record_id: UUID,
+        receipt_id: UUID,
+        *,
+        completed_at: datetime,
+        actor: str,
+    ) -> None:
+        """Complete a verified deletion once every projection copy is erased (F05).
+
+        DELETION_PENDING becomes DELETED and the deletion receipt is marked
+        COMPLETE. This is the control plane's completion path: the service
+        holds ``SERVICE_WRITE_CAPABILITY``, so this method is where the store's
+        completion will receive it once the store requires it (F05 step 2,
+        lane STO, ADR-007 amendment 2026-11-23). It serves a system process
+        (the outbox worker), not a principal; the store refuses while any
+        projection link remains and is idempotent for an already-DELETED
+        record (ADR-084).
+        """
+
+        self.store.complete_deletion(
+            record_id,
+            receipt_id,
+            completed_at=completed_at,
+            actor=actor,
+        )
+
     def delete(self, principal: MemoryPrincipal, request: DeletionRequest) -> DeletionReceipt:
-        record = self.store.get_record(request.record_id)
+        record = self._read_for(principal, request.record_id)
         if record is None:
             raise StoreError(f"record not found: {request.record_id}")
         if record.tenant_id != principal.tenant_id and not principal.can_cross_tenant:
