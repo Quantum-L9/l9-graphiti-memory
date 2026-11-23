@@ -306,6 +306,10 @@ class OutboxWorker:
             try:
                 target = self.projections.resolve_event_target(event.payload.get("target_identity"))
                 if event.event_type == "memory.record.project":
+                    # Unscoped on purpose (F13): an outbox event carries no
+                    # tenant, and the worker serves no principal. The id is
+                    # not caller input; the service committed this event in
+                    # the same transaction as the record it names.
                     record = self.store.get_record(event.aggregate_id)
                     if record is None:
                         raise RuntimeError(f"outbox aggregate not found: {event.aggregate_id}")
@@ -362,6 +366,9 @@ class OutboxWorker:
                         # call to close the concurrent-deletion race: another
                         # worker may have deleted or superseded the record
                         # while the projection was being written (ADR-074).
+                        # Unscoped like the reads above (F13): the worker is a
+                        # tenant-less system process re-reading the record it
+                        # resolved from its own committed outbox event.
                         fresh = self.store.get_record(record.record_id)
                         if fresh is None or fresh.state is not MemoryState.ACTIVE:
                             log.info(
@@ -422,6 +429,8 @@ class OutboxWorker:
                     # content and its lifecycle history, and only the derived
                     # projection is withdrawn (ADR-074).
                     link = self.store.get_projection_link(event.aggregate_id, target.identity)
+                    # Unscoped for the same reason as the project path: the
+                    # event names its aggregate and carries no tenant (F13).
                     current = self.store.get_record(event.aggregate_id)
                     if link is not None and (
                         current is None or current.state is not MemoryState.ACTIVE
