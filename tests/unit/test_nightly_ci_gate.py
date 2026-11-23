@@ -246,3 +246,11 @@ def test_live_service_jobs_run_only_in_the_gated_nightly_lane(ci, name) -> None:
 def test_constellation_contract_stays_in_the_pr_lane(ci) -> None:
     condition = ci["jobs"]["constellation-contract"]["if"]
     assert "pull_request" in condition and "push" in condition
+
+
+def test_constellation_sync_builds_only_the_pinned_sdk(ci) -> None:
+    steps = ci["jobs"]["constellation-contract"]["steps"]
+    sync = next(step for step in steps if step.get("name") == "Sync the constellation group")
+    command = sync["run"]
+    assert "--no-build" in command
+    assert "--no-binary-package constellation-node-sdk" in command
