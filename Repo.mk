@@ -1,10 +1,10 @@
 # l9-graphiti-memory repository-owned Make implementation.
 #
 # REPOSITORY-OWNED: hand-maintained, never generated, never rewritten by Core's
-# repository-execution reconcile. The root Makefile is Core's generated make-v1
-# facade (Quantum-L9/l9-ci-core tools/l9_repo/facades/make-v1.mk); it routes
-# setup / validate / check / test to the repo-* leaves below and runs every
-# recipe under `bash -eu -o pipefail -c`.
+# repository-execution reconcile. The root Makefile is Core's generated make-v2
+# facade (Quantum-L9/l9-ci-core tools/l9_repo/facades/make-v2.mk); it routes
+# setup / validate / check / test-fast / test to the repo-* leaves below and
+# runs every recipe under `bash -eu -o pipefail -c`.
 #
 # The leaves reproduce what .github/workflows/ci.yml's `validate` job runs, in
 # its order, so `make <phase>` and CI cannot drift apart silently:
@@ -13,6 +13,8 @@
 #   check    -> ruff check, mypy, the active-memory public API gate, and the
 #               scripts/validate_release.sh assurance validators that need no
 #               external service
+#   test-fast -> the bounded selection the organization's required check runs
+#               on pull requests, merge groups and pushes (see repo-test-fast)
 #   test     -> the full pytest suite (the run scripts/validate_release.sh and
 #               the coverage step make)
 #   validate -> check, then the active-memory subsystem tests, then
@@ -71,11 +73,12 @@ export L9_SUITE_PROFILE
 	repo-validate \
 	repo-suite-base \
 	repo-check \
+	repo-test-fast \
 	repo-test \
 	repo-test-active
 
 # ---------------------------------------------------------------------------
-# Portable make-v1 ABI.
+# Portable make-v2 ABI.
 # ---------------------------------------------------------------------------
 repo-setup: ## Sync the locked environment CI's validate job uses
 	@uv_bin="$$(command -v uv || true)"; \
@@ -111,6 +114,18 @@ repo-check: ## ruff check, mypy, active-memory public API, assurance validators
 # CI's "Test active-memory subsystem" step.
 repo-test-active: ## The active-memory subsystem tests CI runs as their own step
 	pytest tests/unit/active tests/conformance/active tests/external_runtime -v
+
+# make-v2's bounded pull-request selection. Core's required check runs this,
+# not repo-test, on a runner that provides no PostgreSQL, Redis, Neo4j or model
+# keys, so it names the plain-runner layers whole and literally: unit,
+# regression and security tests, which need no external service (about 1,800
+# tests, under two minutes). Integration, conformance, deployment, external
+# runtime and qualification tests need those services or the built wheel, and
+# stay in the full suite. This adds no skip and replaces nothing: repo-test,
+# repo-validate, CI's validate job and scripts/validate_release.sh still run
+# the whole suite exactly as before.
+repo-test-fast: ## Run the bounded pull-request test selection
+	pytest -q -p no:cacheprovider tests/unit tests/regression tests/security
 
 # The full suite, without writing a pytest cache into the tree.
 repo-test: ## Run the full pytest suite
