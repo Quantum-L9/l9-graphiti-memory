@@ -99,15 +99,35 @@ def _disabled_active_memory() -> ActiveMemoryBinding:
     return build_active_memory(MemorySettings())
 
 
+# Teardown tasks scheduled on a running loop. The loop holds tasks weakly, so
+# without this strong reference a pending teardown can be garbage-collected.
+_PENDING_TEARDOWNS: set[asyncio.Task[Any]] = set()
+
+
 def _run_sync(coroutine: Coroutine[Any, Any, Any]) -> None:
-    """Run adapter teardown from a synchronous close, inside or outside a loop."""
+    """Run adapter teardown from a synchronous close, inside or outside a loop.
+
+    Inside a running loop the teardown is scheduled as a task that is kept
+    strongly referenced until it completes; an exception it raises is logged.
+    """
 
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         asyncio.run(coroutine)
         return
-    loop.create_task(coroutine)
+    task = loop.create_task(coroutine)
+    _PENDING_TEARDOWNS.add(task)
+
+    def _finished(done: asyncio.Task[Any]) -> None:
+        _PENDING_TEARDOWNS.discard(done)
+        if done.cancelled():
+            return
+        error = done.exception()
+        if error is not None:
+            _log.error("adapter teardown failed", exc_info=error)
+
+    task.add_done_callback(_finished)
 
 
 @dataclass
