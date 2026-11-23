@@ -392,7 +392,10 @@ def test_metadata_naming_another_issuer_stops_the_run() -> None:
         )
 
 
-def test_a_receipt_file_is_created_once_and_never_replaced(tmp_path: Path) -> None:
+def test_a_receipt_file_is_created_once_and_never_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "receipt.json"
     tool.write_receipt({"schema": tool.RECEIPT_SCHEMA, "status": "failed"}, path)
     assert json.loads(path.read_text(encoding="utf-8"))["status"] == "failed"
@@ -400,10 +403,14 @@ def test_a_receipt_file_is_created_once_and_never_replaced(tmp_path: Path) -> No
         tool.write_receipt({"status": "passed"}, path)
     arguments = ["--issuer", ISSUER, "--client-id", CLIENT_ID, "--memory-url", "http://127.0.0.1:9"]
     assert tool.main([*arguments, "--output", str(path)]) == 2
+    assert "already exists" in capsys.readouterr().err
     assert json.loads(path.read_text(encoding="utf-8"))["status"] == "failed"
 
 
-def test_the_command_refuses_an_issuer_that_is_not_https(tmp_path: Path, capsys: Any) -> None:
+def test_the_command_refuses_an_issuer_that_is_not_https(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "receipt.json"
     code = tool.main(
         [
@@ -420,3 +427,17 @@ def test_the_command_refuses_an_issuer_that_is_not_https(tmp_path: Path, capsys:
     )
     assert code == 2 and not path.exists()
     assert "https" in capsys.readouterr().err
+
+
+def test_the_receipt_path_is_confined_to_the_invocation_directory(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sonar S8707: --output cannot reach outside the directory the tool runs from."""
+
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    arguments = ["--issuer", ISSUER, "--client-id", CLIENT_ID, "--memory-url", "http://127.0.0.1:9"]
+    assert tool.main([*arguments, "--output", "../escaped.json"]) == 2
+    assert "outside the directory the tool was invoked from" in capsys.readouterr().err
+    assert not (tmp_path / "escaped.json").exists()
