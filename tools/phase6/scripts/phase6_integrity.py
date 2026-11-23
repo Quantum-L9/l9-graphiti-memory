@@ -33,6 +33,23 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 
+def confined(path: str | os.PathLike[str]) -> Path:
+    """Resolve an operator-supplied path and require it inside the invocation directory.
+
+    Every path these tools take on the command line goes through here before it
+    is read or written, so a caller (a person or an agent) cannot reach a file
+    outside the directory the tool was started from (``../`` segments and
+    symlinks are resolved first). Run the tools from the evidence working
+    directory; internal pack paths derived from ``__file__`` are not confined.
+    """
+
+    resolved = os.path.realpath(path)
+    base_dir = os.path.realpath(os.getcwd())
+    if resolved != base_dir and not resolved.startswith(base_dir + os.sep):
+        raise ValueError(f"path {os.fspath(path)!r} is outside the directory the tool was invoked from")
+    return Path(resolved)
+
+
 def canonical(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
