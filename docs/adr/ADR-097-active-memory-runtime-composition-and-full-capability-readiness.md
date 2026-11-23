@@ -268,8 +268,9 @@ active-memory family that `readiness()` composes. Neither changes the family's
    decision D1′, a session opened with groups hears the deployment-wide leg
    plus the leg of each group it is authorized for, and nothing else.
    Deployment-wide events carry no group-private data. This is SDK-level
-   policy, not a Redis credential boundary: every agent of a deployment holds
-   the same Redis credential (L3 PRs #161 and #163; ADR-065 amendment, D1′).
+   policy, not a Redis credential boundary: every agent of a deployment uses
+   the same Redis ACL user (ADR-068), so the boundary binds callers that go
+   through the SDK ports (L3 PRs #161 and #163; ADR-065 amendment, D1′).
 
 Validation: covered by the tests named in those PRs; this amendment adds none.
 Rollback: delete this section; no code, stored state or contract field depends
