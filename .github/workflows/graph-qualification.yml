@@ -5,16 +5,17 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.0
-#   updated: 2026-09-27
+#   version: 2.5.1
+#   updated: 2026-11-20
 
 # Real-model live qualification (GI-080, ADR-093): graphiti-core 0.30.2 with
 # real LLM extraction, embeddings and reranking against Neo4j 5.26 + GDS 2.13.
 #
 # Nightly and on demand, not per PR: every run spends model tokens, and real
-# extraction is not deterministic. The deterministic live suites run on every
-# PR in ci.yml `graph-live`. This workflow fails, never skips: a missing
-# credential or a skipped test is a red run.
+# extraction is not deterministic. The deterministic live suites run in the
+# nightly lane of ci.yml (`graph-live`, ADR-093 amendment 2026-11-20). This
+# workflow fails, never skips: a missing credential or a skipped test is a red
+# run.
 name: Graph qualification
 on:
   schedule:
@@ -55,7 +56,7 @@ jobs:
       # Route and models: explicit, recorded in the qualification receipt.
       L9_QUAL_MODEL_ROUTE: ${{ inputs.route || vars.L9_QUAL_MODEL_ROUTE || 'openai' }}
       MODEL_NAME: ${{ vars.L9_QUAL_MODEL_NAME || 'gpt-5.5' }}
-      SMALL_MODEL_NAME: ${{ vars.L9_QUAL_SMALL_MODEL_NAME || 'gpt-4.1-nano' }}
+      SMALL_MODEL_NAME: ${{ vars.L9_QUAL_SMALL_MODEL_NAME || 'gpt-5.6-luna' }}
       # Imported from the repository's Actions secrets (mirrors of the Infisical
       # names). Never echoed, never written to a file.
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

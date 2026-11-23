@@ -383,7 +383,14 @@ def test_human_door_principal_is_static_across_requests(
 # RECON-0 registrations (2026-10-12) are addresses, never grants
 # ---------------------------------------------------------------------------
 
-RECON_REGISTERED = ("quantum-l9-github", "l9-ci-core", "pr-repair", "ib-odoo-19", "l9-wip")
+RECON_REGISTERED = (
+    "dot-github",
+    "quantum-l9-github",
+    "l9-ci-core",
+    "pr-repair",
+    "ib-odoo-19",
+    "l9-wip",
+)
 
 
 @pytest.mark.parametrize("namespace", RECON_REGISTERED)

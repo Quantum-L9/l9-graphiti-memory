@@ -222,7 +222,10 @@ Derived repository grant (ADR-107):
     `{"write_namespaces": ["@l9-repositories", "scratch-ns"]}`.
 - **Namespaces.** A repository's namespace is its registry id. The exceptions
   are the memory-owned aliases in `repository_corpus_binding.yaml`
-  (`dot-github` → `quantum-l9-github`, `l9-pr-repair` → `pr-repair`).
+  (`l9-pr-repair` → `pr-repair`). Quantum-L9/.github writes under
+  `dot-github`; its former namespace `quantum-l9-github` is a read-only legacy
+  namespace that the token reaches in `read_namespaces` only (ADR-107
+  amendment 2026-11-20).
 - **Refusals.**
   - An unknown `@` token stops startup.
   - So does a missing, stale, tampered or empty projection while a grant names

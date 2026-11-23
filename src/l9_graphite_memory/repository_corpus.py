@@ -58,6 +58,9 @@ class RepositoryMember:
     #: The memory namespace this repository writes to: its registry id unless
     #: the binding's alias table maps it (ADR-107).
     namespace: str = ""
+    #: Namespaces this repository wrote under before its namespace changed.
+    #: Read-only addresses that keep stored history reachable; never written.
+    legacy_namespaces: tuple[str, ...] = ()
 
     @property
     def current(self) -> bool:
@@ -79,10 +82,19 @@ class RepositoryCorpus:
         return tuple(member for member in self.members if member.current)
 
     def namespaces(self, *, current_only: bool) -> tuple[str, ...]:
-        """Sorted member namespaces; ``current_only`` selects write eligibility."""
+        """Sorted member namespaces; ``current_only`` selects write eligibility.
 
-        members = self.current_members() if current_only else self.members
-        return tuple(sorted(member.namespace for member in members))
+        The read set (``current_only=False``) also carries every member's legacy
+        namespaces, so records written before a namespace changed stay readable.
+        The write set never does: a legacy namespace is never written again.
+        """
+
+        if current_only:
+            return tuple(sorted(member.namespace for member in self.current_members()))
+        readable = {member.namespace for member in self.members}
+        for member in self.members:
+            readable.update(member.legacy_namespaces)
+        return tuple(sorted(readable))
 
     def resolve(self, value: str) -> RepositoryMember | None:
         normalized = normalize_repository_coordinate(value)
@@ -162,6 +174,7 @@ class RepositoryCorpus:
         )
         runtime_namespace = _required_string(runtime_binding, "namespace")
         aliases = repository_namespace_aliases(binding_document)
+        legacy = repository_legacy_namespaces(binding_document)
         recorded_aliases = projection.get("namespace_aliases")
         if recorded_aliases is not None:
             recorded_digest = _mapping(recorded_aliases, "projection.namespace_aliases").get(
@@ -221,8 +234,23 @@ class RepositoryCorpus:
                     lifecycle=lifecycle,
                     class_ref=class_ref,
                     namespace=member_namespace,
+                    legacy_namespaces=legacy.get(member_id, ()),
                 )
             )
+        unknown_legacy = sorted(set(legacy) - ids)
+        if unknown_legacy:
+            raise RepositoryCorpusError(
+                f"legacy namespaces name repositories outside the corpus: {unknown_legacy}"
+            )
+        # A legacy namespace that is any member's current namespace or registry
+        # id would let one repository read another's records as its own history.
+        for source, olds in legacy.items():
+            for old in olds:
+                if old in namespaces or old in ids:
+                    raise RepositoryCorpusError(
+                        f"legacy namespace {old} of {source} collides with a current "
+                        "repository namespace or registry id"
+                    )
         # An alias target that is another member's registry id would give one
         # namespace two meanings across a re-projection; refuse it now.
         for source, target in aliases.items():
@@ -265,6 +293,46 @@ def repository_namespace_aliases(binding_document: Mapping[str, Any]) -> dict[st
         targets.add(target)
         aliases[source] = target
     return aliases
+
+
+def repository_legacy_namespaces(
+    binding_document: Mapping[str, Any],
+) -> dict[str, tuple[str, ...]]:
+    """The memory-owned registry-id -> legacy namespaces table.
+
+    A legacy namespace is where a repository's records were written before its
+    namespace changed (operator decision 2026-11-20: ``dot-github`` was written
+    as ``quantum-l9-github``). It is read-only: it widens what a read may name,
+    never what a write may name, and it adds or removes no repository.
+    """
+
+    namespace_binding = _mapping(binding_document.get("namespace_binding"), "namespace_binding")
+    raw = namespace_binding.get("repository_legacy_namespaces")
+    if raw is None:
+        return {}
+    table = _mapping(raw, "namespace_binding.repository_legacy_namespaces")
+    legacy: dict[str, tuple[str, ...]] = {}
+    seen: set[str] = set()
+    for source, olds in table.items():
+        if not isinstance(source, str) or not source:
+            raise RepositoryCorpusError("legacy namespace sources must be non-empty registry ids")
+        if not isinstance(olds, list) or not olds:
+            raise RepositoryCorpusError(
+                f"legacy namespaces of {source} must be a non-empty list of namespaces"
+            )
+        values: list[str] = []
+        for old in olds:
+            if not isinstance(old, str):
+                raise RepositoryCorpusError(f"legacy namespace of {source} must be a string")
+            _require_namespace(old, source)
+            if old == source or old in seen:
+                raise RepositoryCorpusError(
+                    f"legacy namespace {old} is claimed twice or names {source} itself"
+                )
+            seen.add(old)
+            values.append(old)
+        legacy[source] = tuple(values)
+    return legacy
 
 
 def namespace_alias_digest(aliases: Mapping[str, str]) -> str:

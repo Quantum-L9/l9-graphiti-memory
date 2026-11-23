@@ -207,3 +207,44 @@ A trusted server-side grant may name the projected set with
 `@l9-repositories`, and it is expanded under decisions 2–5 here. Extends ADR-096
 with a memory-owned per-repository namespace address and alias table.
 Supersedes none.
+
+## Amendment — canonical `dot-github`, legacy namespaces, derived namespaces (2026-11-20)
+
+Operator decisions of 2026-11-20, mirrored from Cursor-Governance
+(`ops/memory/namespace_context.py`, `ops/graphiti/group_registry.yaml`):
+
+1. **`dot-github` is canonical.** Quantum-L9/.github writes under its registry
+   id `dot-github`. Decision 4's alias `dot-github` → `quantum-l9-github` is
+   removed from `namespace_binding.repository_aliases`; `l9-pr-repair` →
+   `pr-repair` stays.
+2. **Legacy namespaces are read-only.** The new memory-owned table
+   `namespace_binding.repository_legacy_namespaces` (`dot-github:
+   [quantum-l9-github]`) keeps records written under a former namespace
+   readable. The loader attaches each list to its member; `@l9-repositories`
+   in a read field expands to it, in a write, promote or maintain field never.
+   The generated group registry carries it as the entry's
+   `legacy_namespaces`, and `resolve_group` reports it as
+   `legacy_group_ids`, which the unconfigured local principal may read but
+   never write. Stored records are not moved or rewritten. The loader refuses a
+   legacy namespace that is any member's namespace or registry id, names a
+   repository outside the corpus, is claimed twice or is forbidden; the
+   generator refuses one that is registered or forbidden.
+3. **Every repository gets a namespace.** An unregistered checkout with an
+   origin remote resolves, with method `derived_from_remote`, to its
+   `owner/name` lowercased with every other run of characters one `-`, trimmed
+   (`acme/My_Repo` → `acme-my-repo`), when that fits `^[a-z][a-z0-9-]{0,61}$`
+   and is not a registered slug, a legacy namespace, the workspace namespace or
+   a forbidden namespace. A registry match and an explicit namespace still win.
+   A checkout without a usable remote keeps the existing read-only fallback.
+   A derived namespace is an address the caller requests; the server's grants
+   still decide (ADR-006, ADR-083).
+
+The corpus projection and both registry mirrors are regenerated from
+Quantum-L9/.github `main` with `tools/authority/project_l9_repository_corpus.py`
+and `tools/authority/generate_group_registry.py`. The identity pin
+`GLOBAL_IDENTITY_AUTHORITY_REVISION` is unchanged.
+
+Rollback: restore the alias `dot-github: quantum-l9-github`, drop the legacy
+table, regenerate the corpus and registry, and revert the resolver. Records
+written under `dot-github` in the meantime stay in that namespace and need an
+explicit grant to be read.

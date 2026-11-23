@@ -18,8 +18,9 @@ writing into a real Neo4j 5.26 (+ GDS 2.13).
 Model stack (settled by the GAR intelligence harvest, ADR-093):
 
 - LLM: OpenAI, ``MODEL_NAME`` (default ``gpt-5.5``) and ``SMALL_MODEL_NAME``
-  (default ``gpt-4.1-nano``) — graphiti-core 0.30.2's own defaults. They
-  replace the harvested ``gpt-4o-mini``, which is a retired-generation model.
+  (default ``gpt-5.6-luna``). graphiti-core 0.30.2's own small default,
+  ``gpt-4.1-nano``, was shut down on 2026-10-23; OpenAI lists ``gpt-5.6-luna``
+  as its replacement (ADR-093, amendment 2026-11-21).
 - Embedder: the model and dimension this repository's projection manifest
   pins (``config/projections/facts-v8.yaml``), not a second copy of them.
 - Cross-encoder: ``OpenAIRerankerClient`` on the small model (it ranks with
@@ -61,7 +62,7 @@ from graphiti_core.llm_client.openai_client import OpenAIClient
 from graphiti_core.nodes import EpisodeType
 
 DEFAULT_MODEL = "gpt-5.5"
-DEFAULT_SMALL_MODEL = "gpt-4.1-nano"
+DEFAULT_SMALL_MODEL = "gpt-5.6-luna"
 MANIFEST = Path(__file__).resolve().parents[2] / "config" / "projections" / "facts-v8.yaml"
 ROUTE_ENV = "L9_QUAL_MODEL_ROUTE"
 #: route -> (credential vault name, OpenAI-compatible base URL, model prefix)

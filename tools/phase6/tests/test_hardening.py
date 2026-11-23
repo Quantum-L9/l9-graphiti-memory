@@ -27,6 +27,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -61,10 +62,16 @@ OIDC = SCRIPTS / "verify_oidc_claims.py"
 POLICY = yaml.safe_load((ROOT / "references/GO_NO_GO_POLICY.yaml").read_text(encoding="utf-8"))
 
 
+#: Working directory for every tool invocation: the fixtures' common root.
+WORK_ROOT = os.path.realpath(tempfile.gettempdir())
+
+
 def run_script(script: Path, *args: object, ok: bool = True) -> subprocess.CompletedProcess[str]:
     command = [sys.executable, str(script), *map(str, args)]
     try:
-        process = subprocess.run(command, text=True, capture_output=True, check=False, timeout=45)
+        # The tools confine operator-supplied paths to their working directory;
+        # every fixture lives under the system temp directory.
+        process = subprocess.run(command, text=True, capture_output=True, check=False, timeout=45, cwd=WORK_ROOT)
     except subprocess.TimeoutExpired as exc:
         raise AssertionError(f"subprocess timed out: {command!r}\nstdout={exc.stdout!r}\nstderr={exc.stderr!r}") from exc
     if ok and process.returncode:
@@ -76,11 +83,14 @@ def ctl(*args: object, ok: bool = True) -> SimpleNamespace:
     stdout = io.StringIO()
     stderr = io.StringIO()
     old_argv = sys.argv
+    old_cwd = os.getcwd()
     try:
         sys.argv = [str(CTL), *map(str, args)]
+        os.chdir(WORK_ROOT)
         with redirect_stdout(stdout), redirect_stderr(stderr):
             returncode = int(phase6ctl.main())
     finally:
+        os.chdir(old_cwd)
         sys.argv = old_argv
     result = SimpleNamespace(args=[str(CTL), *map(str, args)], returncode=returncode, stdout=stdout.getvalue(), stderr=stderr.getvalue())
     if ok and returncode:
@@ -771,6 +781,30 @@ class Phase6HardeningTests(unittest.TestCase):
             audit.write_text(json.dumps({"events": []}), encoding="utf-8")
             empty = run_script(collector, "--audit-export", audit, "--project-id", "project-1", "--audit-id", "audit-1", "--output-root", base / "empty", ok=False)
             self.assertIn("non-empty", empty.stderr + empty.stdout)
+
+    def test_operator_paths_are_confined_to_the_invocation_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            outside = Path(ROOT).resolve() / "config" / "phase6-inputs.example.json"
+            # A path outside the working directory, directly or through '..', is refused.
+            for candidate in (outside, base / ".." / ".." / outside.relative_to(outside.anchor)):
+                escaped = run_script(SCRIPTS / "collect_host_evidence.py", "--config", candidate, "--output", base / "out.json", ok=False)
+                self.assertEqual(escaped.returncode, 2)
+                self.assertIn("outside the directory the tool was invoked from", escaped.stderr)
+            refused = ctl("add-evidence", "--run-dir", outside.parent, "--file", outside, "--artifact-root", base, "--ledger-signing-key", base / "k.pem", ok=False)
+            self.assertEqual(refused.returncode, 2)
+            self.assertIn("outside the directory the tool was invoked from", refused.stderr)
+
+    def test_host_evidence_rejects_option_shaped_ssh_arguments(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            for field, value in (("host", "-oProxyCommand=id"), ("ssh_user", "-oProxyCommand=id"), ("known_hosts_file", "../known_hosts"), ("ssh_port", 70000)):
+                target = {"host": "staging.example.test", "ssh_user": "deploy", "ssh_port": 22, "known_hosts_file": "/etc/ssh/ssh_known_hosts", field: value}
+                config = base / f"{field}.json"
+                config.write_text(json.dumps({"environment": {"name": "staging", "production_forbidden": True}, "target": target}), encoding="utf-8")
+                rejected = run_script(SCRIPTS / "collect_host_evidence.py", "--config", config, "--output", base / f"{field}-out.json", ok=False)
+                self.assertEqual(rejected.returncode, 2, field)
+                self.assertIn("target.", rejected.stderr, field)
 
 
 if __name__ == "__main__":

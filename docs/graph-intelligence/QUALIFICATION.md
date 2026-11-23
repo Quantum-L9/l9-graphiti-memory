@@ -21,7 +21,7 @@ Decision: ADR-091. Suite: `tests/qualification/test_graphiti_live_qualification.
 | Neo4j | 5.26.31 Community | real |
 | Neo4j GDS | 2.13.13 | real |
 | `neo4j` Python driver | 6.3.1 | real |
-| LLM | OpenAI `gpt-5.5` (`MODEL_NAME`), small `gpt-4.1-nano` (`SMALL_MODEL_NAME`) | real |
+| LLM | OpenAI `gpt-5.5` (`MODEL_NAME`), small `gpt-5.6-luna` (`SMALL_MODEL_NAME`) | real |
 | Embedder | `text-embedding-3-large`, 3072 dims, read from `config/projections/facts-v8.yaml` | real |
 | Cross-encoder | `OpenAIRerankerClient` on the small model | real |
 | MCP transport | `GraphitiCoreTransport` (test only) | substituted: calls `graphiti_core` in process using the official tool names, replies and swallowed-failure semantics |
@@ -74,7 +74,8 @@ consecutive times on Neo4j 5.26.31 + GDS 2.13.13.
 
 CI runs it nightly and on dispatch (`.github/workflows/graph-qualification.yml`)
 and fails on a skip. The deterministic live suites, including Neo4j outage and
-restart, run on every PR (`ci.yml` job `graph-live`).
+restart, run in the nightly lane of `ci.yml` (job `graph-live`): nightly when
+`main` changed, and on dispatch (ADR-093 amendment 2026-11-20).
 
 Local command (`graphiti-core` is the test-only `qualification` dependency
 group, pinned and locked in `uv.lock`):

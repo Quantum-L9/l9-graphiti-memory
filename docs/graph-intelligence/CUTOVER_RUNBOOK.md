@@ -98,8 +98,9 @@ mkdir -p "$EVIDENCE_DIR"
 1. The campaign PRs are merged to `main` (`l9-memory-graph-intelligence-v1`,
    PR-A … PR-J), and the deployment runs a release built from that `main`.
    Record `l9-memory --version` and the git SHA.
-2. CI is green on that SHA, including the `graph-live` job. The latest
-   `Graph qualification` workflow run is green.
+2. CI is green on that SHA, including the nightly-lane `graph-live` job. If
+   the nightly lane has not run that SHA yet, dispatch the `CI` workflow on the
+   ref that carries it. The latest `Graph qualification` workflow run is green.
 3. **Back up the canonical store** by the deployment's standard procedure.
    Record the backup identifier. **STOP** if there is no verified backup.
 4. `l9-memory health > "$EVIDENCE_DIR/00-health.json"`. The canonical store
@@ -116,7 +117,7 @@ Ask the operator for approval, showing the exact change. Then:
 2. A Graphiti **0.30.2** MCP server bound to that database, with Graphiti's
    writer credential and its model configuration:
    - `MODEL_NAME=gpt-5.5`
-   - `SMALL_MODEL_NAME=gpt-4.1-nano`
+   - `SMALL_MODEL_NAME=gpt-5.6-luna`
    - embedder `text-embedding-3-large` at **3072** dimensions (the projection
      manifest `config/projections/facts-v8.yaml`)
    - `OPENAI_API_KEY` from the vault
