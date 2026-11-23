@@ -14,10 +14,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+#: owner/name only: the value becomes a gh argument, so it can never begin with "-".
+REPO_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*$")
 
 logger = logging.getLogger("l9.create_issues")
 
@@ -35,16 +38,19 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--create-labels", action="store_true")
     args = parser.parse_args()
+    if not REPO_PATTERN.match(args.repo):
+        parser.error(f"--repo must be <owner>/<name>, got {args.repo!r}")
+    repo = args.repo
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    issues = json.loads((ROOT / "issues.json").read_text(encoding="utf-8"))
-    labels = json.loads((ROOT / "labels.json").read_text(encoding="utf-8"))
+    issues = json.loads((ROOT / ".github" / "issues.json").read_text(encoding="utf-8"))
+    labels = json.loads((ROOT / ".github" / "labels.json").read_text(encoding="utf-8"))
     by_id = {item["id"]: item for item in issues["issues"]}
 
     if not args.dry_run:
         run(["gh", "auth", "status"])
-        run(["gh", "repo", "view", args.repo])
+        run(["gh", "repo", "view", repo])
 
     if args.create_labels:
         for label in labels:
@@ -54,7 +60,7 @@ def main() -> int:
                 "create",
                 label["name"],
                 "--repo",
-                args.repo,
+                repo,
                 "--color",
                 label["color"],
                 "--description",
@@ -75,7 +81,7 @@ def main() -> int:
             "issue",
             "create",
             "--repo",
-            args.repo,
+            repo,
             "--title",
             item["title"],
             "--body-file",
@@ -91,7 +97,7 @@ def main() -> int:
         logger.info("%s: %s", issue_id, url)
 
     if not args.dry_run:
-        lines = ["# Created Issues", "", f"Repository: `{args.repo}`", ""]
+        lines = ["# Created Issues", "", f"Repository: `{repo}`", ""]
         for issue_id in issues["creation_order"]:
             lines.append(f"- `{issue_id}`: {created[issue_id]}")
         (ROOT / "CREATED_ISSUES.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

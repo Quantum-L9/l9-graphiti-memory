@@ -8,9 +8,19 @@
 #   version: 2.2.0
 #   updated: 2026-07-22
 
+import os
 from pathlib import Path
 
-p = Path('.env.example')
+
+def confined(path: str) -> Path:
+    """Resolve *path* inside the checkout this transform runs in, or refuse it."""
+    resolved = os.path.realpath(path)
+    base_dir = os.path.realpath(os.getcwd())
+    if resolved != base_dir and not resolved.startswith(base_dir + os.sep):
+        raise SystemExit(f"{path!r} is outside the checkout the transform runs in")
+    return Path(resolved)
+
+p = confined('.env.example')
 if p.exists():
     text = p.read_text()
     block = """

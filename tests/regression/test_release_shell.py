@@ -42,12 +42,14 @@ def _dry_run(script: str, tmp_path: Path) -> dict:
             "GRAPHITI_MCP_TOKEN": "never-persist-this-graphiti-token",
         }
     )
+    # The writers confine an explicit --path to their working directory.
     result = subprocess.run(
-        [sys.executable, script, "--dry-run", "--path", str(tmp_path / "mcp.json")],
+        [sys.executable, str(ROOT / script), "--dry-run", "--path", str(tmp_path / "mcp.json")],
         check=True,
         capture_output=True,
         text=True,
         env=env,
+        cwd=tmp_path,
     )
     return json.loads(result.stdout)
 
