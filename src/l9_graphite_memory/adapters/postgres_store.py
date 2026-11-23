@@ -58,6 +58,10 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
+from l9_graphite_memory.ports.record_store import (
+    SearchCandidateWindow,
+    search_candidate_window,
+)
 from l9_graphite_memory.ports.service_capability import (
     ServiceWriteCapability,
     require_service_write_capability,
@@ -87,9 +91,17 @@ _SEARCH_RECORDS_PREDICATES = (
     "AND (valid_to IS NULL OR valid_to > %s) AND recorded_at <= %s"
 )
 _SEARCH_RECORDS_ORDER = " ORDER BY recorded_at DESC LIMIT %s"
+# The tag selector is part of the predicate, so the recency window is cut over
+# tag matches only and newer untagged records cannot displace one (ADR-039 amendment 2026-11-22).
+# Containment of a JSON array of strings is exact element equality, the same
+# rule the planner applies.
+_SEARCH_BY_CLASS = " AND memory_class IN %s"
+_SEARCH_BY_TAGS = " AND tags_json::jsonb @> %s::jsonb"
 _SEARCH_RECORDS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_RECORDS_ORDER
-_SEARCH_RECORDS_BY_CLASS_SQL = (
-    _SEARCH_RECORDS_PREDICATES + " AND memory_class IN %s" + _SEARCH_RECORDS_ORDER
+_SEARCH_RECORDS_BY_CLASS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_CLASS + _SEARCH_RECORDS_ORDER
+_SEARCH_RECORDS_BY_TAGS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_TAGS + _SEARCH_RECORDS_ORDER
+_SEARCH_RECORDS_BY_CLASS_AND_TAGS_SQL = (
+    _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_CLASS + _SEARCH_BY_TAGS + _SEARCH_RECORDS_ORDER
 )
 _LIST_RECORDS_PREDICATES = (
     "SELECT record_json FROM memory_records WHERE tenant_id = %s AND namespace = %s"
@@ -164,6 +176,12 @@ class PostgresRecordStore:
         self.dsn = dsn
         self.statement_timeout_ms = statement_timeout_ms
         self._local = threading.local()
+        # Every connection any thread opened, so close() can release them all.
+        # The thread-local slot alone let close() reach only the calling
+        # thread's connection and leaked one server backend per worker thread
+        # (F04).
+        self._connections_lock = threading.Lock()
+        self._connections: list[Any] = []
         self._initialized = False
 
     # -- connection management ------------------------------------------------
@@ -189,6 +207,9 @@ class PostgresRecordStore:
             with connection.cursor() as cursor:
                 cursor.execute("SET statement_timeout = %s", (self.statement_timeout_ms,))
             connection.commit()
+            with self._connections_lock:
+                self._connections = [item for item in self._connections if not item.closed]
+                self._connections.append(connection)
             self._local.connection = connection
         return connection
 
@@ -323,11 +344,13 @@ class PostgresRecordStore:
                 event_json TEXT NOT NULL
             )
             """,
-            "CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox_events(status, next_attempt_at)",
-            "CREATE INDEX IF NOT EXISTS idx_outbox_lease ON outbox_events(status, lease_expires_at)",
+            # A pre-lease outbox table gains its lease columns before any index
+            # that names them is created (A2-L1-05).
             "ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS lease_id TEXT",
             "ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS lease_owner TEXT",
             "ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ",
+            "CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox_events(status, next_attempt_at)",
+            "CREATE INDEX IF NOT EXISTS idx_outbox_lease ON outbox_events(status, lease_expires_at)",
             # One row per durable provider copy, keyed by target identity
             # (ADR-084).
             """
@@ -441,6 +464,11 @@ class PostgresRecordStore:
                     "SELECT pg_advisory_xact_lock(hashtextextended("
                     "'l9-memory-schema-init:' || coalesce(current_schema(), ''), 0))"
                 )
+                # Fails closed before any DDL on a newer schema (F03). On the
+                # current or an older one every statement below re-asserts its
+                # object, so initialization also repairs drift.
+                self._refuse_newer_schema(tx)
+                self._migrate_phase_locks_to_tenants(tx)
                 self._migrate_projection_links_to_targets(tx)
                 for statement in statements:
                     tx.execute(statement)
@@ -509,6 +537,54 @@ class PostgresRecordStore:
         )
 
     @staticmethod
+    def _recorded_schema_version(tx: Any) -> int | None:
+        """Highest schema version the ledger records, or None on an empty schema."""
+
+        tx.execute("SELECT to_regclass('schema_migrations') IS NOT NULL AS present")
+        if not tx.fetchone()["present"]:
+            return None
+        tx.execute("SELECT max(version) AS version FROM schema_migrations")
+        row = tx.fetchone()
+        return None if row is None or row["version"] is None else int(row["version"])
+
+    @classmethod
+    def _refuse_newer_schema(cls, tx: Any) -> None:
+        """Fail closed before any DDL when a newer release owns this schema (F03).
+
+        Read inside the initialization transaction, under the schema advisory
+        lock, so the check and the DDL it guards see one ledger. An older
+        release must never reshape, backfill, or write into tables a newer one
+        migrated: their meaning is not something this code can know.
+        """
+
+        recorded = cls._recorded_schema_version(tx)
+        if recorded is not None and recorded > _SCHEMA_VERSION:
+            raise StoreError(
+                f"postgres store schema version {recorded} is newer than this release "
+                f"supports ({_SCHEMA_VERSION}); refusing to initialize"
+            )
+
+    @staticmethod
+    def _migrate_phase_locks_to_tenants(tx: Any) -> None:
+        """Schema < 7: drop the legacy phase-lock table keyed without a tenant.
+
+        Schema 7 keyed locks by ``(tenant_id, namespace, task_signature)``;
+        earlier tables lack ``tenant_id`` and ``CREATE TABLE IF NOT EXISTS``
+        would keep them, so every later lock insert would fail. Identical in
+        meaning to the SQLite migration: outstanding legacy locks are
+        invalidated rather than assigned an invented tenant owner. A phase
+        lock is a short-lived precondition, never canonical memory.
+        """
+
+        tx.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'phase_locks'"
+        )
+        columns = {str(row["column_name"]) for row in tx.fetchall()}
+        if columns and "tenant_id" not in columns:
+            tx.execute("DROP TABLE phase_locks")
+
+    @staticmethod
     def _projection_link_columns(tx: Any) -> set[str]:
         tx.execute(
             "SELECT column_name FROM information_schema.columns "
@@ -570,11 +646,29 @@ class PostgresRecordStore:
             )
 
     def close(self) -> None:
-        connection = getattr(self._local, "connection", None)
-        if connection is not None and not connection.closed:
-            connection.close()
+        """Close every connection this store opened, on whichever thread.
+
+        A thread that uses the store afterwards finds its slot closed and
+        reconnects, exactly as after a server-side disconnect.
+        """
+
+        with self._connections_lock:
+            connections, self._connections = self._connections, []
+        errors: list[BaseException] = []
+        for connection in connections:
+            if connection.closed:
+                continue
+            try:
+                connection.close()
+            except Exception as exc:  # noqa: BLE001 - close the rest first
+                errors.append(exc)
         self._local.connection = None
         self._initialized = False
+        if errors:
+            raise StoreError(
+                f"postgres store close failed for {len(errors)} connection(s): "
+                f"{self._redact(str(errors[0]))}"
+            )
 
     def health(self) -> dict[str, Any]:
         try:
@@ -843,6 +937,15 @@ class PostgresRecordStore:
             row = cursor.fetchone()
         return self._row_to_record(row) if row else None
 
+    def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
+        with self._cursor() as cursor:
+            cursor.execute(
+                "SELECT record_json FROM memory_records WHERE record_id = %s AND tenant_id = %s",
+                (str(record_id), tenant_id),
+            )
+            row = cursor.fetchone()
+        return self._row_to_record(row) if row else None
+
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str
     ) -> MemoryRecord | None:
@@ -863,8 +966,17 @@ class PostgresRecordStore:
         request: MemorySearchRequest,
         namespaces: tuple[str, ...],
     ) -> list[MemoryRecord]:
+        return list(self.search_record_window(tenant_id, request, namespaces).records)
+
+    def search_record_window(
+        self,
+        tenant_id: str,
+        request: MemorySearchRequest,
+        namespaces: tuple[str, ...],
+    ) -> SearchCandidateWindow:
+        window = search_candidate_window(request.limit)
         if not namespaces:
-            return []
+            return SearchCandidateWindow(records=(), window=window, truncated=False)
         states = [MemoryState.ACTIVE.value]
         if request.include_superseded:
             states.append(MemoryState.SUPERSEDED.value)
@@ -884,14 +996,26 @@ class PostgresRecordStore:
         # constant string is selected.
         if request.memory_classes:
             params.append(tuple(item.value for item in request.memory_classes))
+        if request.tags:
+            params.append(_json(list(request.tags)))
+        if request.memory_classes and request.tags:
+            statement = _SEARCH_RECORDS_BY_CLASS_AND_TAGS_SQL
+        elif request.memory_classes:
             statement = _SEARCH_RECORDS_BY_CLASS_SQL
+        elif request.tags:
+            statement = _SEARCH_RECORDS_BY_TAGS_SQL
         else:
             statement = _SEARCH_RECORDS_SQL
-        params.append(request.limit * 20)
+        # One row past the window proves whether the window was exhausted.
+        params.append(window + 1)
         with self._cursor() as cursor:
             cursor.execute(statement, params)
             rows = cursor.fetchall()
-        return [self._row_to_record(row) for row in rows]
+        return SearchCandidateWindow(
+            records=tuple(self._row_to_record(row) for row in rows[:window]),
+            window=window,
+            truncated=len(rows) > window,
+        )
 
     def list_records(
         self,

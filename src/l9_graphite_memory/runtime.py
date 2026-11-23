@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,9 +40,12 @@ from l9_graphite_memory.graph.ports import GraphIntelligencePort
 from l9_graphite_memory.graph.service import GraphIntelligenceService, GraphServiceConfig
 from l9_graphite_memory.group_resolver import GroupResolution, resolve_group
 from l9_graphite_memory.observability import configure_logging
+from l9_graphite_memory.ports import RecordStore
 from l9_graphite_memory.projections.runtime import graph_projection_adapter
 from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION, PACKAGE_VERSION
+
+_log = logging.getLogger("l9.memory.runtime")
 
 #: The capability families a full-capability deployment proves independently.
 READINESS_FAMILIES: tuple[str, ...] = (
@@ -329,26 +333,61 @@ def build_runtime(
 
     settings = load_settings(config_path)
     configure_logging(settings.log_level, json_output=settings.json_logs)
+    # build_store is the single initialization owner: it initializes the store
+    # before the backend-transition guard reads it (ADR-077). The service is
+    # not initialized a second time here; MemoryService.initialize() only
+    # re-initializes the store, which would re-run every DDL statement,
+    # including the outbox ALTERs a live worker contends with (A2-L1-06, F09;
+    # ADR-072 amendment 2026-11-22).
     store = build_store(settings)
-    # Legacy settings yield the one scalar adapter as a one-target runtime;
-    # manifest settings yield every compiled target. Either way the service
-    # receives the runtime, never a raw manifest (ADR-084).
+    graph_intelligence: GraphIntelligencePort | None = None
+    active_memory: ActiveMemoryBinding | None = None
+    # Everything after the store is acquired is covered: a failure anywhere in
+    # composition releases what was already opened, never only the store and
+    # never only on some steps (F10).
     try:
+        # Legacy settings yield the one scalar adapter as a one-target runtime;
+        # manifest settings yield every compiled target. Either way the service
+        # receives the runtime, never a raw manifest (ADR-084).
         projections = build_projection_runtime(settings)
         graph_intelligence = build_graph_intelligence(settings)
         active_memory = build_active_memory(settings, secret_provider=secret_provider)
-    except Exception:
-        store.close()
+        service = MemoryService(store, projections)
+        return MemoryRuntime(
+            settings=settings,
+            service=service,
+            graph_intelligence=graph_intelligence,
+            graph_service=build_graph_service(settings, service, graph_intelligence),
+            active_memory=active_memory,
+        )
+    except BaseException:
+        _release_partial_runtime(store, graph_intelligence, active_memory)
         raise
-    service = MemoryService(store, projections)
-    service.initialize()
-    return MemoryRuntime(
-        settings=settings,
-        service=service,
-        graph_intelligence=graph_intelligence,
-        graph_service=build_graph_service(settings, service, graph_intelligence),
-        active_memory=active_memory,
-    )
+
+
+def _release_partial_runtime(
+    store: RecordStore,
+    graph_intelligence: GraphIntelligencePort | None,
+    active_memory: ActiveMemoryBinding | None,
+) -> None:
+    """Close what a failed composition opened, in reverse order, every step.
+
+    A teardown failure is logged and the next resource is still released; the
+    composition error the caller re-raises is never replaced by a cleanup one.
+    """
+
+    steps: list[tuple[str, Callable[[], None]]] = []
+    if active_memory is not None:
+        binding = active_memory
+        steps.append(("active memory", lambda: _run_sync(binding.close())))
+    if graph_intelligence is not None:
+        steps.append(("graph intelligence", graph_intelligence.close))
+    steps.append(("canonical store", store.close))
+    for label, close in steps:
+        try:
+            close()
+        except Exception:  # noqa: BLE001 - release the remaining resources
+            _log.warning("failed to release %s after a composition failure", label, exc_info=True)
 
 
 def build_graph_service(
