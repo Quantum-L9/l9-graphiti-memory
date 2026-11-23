@@ -69,6 +69,12 @@ class LifecycleProjection:
         return []
 
 
+def _maintainer(principal):
+    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-007)."""
+
+    return principal.model_copy(update={"maintain_namespaces": ("repo-a",)})
+
+
 @pytest.fixture
 def projection() -> LifecycleProjection:
     return LifecycleProjection()
@@ -124,7 +130,7 @@ def test_supersession_atomically_emits_canonical_transition_and_retirement(
     original = _write(service, principal, "the pipeline runs on ubuntu-20.04")
     replacement = _write(
         service,
-        principal,
+        _maintainer(principal),
         "the pipeline runs on ubuntu-latest",
         supersedes=(original.record_id,),
     )
@@ -156,7 +162,7 @@ def test_supersession_retirement_is_rolled_back_with_the_transition(
     with pytest.raises(StoreError):
         _write(
             service,
-            principal,
+            _maintainer(principal),
             "second observation",
             supersedes=(original.record_id,),
         )
@@ -173,7 +179,9 @@ def test_worker_retires_the_superseded_projection(
     assert projection.projected == [original.record_id]
     assert store.get_projection_link(original.record_id, "lifecycle") is not None
 
-    replacement = _write(service, principal, "revised truth", supersedes=(original.record_id,))
+    replacement = _write(
+        service, _maintainer(principal), "revised truth", supersedes=(original.record_id,)
+    )
     _drain(worker)
 
     retired_ids = [record_id for record_id, _ in projection.retired]
@@ -256,7 +264,9 @@ def test_retirement_of_an_unprojected_record_is_satisfied(
     """
 
     original = _write(service, principal, "never projected")
-    replacement = _write(service, principal, "replacement", supersedes=(original.record_id,))
+    replacement = _write(
+        service, _maintainer(principal), "replacement", supersedes=(original.record_id,)
+    )
 
     # Drop the project event so the original is never projected, leaving the
     # retire event to run against a record that has no link.
