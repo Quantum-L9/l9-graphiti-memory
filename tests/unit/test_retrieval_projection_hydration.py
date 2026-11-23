@@ -68,6 +68,12 @@ class PinnedProjection:
         )
 
 
+def _maintainer(principal):
+    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-007)."""
+
+    return principal.model_copy(update={"maintain_namespaces": ("repo-a",)})
+
+
 def _service():
     store = InMemoryRecordStore()
     projection = PinnedProjection()
@@ -104,7 +110,7 @@ def test_projection_hit_outside_the_store_window_is_hydrated(principal, monkeypa
 def test_hydrated_hit_still_obeys_lifecycle_and_temporal_filters(principal, monkeypatch) -> None:
     store, projection, service = _service()
     old = _write(service, principal, "who is the owner of the billing service")
-    _write(service, principal, "who is the new owner", supersedes=(old.record_id,))
+    _write(service, _maintainer(principal), "who is the new owner", supersedes=(old.record_id,))
     assert store.get_record(old.record_id).state is MemoryState.SUPERSEDED
     projection.record_id = old.record_id
     monkeypatch.setattr(store, "search_records", lambda *args, **kwargs: [])

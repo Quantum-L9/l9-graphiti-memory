@@ -20,6 +20,12 @@ from l9_graphite_memory.contracts import (
 )
 
 
+def _maintainer(principal):
+    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-007)."""
+
+    return principal.model_copy(update={"maintain_namespaces": ("repo-a",)})
+
+
 def _write(memory_service, principal, content: str, **kwargs):
     return memory_service.write(
         principal,
@@ -36,7 +42,7 @@ def test_lineage_replays_supersession_and_references(memory_service, principal) 
     base = _write(memory_service, principal, "base fact")
     replacement = _write(
         memory_service,
-        principal,
+        _maintainer(principal),
         "replacement fact",
         supersedes=(base.record_id,),
         references=(base.record_id,),

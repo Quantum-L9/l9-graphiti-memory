@@ -8,7 +8,11 @@
 #   version: 2.2.0
 #   updated: 2026-07-22
 
-"""Namespace policy with exact and glob-based grants."""
+"""Namespace policy with exact and glob-based grants.
+
+Grant patterns follow ``fnmatchcase`` with no separator awareness; see
+:meth:`NamespacePolicy._matches` and the ADR-006 amendment of 2026-11-22.
+"""
 
 from __future__ import annotations
 
@@ -42,6 +46,24 @@ class NamespacePolicy:
 
     @staticmethod
     def _matches(namespace: str, patterns: tuple[str, ...]) -> bool:
+        """Whether *namespace* matches any grant pattern.
+
+        Semantics recorded in the ADR-006 amendment of 2026-11-22.
+
+        Grant glob semantics, exactly as ``fnmatch.fnmatchcase`` defines them:
+
+        * a grant with no metacharacter is an exact, case-sensitive match;
+        * ``*`` matches any run of characters, **including** ``/``, ``:`` and
+          ``.``: the matcher has no separator, so ``team-*`` reaches
+          ``team-a``, ``team-a/secret`` and ``team-a:other`` alike. A grant
+          meant for one namespace must name it exactly;
+        * ``?`` matches one character, and ``[...]`` a character class.
+
+        The namespace side is a literal: the request contracts refuse ``*?[]``
+        in a namespace (``contracts.identity.require_namespace``), so a request
+        cannot name a namespace that reads as a pattern.
+        """
+
         return any(fnmatchcase(namespace, pattern) for pattern in patterns)
 
     def evaluate(
