@@ -249,3 +249,28 @@ Graph and semantic systems remain optional, non-canonical projections.
 Validation: `tests/regression/test_l2_r_readiness_projection_required.py`.
 Rollback: restore `required=projection_selected` in `MemoryRuntime.readiness()`;
 no stored state or contract field changes.
+
+## Amendment — active-memory bus health and group visibility (2026-11-22)
+
+Campaign `layer3-memory-agent-interaction-repair-v1`, lane L3-XL, item XL-07.
+Documentation only; this records how two Layer 3 changes bear on the
+active-memory family that `readiness()` composes. Neither changes the family's
+`required`, `healthy` or `ready` rules above.
+
+1. **Bus health proves SUBSCRIBE.** The bus health probe now subscribes to and
+   unsubscribes from a probe channel inside the manifest's `agent.*` pattern,
+   and reports the outcome in a separate `subscribe_proven` field. The
+   capability list is unchanged (`["ping", "publish"]`), so the active-memory
+   family's readiness verdict is unchanged; a consumer that needs proof of
+   SUBSCRIBE reads `subscribe_proven` (L3 PR #162, ADP-24; ADR-068 amendment
+   of 2026-11-22).
+2. **Group-scoped sessions see only their authorized groups.** Under operator
+   decision D1′, a session opened with groups hears the deployment-wide leg
+   plus the leg of each group it is authorized for, and nothing else.
+   Deployment-wide events carry no group-private data. This is SDK-level
+   policy, not a Redis credential boundary: every agent of a deployment holds
+   the same Redis credential (L3 PRs #161 and #163; ADR-065 amendment, D1′).
+
+Validation: covered by the tests named in those PRs; this amendment adds none.
+Rollback: delete this section; no code, stored state or contract field depends
+on it.
