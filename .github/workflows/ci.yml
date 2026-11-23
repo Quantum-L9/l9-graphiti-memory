@@ -113,7 +113,7 @@ jobs:
       # SonarQube Cloud step below. Never echoed, never written to a file.
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           # Full history: SonarQube Cloud new-code detection and blame need it.
           fetch-depth: 0
@@ -137,7 +137,7 @@ jobs:
       # global law from the pinned semantic authority (release binding
       # authority.revision); nothing from it is copied into this repository.
       - name: Check out the bound semantic authority
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: Quantum-L9/.github
           ref: d4397e53f8f4c23458a80f87db9552463ad9e26f
@@ -167,12 +167,12 @@ jobs:
           --cov=l9_graphite_memory --cov-branch --cov-fail-under=44
           --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
           tests/unit tests/regression tests/security tests/conformance tests/integration
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: validation-py${{ matrix.python-version }}
           path: validation/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: coverage-py${{ matrix.python-version }}
@@ -235,7 +235,7 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           enable-cache: true
@@ -449,7 +449,7 @@ jobs:
           --cov=l9_graphite_memory --cov-branch
           --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
           tests
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: coverage-full-py3.12
