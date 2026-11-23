@@ -36,6 +36,7 @@ import hashlib
 import http.client
 import http.server
 import json
+import os
 import secrets
 import sys
 import time
@@ -597,6 +598,21 @@ def _mismatch_check(
     }
 
 
+def _confined(path: Path) -> Path:
+    """Resolve a command-line path and require it inside the invocation directory.
+
+    A caller, a person or an agent, cannot make this tool read or write a file
+    outside the directory it was started from: ``../`` and symlinks resolve first.
+    """
+
+    resolved = os.path.realpath(path)
+    base_dir = os.path.realpath(os.getcwd())
+    if resolved != base_dir and not resolved.startswith(base_dir + os.sep):
+        msg = f"path {os.fspath(path)!r} is outside the directory the tool was invoked from"
+        raise ValueError(msg)
+    return Path(resolved)
+
+
 def write_receipt(receipt: dict[str, Any], path: Path) -> None:
     """Create the receipt file; an existing file is never replaced."""
 
@@ -620,8 +636,13 @@ def main(argv: list[str] | None = None) -> int:
         "--no-browser", action="store_true", help="print the URLs instead of opening them"
     )
     args = parser.parse_args(argv)
-    if args.output.exists():
-        sys.stderr.write(f"FAIL: {args.output} already exists; a receipt is never replaced\n")
+    try:
+        output = _confined(args.output)
+    except ValueError as exc:
+        sys.stderr.write(f"FAIL: {exc}\n")
+        return 2
+    if output.exists():
+        sys.stderr.write(f"FAIL: {output} already exists; a receipt is never replaced\n")
         return 2
     request = ReceiptRequest(
         issuer=args.issuer,
@@ -634,16 +655,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         receipt = run_receipt(request, open_browser=(lambda url: None) if args.no_browser else None)
-        write_receipt(receipt, args.output)
+        write_receipt(receipt, output)
     except (ReceiptError, ConfigurationError, OSError) as exc:
         sys.stderr.write(f"FAIL: {exc}\n")
         return 2
     if receipt["status"] != "passed":
         sys.stdout.write(
-            f"FAIL: {', '.join(receipt['failed_checks'])}; receipt written to {args.output}\n"
+            f"FAIL: {', '.join(receipt['failed_checks'])}; receipt written to {output}\n"
         )
         return 1
-    sys.stdout.write(f"PASS: PKCE receipt written to {args.output}\n")
+    sys.stdout.write(f"PASS: PKCE receipt written to {output}\n")
     return 0
 
 
