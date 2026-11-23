@@ -12,8 +12,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 from uuid import UUID
 
 from l9_graphite_memory.contracts import (
@@ -44,6 +45,36 @@ from l9_graphite_memory.contracts.generated_data import (
 
 from .phase_lock import PhaseLockPrecondition
 from .service_capability import ServiceWriteCapability
+
+#: Canonical search candidate window, as a multiple of the request limit. One
+#: policy for every store: the stores used to disagree (x10 in memory, x20 in
+#: SQLite and PostgreSQL), so the same request could find a record on one
+#: backend and miss it on another (ADR-039 amendment 2026-11-22).
+SEARCH_CANDIDATE_WINDOW_FACTOR: Final[int] = 20
+
+
+def search_candidate_window(limit: int) -> int:
+    """Number of most-recent candidates a store returns for ``limit`` hits."""
+
+    return limit * SEARCH_CANDIDATE_WINDOW_FACTOR
+
+
+@dataclass(frozen=True)
+class SearchCandidateWindow:
+    """The canonical candidates one search read, and whether the window was full.
+
+    ``records`` are the most recent records matching every selector the store
+    applies -- tenant, namespace, lifecycle state, memory class, confidence,
+    valid time, transaction time, and the tag selector -- newest first, at most
+    ``window`` of them. ``truncated`` is True when more records matched those
+    selectors than the window holds, so selection that happens after the store
+    (lexical relevance) may have missed an older match. A store proves it by
+    reading one row past the window; it never guesses (ADR-039 amendment 2026-11-22).
+    """
+
+    records: tuple[MemoryRecord, ...]
+    window: int
+    truncated: bool
 
 
 class RecordStore(Protocol):
@@ -81,7 +112,22 @@ class RecordStore(Protocol):
         """
         ...
 
-    def get_record(self, record_id: UUID) -> MemoryRecord | None: ...
+    def get_record(self, record_id: UUID) -> MemoryRecord | None:
+        """Identity-only read: the record with this id, whatever its tenant.
+
+        Confinement is the caller's job. Code serving a principal reads
+        through :meth:`get_record_for_tenant` instead, so a record of another
+        tenant is indistinguishable from a missing one (F13). This primitive
+        remains for system processes that hold no tenant, such as the outbox
+        worker resolving an event's aggregate.
+        """
+
+    def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
+        """The record with this id only if it belongs to ``tenant_id``.
+
+        The tenant is part of the store's own predicate, so a mismatch reads
+        as ``None`` and never returns another tenant's payload (F13).
+        """
 
     def find_by_idempotency(
         self,
@@ -95,7 +141,22 @@ class RecordStore(Protocol):
         tenant_id: str,
         request: MemorySearchRequest,
         namespaces: tuple[str, ...],
-    ) -> list[MemoryRecord]: ...
+    ) -> list[MemoryRecord]:
+        """The records of :meth:`search_record_window`, as a list."""
+
+    def search_record_window(
+        self,
+        tenant_id: str,
+        request: MemorySearchRequest,
+        namespaces: tuple[str, ...],
+    ) -> SearchCandidateWindow:
+        """Read the canonical search candidates and report window exhaustion.
+
+        The tag selector is applied inside the store's own predicate, before
+        the window is cut: every requested tag must be on the record. A tag
+        match therefore can never be displaced by newer untagged records. The
+        window is ``search_candidate_window(request.limit)`` on every store.
+        """
 
     def list_records(
         self,
