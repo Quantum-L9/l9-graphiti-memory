@@ -5,13 +5,16 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-27
+#   version: 2.3.0
+#   updated: 2026-11-22
 
 from __future__ import annotations
 
 import os
+import threading
+import time
 import uuid
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -79,9 +82,81 @@ def make_postgres_store(schema: str | None = None):
     finally:
         bootstrap.close()
 
-    store = PostgresRecordStore(f"{base_dsn} options=-csearch_path={schema}")
+    store = PostgresRecordStore(schema_bound_dsn(base_dsn, schema))
     store.test_schema = schema
+    # Prove the binding took: a DSN that silently lost its search_path would
+    # put every "isolated" test in the database's default schema. Only schema
+    # names reach the message, never the conninfo, which can carry a password.
+    with store._cursor() as cursor:
+        cursor.execute("SELECT current_schema() AS schema")
+        bound = cursor.fetchone()["schema"]
+    if bound != schema:
+        store.close()
+        raise AssertionError(
+            f"test store bound to schema {bound!r}, expected isolated schema {schema!r}"
+        )
     return store
+
+
+def schema_bound_dsn(base_dsn: str, schema: str) -> str:
+    """Return ``base_dsn`` with ``search_path`` pinned to ``schema``.
+
+    ``base_dsn`` may be keyword (``host=... dbname=...``) or URI
+    (``postgresql://...``) form. Appending ``options=...`` as text only works
+    for the keyword form: libpq folds a suffix after a URI into the database
+    name, and a second ``options`` keyword silently replaces the first. The
+    conninfo is therefore parsed and recomposed by the driver, and any
+    ``options`` the caller already set are kept, with the search path appended.
+    """
+
+    import psycopg2.extensions
+
+    existing = psycopg2.extensions.parse_dsn(base_dsn).get("options", "").strip()
+    pinned = f"-csearch_path={schema}"
+    options = f"{existing} {pinned}" if existing else pinned
+    return psycopg2.extensions.make_dsn(base_dsn, options=options)
+
+
+def run_concurrently(workers: Sequence[Callable[[], object]], *, timeout: float) -> list[object]:
+    """Run ``workers`` on separate threads released together; prove each finished.
+
+    Returns each worker's result in order. Raises ``AssertionError`` when any
+    worker is still running at ``timeout`` (a hang) or raised anything at all --
+    not only ``StoreError`` -- so a concurrency case can never pass because a
+    worker died or stalled before reaching the state the test then inspects.
+    A thread's exception is otherwise only printed by ``threading.excepthook``
+    and never fails the test.
+    """
+
+    count = len(workers)
+    barrier = threading.Barrier(count)
+    results: list[object] = [None] * count
+    errors: list[BaseException | None] = [None] * count
+
+    def run(index: int) -> None:
+        try:
+            barrier.wait(timeout)
+            results[index] = workers[index]()
+        except BaseException as exc:  # noqa: BLE001 -- every outcome is recorded, then asserted
+            errors[index] = exc
+
+    threads = [
+        threading.Thread(target=run, args=(index,), daemon=True, name=f"l9-worker-{index}")
+        for index in range(count)
+    ]
+    deadline = time.monotonic() + timeout
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    hung = [index for index, thread in enumerate(threads) if thread.is_alive()]
+    if hung:
+        raise AssertionError(f"workers {hung} did not finish within {timeout}s")
+    failed = [(index, exc) for index, exc in enumerate(errors) if exc is not None]
+    if failed:
+        summary = ", ".join(f"{index}: {type(exc).__name__}: {exc}" for index, exc in failed)
+        raise AssertionError(f"workers raised: {summary}") from failed[0][1]
+    return results
 
 
 def make_store(backend: str, tmp_path: Path):
