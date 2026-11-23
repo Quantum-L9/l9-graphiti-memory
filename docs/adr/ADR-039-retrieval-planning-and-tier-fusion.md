@@ -73,3 +73,50 @@ Disable optional rewrite/rerank adapters and use canonical lexical-temporal rank
 Harvests PipelineRouter shape without its identity and failure defects.
 
 No later ADR supersedes this decision as of 2026-07-21.
+
+## Amendment 2026-11-22 — Tag selection inside the canonical candidate window
+
+Campaign `layer1-memory-repair-v1`, lane STO, finding F01. Everything above
+stands; this amendment changes only where the tag selector is applied and how
+the canonical candidate window is sized and reported.
+
+**Defect.** The canonical stores cut their recency window over tenant,
+namespace, state, class, confidence and time only. The tag selector (ADR-082)
+and lexical relevance ran afterwards in the planner. The window was
+`limit * 20` in SQLite and PostgreSQL but `limit * 10` in memory. One record
+tagged `session_continuation` followed by 401 newer untagged records produced
+zero hits for a tag-selected search, and no signal.
+
+**Decision.**
+
+- The tag selector is part of every store's predicate, applied before the
+  window is cut. Every requested tag must be on the record: PostgreSQL
+  `tags_json::jsonb @> $tags::jsonb`, SQLite `NOT EXISTS` over `json_each`, and
+  in memory a set inclusion. That is the planner's own `_matches_tags` rule,
+  which stays as a harmless second check.
+- One window policy, `SEARCH_CANDIDATE_WINDOW_FACTOR = 20`, is defined once in
+  `ports/record_store.py` and used by all three stores. The in-memory window
+  therefore grows from `limit * 10` to `limit * 20`.
+- `RecordStore.search_record_window` returns a `SearchCandidateWindow` with
+  the records, the window size, and `truncated`. A store proves truncation by
+  reading one row past the window; it never estimates. `search_records` keeps
+  its list signature for existing callers.
+- `SearchReceipt.candidate_window_truncated` carries the signal. It defaults to
+  `False`, meaning not proven truncated, so existing serialized receipts still
+  validate. Wiring the planner to `search_record_window` and populating the
+  field belongs to the service lane.
+- Lexical selection is **not** pushed into the stores. Relevance is the
+  ranking policy's tokenizer (`[A-Za-z0-9_-]{2,}`, lowercased, plus assertion
+  fields). Reproducing it in two SQL dialects would give lexical semantics a
+  second owner, and case folding differs between Python, PostgreSQL
+  collations and SQLite. A search whose window filled is instead reported as
+  truncated, so an older lexical-only match beyond the window is disclosed,
+  never silently lost. Projection hits outside the window are already re-read
+  from canonical state.
+
+**Invariants added.** A tag-selected record that matches every other
+store-side selector is always inside the window, whatever the number of newer
+untagged records. All stores use one window for one request.
+
+**Validation.** `tests/regression/test_l1_sto_f01_search_window.py`, on the
+in-memory, SQLite and PostgreSQL stores.
