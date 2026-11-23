@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.0
-#   updated: 2026-11-20
+#   version: 2.6.0
+#   updated: 2026-11-23
 
 # Two lanes, one workflow (ADR-093 and ADR-097 amendments, 2026-11-20):
 #
@@ -24,6 +24,13 @@
 #
 # Each live suite still fails on a skip. The expensive ones run once a night,
 # and only when main changed.
+#
+# Coverage (ADR-104 amendment, 2026-11-23): Core's required check judges the
+# test selection every pull-request and push job runs (l9-ci-core
+# tools/pr_expense_guard.py, make-v2) and blocks a whole-tree pytest there. On
+# `pull_request` and `push`, `validate` therefore collects coverage over a
+# literal, bounded path list with its own measured floor; the whole suite with
+# branch coverage runs in `validate` on `schedule` and `workflow_dispatch`.
 name: CI
 on:
   push:
@@ -57,8 +64,10 @@ jobs:
         run: python3 tools/ci/nightly_head_gate.py --workflow ci.yml
 
   validate:
-    # PR lane only.
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    # PR lane, plus the nightly and dispatched whole-suite coverage run.
+    if: >-
+      github.event_name == 'pull_request' || github.event_name == 'push' ||
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -141,15 +150,32 @@ jobs:
         env:
           L9_SEMANTIC_AUTHORITY_ROOT: build/semantic-authority
       # Release evidence (audit P2-03): a coverage report the release-analysis
-      # tooling can map to new code. Collected as a separate run against the
-      # full suite so the release-validation run that V-001 derives its suite
-      # proof from (ADR-101) is untouched; coverage.xml is uploaded next to the
+      # tooling can map to new code. Collected as a separate run so the
+      # release-validation run that V-001 derives its suite proof from
+      # (ADR-101) is untouched; coverage.xml is uploaded next to the
       # validation manifest.
-      - name: Collect coverage report
+      #
+      # Pull requests and pushes collect it over a literal, bounded path list
+      # (Core's PR test-expense judge rejects a whole-tree pytest here) with
+      # PostgreSQL and Redis still provisioned, so the store, ledger, outbox
+      # and conformance matrices still run against the real backends. Measured
+      # 2026-11-23: 44.09% branch coverage of l9_graphite_memory, so the floor
+      # is 44. Deployment, external-runtime and qualification tests run in the
+      # whole-suite step below and in scripts/validate_release.sh.
+      - name: Collect coverage report (bounded PR selection)
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        run: >-
+          PYTHONPATH=src pytest -q -p no:cacheprovider
+          --cov=l9_graphite_memory --cov-branch --cov-fail-under=44
+          --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+          tests/unit tests/regression tests/security tests/conformance tests/integration
+      - name: Collect coverage report (whole suite, nightly and dispatch)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: >-
           PYTHONPATH=src pytest -q -p no:cacheprovider
           --cov=l9_graphite_memory --cov-branch
           --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+          tests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
