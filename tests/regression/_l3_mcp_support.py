@@ -7,12 +7,13 @@ import json
 import urllib.error
 from collections.abc import Callable
 from email.message import Message
-from types import SimpleNamespace
 from typing import Any
 
 from l9_graphite_memory.adapters import InMemoryRecordStore, NullProjection
+from l9_graphite_memory.config import MemorySettings
 from l9_graphite_memory.contracts import MemoryPrincipal
 from l9_graphite_memory.remote_client import AgentCredentials, RemoteMemoryClient
+from l9_graphite_memory.runtime import MemoryRuntime
 from l9_graphite_memory.server import MCPServer
 from l9_graphite_memory.services import MemoryService
 
@@ -43,7 +44,8 @@ def server_raising(exc: BaseException) -> MCPServer:
         raise exc
 
     service.health = raising  # type: ignore[method-assign]
-    return MCPServer(SimpleNamespace(service=service, graph_service=None))  # type: ignore[arg-type]
+    # The runtime port includes settings. A missing distill root stays None.
+    return MCPServer(MemoryRuntime(settings=MemorySettings(), service=service))
 
 
 def call(server: MCPServer, name: str, arguments: dict[str, Any], **extra: Any) -> Any:
