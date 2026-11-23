@@ -71,6 +71,12 @@ class AdmissionEngine:
         elif duplicate_record_exists:
             reasons.append("idempotent duplicate already exists")
             status = WriteStatus.DUPLICATE
+        elif not normalization.normalized_content:
+            # Whitespace, line breaks and zero-width characters normalize away.
+            # Nothing is left to admit, so the write is a governed rejection
+            # here rather than a ValidationError when the record is built.
+            reasons.append("normalized content is empty")
+            status = WriteStatus.REJECTED
         elif request.memory_class not in self.policy.allowed_classes:
             reasons.append(f"memory class {request.memory_class.value} is not admitted")
             status = WriteStatus.REJECTED
@@ -166,5 +172,8 @@ class AdmissionEngine:
             status=status,
             reasons=tuple(reasons),
             warnings=tuple(warnings),
+            # The decision names the policy that made it (ADR-007), never the
+            # contract default: a configured policy version must reach the receipt.
+            policy_version=self.policy.policy_version,
             candidate_digest=normalization.normalized_digest,
         )
