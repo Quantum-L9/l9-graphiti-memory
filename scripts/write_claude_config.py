@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import sys
 from pathlib import Path
@@ -33,6 +34,21 @@ def default_path() -> Path:
     if system == "Windows":
         return Path.home() / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
     return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+def _confined(path: Path) -> Path:
+    """Resolve a command-line path and require it inside the invocation directory.
+
+    A caller, a person or an agent, cannot make this tool read or write a file
+    outside the directory it was started from: ``../`` and symlinks resolve first.
+    """
+
+    resolved = os.path.realpath(path)
+    base_dir = os.path.realpath(os.getcwd())
+    if resolved != base_dir and not resolved.startswith(base_dir + os.sep):
+        msg = f"path {os.fspath(path)!r} is outside the directory the tool was invoked from"
+        raise ValueError(msg)
+    return Path(resolved)
 
 
 def server_entry() -> dict[str, object]:
@@ -67,9 +83,9 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--path", type=Path, default=None)
     args = parser.parse_args()
-    sys.stdout.write(
-        json.dumps(write_config(dry_run=args.dry_run, path=args.path), indent=2) + "\n"
-    )
+    # Only an explicit --path is caller-supplied; the default is the per-user Claude config.
+    path = _confined(args.path) if args.path is not None else None
+    sys.stdout.write(json.dumps(write_config(dry_run=args.dry_run, path=path), indent=2) + "\n")
     return 0
 
 

@@ -31,6 +31,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from phase6_integrity import confined
+
 
 def load(path: Path) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8"))
@@ -45,7 +47,8 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args()
-    config = load(args.config)
+    config = load(confined(args.config))
+    output = confined(args.output)
     if config["repository"]["name"] != "Quantum-L9/l9-deploy":
         raise ValueError("unexpected repository")
     if config["environment"]["name"] != "staging" or config["environment"]["production_forbidden"] is not True:
@@ -66,14 +69,16 @@ def main() -> int:
         "requested_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     }
     body = {"event_type": "l9.release.requested.v1", "client_payload": request}
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    payload = json.dumps(body, indent=2, sort_keys=True) + "\n"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(payload, encoding="utf-8")
     if not args.execute:
-        print(json.dumps({"status": "DRY_RUN", "output": str(args.output)}, indent=2))
+        print(json.dumps({"status": "DRY_RUN", "output": str(output)}, indent=2))
         return 0
     if os.environ.get("PHASE6_EXECUTE") != "YES":
         raise ValueError("PHASE6_EXECUTE=YES is required for dispatch")
-    proc = subprocess.run(["gh", "api", "--method", "POST", "repos/Quantum-L9/l9-deploy/dispatches", "--input", str(args.output)], text=True, capture_output=True, check=False)
+    # The body goes over stdin: no operator-supplied value becomes a gh argument.
+    proc = subprocess.run(["gh", "api", "--method", "POST", "repos/Quantum-L9/l9-deploy/dispatches", "--input", "-"], input=payload, text=True, capture_output=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip())
     print(json.dumps({"status": "DISPATCHED", "repository": "Quantum-L9/l9-deploy"}, indent=2))
