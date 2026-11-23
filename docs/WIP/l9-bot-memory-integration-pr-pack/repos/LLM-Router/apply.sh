@@ -46,6 +46,7 @@ rollback() {
 }
 trap rollback ERR INT TERM
 cp -R "$PACK_DIR/files/." .
+python3 "$PACK_DIR/../../scripts/place-package-overlays.py"
 
 if [[ "${SKIP_LOCKFILE:-0}" != "1" && -f package.json ]]; then
   npm install --package-lock-only --ignore-scripts --no-audit --no-fund

@@ -46,6 +46,7 @@ rollback() {
 }
 trap rollback ERR INT TERM
 cp -R "$PACK_DIR/files/." .
+python3 "$PACK_DIR/../../scripts/place-package-overlays.py"
 python3 "$PACK_DIR/transform.py"
 rm -f src/services/llm-stub.ts
 if [[ "${SKIP_LOCKFILE:-0}" != "1" ]]; then (cd packages/bot-interop && npm install --package-lock-only --ignore-scripts --no-audit --no-fund); fi
