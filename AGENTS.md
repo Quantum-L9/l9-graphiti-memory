@@ -61,3 +61,13 @@ Exactly one formatter owns each language. Do not reformat a file with a tool oth
 Generated from `environment/ide/policy.json` in the governance clone by `ops/scripts/adapters/agentdocs.sh`. Edit the policy, not this block.
 
 <!-- END L9 FORMATTER OWNERSHIP -->
+
+## Correction — repository execution facade is make-v2 (2026-11-22)
+
+The "Change requirements" section above names the root `Makefile` as Core's
+generated `make-v1` facade. Since ADR-104's 2026-11-22 amendment it is Core's
+generated `make-v2` facade (`Quantum-L9/l9-ci-core`
+`tools/l9_repo/facades/make-v2.mk`), still byte-for-byte, and repository
+recipes still belong in `Repo.mk`. `make-v2` adds `make test-fast`, the bounded
+pull-request selection Core's required check runs; `make test` remains the
+whole suite.
