@@ -29,7 +29,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from phase6_integrity import key_fingerprint, private_key_pem, public_key_pem
+from phase6_integrity import confined, key_fingerprint, private_key_pem, public_key_pem
 
 
 def main() -> int:
@@ -38,23 +38,27 @@ def main() -> int:
     parser.add_argument("--private-key", required=True, type=Path)
     parser.add_argument("--public-key", required=True, type=Path)
     args = parser.parse_args()
-    if args.private_key.exists() or args.public_key.exists():
+    private_key = confined(args.private_key)
+    public_key = confined(args.public_key)
+    if private_key.exists() or public_key.exists():
         raise ValueError("refusing to overwrite an existing key")
-    if args.private_key.resolve().parent == Path(__file__).resolve().parents[1]:
+    if private_key.resolve().parent == Path(__file__).resolve().parents[1]:
         raise ValueError("private keys must be generated outside the handoff pack")
-    args.private_key.parent.mkdir(parents=True, exist_ok=True)
-    args.public_key.parent.mkdir(parents=True, exist_ok=True)
+    private_key.parent.mkdir(parents=True, exist_ok=True)
+    public_key.parent.mkdir(parents=True, exist_ok=True)
     private = Ed25519PrivateKey.generate()
-    args.private_key.write_bytes(private_key_pem(private))
-    os.chmod(args.private_key, 0o600)
-    args.public_key.write_bytes(public_key_pem(private.public_key()))
-    os.chmod(args.public_key, 0o644)
+    private_key.write_bytes(private_key_pem(private))
+    os.chmod(private_key, 0o600)
+    public_key.write_bytes(public_key_pem(private.public_key()))
+    # Owner read/write, group read: a public key needs no world bit to be shared
+    # through the pack's evidence handoff.
+    os.chmod(public_key, 0o640)
     print(json.dumps({
         "status": "PASS",
         "purpose": args.purpose,
         "public_key_fingerprint": key_fingerprint(private.public_key()),
-        "private_key_path": str(args.private_key),
-        "public_key_path": str(args.public_key),
+        "private_key_path": str(private_key),
+        "public_key_path": str(public_key),
     }, indent=2))
     return 0
 

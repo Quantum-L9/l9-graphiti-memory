@@ -81,21 +81,42 @@ def _canonical_mode(executable: bool) -> int:
 # --- sdist ----------------------------------------------------------------------
 
 
+#: A fixed virtual root that every sdist member must resolve inside. The
+#: canonicaliser never extracts, but it rewrites members by name, and a name
+#: or symlink target that escapes the archive root would carry a path-traversal
+#: payload into the canonical artifact; such an sdist is refused instead.
+_MEMBER_ROOT = os.path.abspath(os.path.join(os.sep, "sdist-root")) + os.sep
+
+
+def _checked_member(member: tarfile.TarInfo) -> str:
+    """Return the member name once it, and any symlink target, stays in the archive."""
+
+    name = member.name
+    if not os.path.abspath(os.path.join(_MEMBER_ROOT, name)).startswith(_MEMBER_ROOT):
+        raise ReproducibilityError(f"sdist member name escapes the archive root: {name!r}")
+    if member.issym():
+        target = os.path.join(_MEMBER_ROOT, os.path.dirname(name), member.linkname)
+        if not os.path.abspath(target).startswith(_MEMBER_ROOT):
+            raise ReproducibilityError(f"sdist symlink {name!r} points outside the archive root")
+    return name
+
+
 def _sdist_content(data: bytes) -> dict[str, tuple[str, str, bool, bytes]]:
     """name -> (kind, link target, executable, bytes) for every member."""
     content: dict[str, tuple[str, str, bool, bytes]] = {}
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         for member in tar.getmembers():
-            if member.name in content:
-                raise ReproducibilityError(f"sdist has a duplicate member: {member.name}")
+            name = _checked_member(member)
+            if name in content:
+                raise ReproducibilityError(f"sdist has a duplicate member: {name}")
             if member.isfile():
                 extracted = tar.extractfile(member)
                 assert extracted is not None
-                content[member.name] = ("file", "", bool(member.mode & 0o111), extracted.read())
+                content[name] = ("file", "", bool(member.mode & 0o111), extracted.read())
             elif member.isdir():
-                content[member.name] = ("dir", "", True, b"")
+                content[name] = ("dir", "", True, b"")
             elif member.issym():
-                content[member.name] = ("symlink", member.linkname, False, b"")
+                content[name] = ("symlink", member.linkname, False, b"")
             else:
                 raise ReproducibilityError(
                     f"sdist member {member.name} has an unsupported type {member.type!r}"
@@ -108,7 +129,7 @@ def canonical_sdist(data: bytes, epoch: int) -> bytes:
     members: list[tuple[tarfile.TarInfo, bytes | None]] = []
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         for member in tar.getmembers():
-            info = tarfile.TarInfo(member.name)
+            info = tarfile.TarInfo(_checked_member(member))
             info.mtime = epoch
             info.uid = info.gid = 0
             info.uname = info.gname = ""
