@@ -132,6 +132,15 @@ It also carries:
 - `infisical-python` constrained to `!=2.3.6`, which ships no linux x86_64 wheel or sdist and failed the org CI pip-audit;
 - a dry-run write receipt that names itself with the warning `dry_run: evaluated only; nothing was committed`. `status` stays the admission verdict and `record_id` the would-be id;
 - the graph-qualification small model `gpt-5.6-luna`, replacing `gpt-4.1-nano`, which OpenAI shut down on 2026-10-23 (ADR-093 amendment).
+- the open SonarCloud vulnerabilities fixed (31 in code). Every operator and agent CLI path in `tools/phase6/scripts`, `tools/assurance` and `scripts` is resolved and confined to the directory the tool was started from, following SonarSource's S8707 and S2083 guidance. The pack's own tests run from the temp root. Other fixes:
+  - sdist member names and symlink targets cannot escape the archive root (S6096);
+  - SSH arguments from the host-evidence config and the `--repo` value are allow-listed (S6350, S8705);
+  - the deploy dispatch body goes to `gh` on stdin;
+  - the OIDC verifier reads the token header only from the signature-verified `decode_complete` (S5659);
+  - generated public keys are `0640` (S2612);
+  - `scripts/create_issues.py` reads its data from `.github/`, where it lives.
+
+  Six findings stay open as non-code decisions: the five `package.json` overlay fragments in the WIP pack (S8564), whose lockfile `apply.sh` generates in the target repository, and the constellation job's `uv sync` (S8541), which must build the commit-pinned Gate SDK. Both phase6 and WIP packs re-validate against regenerated manifests.
 
 The deployment profile admits only `refs/tags/v3.1.0`. Once that tag is deployed, the operator grant moves from the hand-typed list to `@l9-repositories` (RUNBOOK "Hosted Memory on C1", ADR-107 migration). Rollback: before redeploying a tag older than this one, put the explicit list back first, because an older release matches the token literally and silently denies every repository.
 

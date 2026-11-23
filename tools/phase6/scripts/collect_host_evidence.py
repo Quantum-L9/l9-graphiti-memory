@@ -23,10 +23,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+from phase6_integrity import confined
+
+# ssh argument allow-lists: no value may start with '-' or carry an option or a shell character.
+_HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
+_USER = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+_KNOWN_HOSTS = re.compile(r"^/[A-Za-z0-9._/-]+$")
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -41,7 +49,8 @@ def main() -> int:
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    config = load(args.config)
+    config = load(confined(args.config))
+    output = confined(args.output)
     if config["environment"]["name"] != "staging" or config["environment"]["production_forbidden"] is not True:
         raise ValueError("staging lock failed")
     target = config["target"]
@@ -51,6 +60,14 @@ def main() -> int:
     known_hosts = target["known_hosts_file"]
     if not all([host, user, known_hosts]):
         raise ValueError("host, ssh_user, and known_hosts_file are required")
+    if not (isinstance(host, str) and _HOST.match(host)):
+        raise ValueError("target.host must be a hostname or IPv4 address")
+    if not (isinstance(user, str) and _USER.match(user)):
+        raise ValueError("target.ssh_user must be a POSIX user name")
+    if not (isinstance(known_hosts, str) and _KNOWN_HOSTS.match(known_hosts) and "/../" not in known_hosts + "/"):
+        raise ValueError("target.known_hosts_file must be an absolute path without '..'")
+    if not 1 <= port <= 65535:
+        raise ValueError("target.ssh_port must be a TCP port")
     remote = """set -euo pipefail
 printf '{'
 printf '\"uname\":'; uname -a | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().strip()))'
@@ -74,9 +91,9 @@ printf '}\\n'
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip())
     data = json.loads(proc.stdout)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps({"status": "PASS", "output": str(args.output)}, indent=2))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps({"status": "PASS", "output": str(output)}, indent=2))
     return 0
 
 
