@@ -24,13 +24,13 @@
     },
     {
       "path": "MANIFEST.md",
-      "bytes": 12624,
-      "sha256": "53311a532e4132c55f2af2e5e0194aa651f82f879f40564ce28b7b9914a61ce8"
+      "bytes": 12625,
+      "sha256": "233469adad7cd86d0e5b06949b20d48f5511b73e917d4c7f932fab4dcab046d8"
     },
     {
       "path": "MANIFEST.sha256",
-      "bytes": 10517,
-      "sha256": "bad05b13c3fb005335d46e522d9a054e9188573a1a7d5b16b7b7f580a8c3ca97"
+      "bytes": 10854,
+      "sha256": "d1552e02e4fe1b18430555885b242f722c0589bb271a830a716b809d6f942c30"
     },
     {
       "path": "ORG_PR_TEMPLATE.md",
@@ -239,8 +239,8 @@
     },
     {
       "path": "repos/SEO-Bot/transform.py",
-      "bytes": 2847,
-      "sha256": "ac4f4366b3c95d0e718e56aac1d55e220852ad5eb17e5c66e8467a71447d925a"
+      "bytes": 3252,
+      "sha256": "8436b480d8b1b53f135e36e009a2892f12a6d9b53b5b38fd08ce4ba75a3b9bc0"
     },
     {
       "path": "repos/Website-Bot/PR_METADATA.json",
@@ -369,8 +369,8 @@
     },
     {
       "path": "repos/Website-Bot/transform.py",
-      "bytes": 652,
-      "sha256": "9a331aa5bccaa807867af4fa4fb3a5d45b387a61274b46df819add570b38a169"
+      "bytes": 1054,
+      "sha256": "4967764785837361dbb10223c2e5d8ca1a2d76b04e02185c87f74fe015e2cb78"
     },
     {
       "path": "repos/l9-graphiti-memory/PR_METADATA.json",
@@ -419,8 +419,8 @@
     },
     {
       "path": "repos/l9-graphiti-memory/files/clients/typescript/.gitignore",
-      "bytes": 241,
-      "sha256": "1d5b064bd1c842c4de03f06db85b14a3592e57fe45030462e6341e69b621f432"
+      "bytes": 315,
+      "sha256": "dcb92278b6711b9b90c455b585cb121c88d5160c12750535bf59eb5272270097"
     },
     {
       "path": "repos/l9-graphiti-memory/files/clients/typescript/README.md",
@@ -449,8 +449,8 @@
     },
     {
       "path": "repos/l9-graphiti-memory/files/tools/assurance/check_recursive_alignment.py",
-      "bytes": 12546,
-      "sha256": "8841e220172ae81a632ec901ee875741b4879bea418ce88fdb62b3dce3fe178e"
+      "bytes": 12624,
+      "sha256": "ae70ae5385e9db059fbe6e2c0ed7543ac420c8ba73dc1a38abe1228670775d1d"
     },
     {
       "path": "repos/l9-graphiti-memory/pr-body.md",
@@ -489,8 +489,8 @@
     },
     {
       "path": "scripts/regenerate-manifest.py",
-      "bytes": 2738,
-      "sha256": "2d398182b1956cefc5b10d4c487bc7649032169b4b5be981c02efbbd87e9758b"
+      "bytes": 2766,
+      "sha256": "f73e0d267edbdf346fd5b178cc16ba818be7aa27d89ede77cdd1a176d81437ea"
     },
     {
       "path": "scripts/test-apply-safety.sh",
