@@ -13,7 +13,8 @@
 Implements the port definitions from the build plan Phase 1/2. These
 are `Protocol` definitions with no implementation; concrete adapters
 (in-memory reference, Redis, null) live in
-`l9_graphite_memory.active.adapters` and MUST all pass the shared
+`l9_graphite_memory.active.inmemory`, `l9_graphite_memory.active.redis_adapters`
+and `l9_graphite_memory.active.null_adapters`, and MUST all pass the shared
 conformance suite in `tests/conformance/active/`.
 """
 
@@ -30,6 +31,7 @@ from l9_graphite_memory.active.models import (
     AgentLease,
     AgentPresence,
     AgentScope,
+    AgentStatus,
     AgentSubscription,
     LeaseGrant,
 )
@@ -103,6 +105,18 @@ class ActiveStore(Protocol):
         """
         ...
 
+    async def set_status(self, lease: AgentLease, status: AgentStatus) -> AgentPresence:
+        """Record this instance's operating status on its presence record.
+
+        Lease-verified and atomic like `renew`; it does not extend the lease.
+
+        Raises:
+            LeaseExpiredError: if the lease is missing or has expired
+                (`LeaseMismatchError` if another lease holds the instance).
+            ActiveMemoryUnavailableError: if the backend cannot be reached.
+        """
+        ...
+
     async def unregister(self, lease: AgentLease) -> None:
         """Gracefully remove presence and context for this instance.
 
@@ -130,15 +144,31 @@ class ActiveStore(Protocol):
         ...
 
     async def get_context(
-        self, agent_id: str, instance_id: str | None = None
+        self,
+        agent_id: str,
+        instance_id: str | None = None,
+        *,
+        authorized_group_ids: frozenset[str] | None = None,
     ) -> ActiveContext | None:
-        """Return the current context, or None if absent/expired."""
+        """Return the current context, or None if absent, expired or not visible.
+
+        A context is current only while its owner's presence is live. With
+        ``instance_id=None`` the most recently updated readable context of
+        any instance of ``agent_id`` is returned. With
+        ``authorized_group_ids`` set, a context whose owner is in groups none
+        of which are authorized is not returned (ADR-065 amendment,
+        2026-11-22, D1′).
+        """
         ...
 
     async def get_presence(
         self, agent_id: str, instance_id: str | None = None
     ) -> AgentPresence | None:
-        """Return the current presence record, or None if absent/expired."""
+        """Return the current presence record, or None if absent/expired.
+
+        With ``instance_id=None`` the most recently heartbeating live instance
+        of ``agent_id`` is returned.
+        """
         ...
 
     async def list_active(
@@ -147,7 +177,17 @@ class ActiveStore(Protocol):
         """Return one page of active agents matching `scope`.
 
         Implementations MUST discard expired presence records rather
-        than relying solely on backend TTL propagation timing.
+        than relying solely on backend TTL propagation timing. Pages are in
+        ``(agent_id, instance_id)`` order; ``cursor`` is an opaque value a
+        previous page returned and the next page starts strictly after the
+        instance it names. ``next_cursor`` is set only when a further match
+        exists. ``scope.authorized_group_ids`` is enforced as on `get_context`.
+
+        Raises:
+            InvalidCursorError: if ``cursor`` was not issued by a store.
+            InvalidLimitError: if ``limit`` is below 1.
+            ScopeAuthorizationError: if ``scope.group_id`` is outside
+                ``scope.authorized_group_ids``.
         """
         ...
 
