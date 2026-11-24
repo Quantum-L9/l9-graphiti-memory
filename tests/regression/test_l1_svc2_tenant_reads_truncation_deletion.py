@@ -29,7 +29,7 @@ recorded in the ADR-007 amendment of 2026-11-23.
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -52,7 +52,7 @@ from l9_graphite_memory.contracts import (
 )
 from l9_graphite_memory.contracts.generated_data import SourceInvalidationRequest
 from l9_graphite_memory.curation.procedural import PatternProceduralSynthesizer
-from l9_graphite_memory.errors import StoreError
+from l9_graphite_memory.errors import AuthorizationError, StoreError
 from l9_graphite_memory.graph.contracts import (
     GraphAnchor,
     GraphIntelligenceRequest,
@@ -284,6 +284,51 @@ def test_graph_anchor_refuses_a_foreign_record(store, foreign, identity_reads) -
 
     assert graph._record_anchors_in_scope(request, "tenant-a") is False
     assert foreign not in identity_reads
+
+
+def test_get_refuses_a_foreign_record_with_authorization_error(service, store, foreign) -> None:
+    """Decided contract (2026-11-23): a wrong-tenant get stays an AuthorizationError."""
+
+    with pytest.raises(AuthorizationError, match="different tenant"):
+        service.get(TENANT_A, foreign)
+
+    absent = uuid4()
+    assert service.get(TENANT_A, absent) is None
+
+
+def test_delete_refuses_a_foreign_record_with_authorization_error(service, store, foreign) -> None:
+    with pytest.raises(AuthorizationError, match="different tenant"):
+        service.delete(
+            TENANT_A.model_copy(update={"is_admin": True}),
+            DeletionRequest(
+                record_id=foreign,
+                reason="cross-tenant deletion attempt",
+                verification_reference="attacker-ticket",
+            ),
+        )
+
+    _untouched(store, foreign)
+
+
+def test_get_and_delete_read_through_the_tenant_scoped_read(
+    service, store, foreign, monkeypatch
+) -> None:
+    """The caller's own record is served by the scoped read, never the identity read."""
+
+    own = _write(service, TENANT_A, "tenant-a own fact")
+    scoped: list[tuple[str, UUID]] = []
+    real = store.get_record_for_tenant
+
+    def probe(tenant_id: str, record_id: UUID):
+        scoped.append((tenant_id, record_id))
+        return real(tenant_id, record_id)
+
+    monkeypatch.setattr(store, "get_record_for_tenant", probe)
+
+    record = service.get(TENANT_A, own)
+
+    assert record is not None and record.record_id == own
+    assert scoped == [("tenant-a", own)]
 
 
 def test_own_records_still_resolve_on_every_path(service, store, identity_reads) -> None:

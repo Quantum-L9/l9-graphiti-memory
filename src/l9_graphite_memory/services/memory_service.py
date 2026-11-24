@@ -1247,22 +1247,33 @@ class MemoryService:
             authorization=write_receipt.authorization,
         )
 
-    def _read_for(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
-        """Read a record on behalf of ``principal`` (F13).
+    def _read_for(
+        self, principal: MemoryPrincipal, record_id: UUID, *, foreign: str
+    ) -> MemoryRecord | None:
+        """Read a record for ``principal`` under the public error contract (F13).
 
-        Every caller serving a principal reads through the tenant-scoped store
-        read, so another tenant's record is indistinguishable from a missing
-        one. The one exception is a principal that may cross tenants by explicit
-        grant (``can_cross_tenant``): its authority is the identity read, and
-        the caller still checks tenant and namespace on what comes back.
+        The read itself is tenant-scoped, so no other tenant's payload is ever
+        returned. ``get`` and ``delete`` keep their established contract,
+        though: a record that exists in another tenant is refused with
+        ``AuthorizationError(foreign)``, not reported as missing (operator
+        decision 2026-11-23, ADR-007 amendment). When the scoped read misses,
+        an identity probe tells "another tenant's" from "absent", exactly as
+        the former post-check did; its record is never returned. A principal
+        that may cross tenants by explicit grant (``can_cross_tenant``) reads
+        through the identity read, because crossing tenants is its authority.
         """
 
         if principal.can_cross_tenant:
             return self.store.get_record(record_id)
-        return self.store.get_record_for_tenant(principal.tenant_id, record_id)
+        record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
+        if record is None and self.store.get_record(record_id) is not None:
+            raise AuthorizationError(foreign)
+        return record
 
     def get(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
-        record = self._read_for(principal, record_id)
+        record = self._read_for(
+            principal, record_id, foreign="record belongs to a different tenant"
+        )
         if record is None:
             return None
         if record.tenant_id != principal.tenant_id and not principal.can_cross_tenant:
@@ -1685,7 +1696,9 @@ class MemoryService:
         )
 
     def delete(self, principal: MemoryPrincipal, request: DeletionRequest) -> DeletionReceipt:
-        record = self._read_for(principal, request.record_id)
+        record = self._read_for(
+            principal, request.record_id, foreign="deletion target belongs to a different tenant"
+        )
         if record is None:
             raise StoreError(f"record not found: {request.record_id}")
         if record.tenant_id != principal.tenant_id and not principal.can_cross_tenant:

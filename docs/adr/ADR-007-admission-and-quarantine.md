@@ -172,10 +172,15 @@ ADR-072 and ADR-039 amendments of 2026-11-22 (lane STO).
   conflict links, lineage, promotion support, projection-hit hydration in the
   retrieval planner, procedural synthesis sources, and graph anchors. Another
   tenant's record therefore reads as missing before any of its fields is seen,
-  and each path refuses it the way it refuses an unknown id. The one exception
-  is a principal holding the explicit cross-tenant grant (`can_cross_tenant`):
-  `get` and `delete` read it through the identity read, because crossing tenants
-  is its authority, and still check tenant and namespace on what comes back.
+  and each path refuses it the way it refuses an unknown id. `get` and `delete`
+  keep their public error contract (operator decision 2026-11-23): a record that
+  exists in another tenant is refused with `AuthorizationError`, mapped to the
+  MCP authorization error, not reported as missing. They read through the scoped
+  read and, only when it misses, probe the identity read to tell "another
+  tenant's" from "absent", as the former post-check did; that record is never
+  returned. A principal holding the explicit cross-tenant grant
+  (`can_cross_tenant`) reads through the identity read, because crossing tenants
+  is its authority, and still checks tenant and namespace on what comes back.
   The outbox worker keeps the identity read, as ADR-072 records: it serves no
   principal and resolves aggregates the service itself committed.
 - **Search truncation (F01).** The retrieval planner reads candidates through
