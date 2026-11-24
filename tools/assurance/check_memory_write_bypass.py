@@ -83,6 +83,20 @@ _GUARDED_STORE_METHODS = {
     "commit_legacy_projection_release",
     # Appends a graph cutover receipt that gates legacy releases (ADR-093).
     "commit_graph_cutover",
+    # Moves DELETION_PENDING to DELETED and appends to the lifecycle ledger;
+    # the outbox worker reaches it only through
+    # MemoryService.complete_verified_deletion (ADR-036 amendment 2026-11-24).
+    "complete_deletion",
+}
+# Guarded methods an adapter may call on itself while composing a larger
+# canonical mutation it was handed the capability for: the in-memory legacy
+# release completes the deletions it unblocks by calling its own
+# complete_deletion with that capability (ADR-036 amendment 2026-11-24).
+_ADAPTER_SELF_CALLABLE_METHODS = {"complete_deletion"}
+_STORE_ADAPTER_FILES = {
+    "src/l9_graphite_memory/adapters/in_memory_store.py",
+    "src/l9_graphite_memory/adapters/sqlite_store.py",
+    "src/l9_graphite_memory/adapters/postgres_store.py",
 }
 # Only these modules may reference the service write capability. Anything else
 # forwarding it would be minting proof-of-service for a bypass.
@@ -233,7 +247,14 @@ def scan_file(path: Path, root: Path) -> list[Violation]:
                         lines[node.lineno - 1].strip()[:300],
                     )
                 )
-            if node.func.attr in _GUARDED_STORE_METHODS and relative not in _ALLOWED_COMMIT_CALLERS:
+            if (
+                node.func.attr in _GUARDED_STORE_METHODS
+                and relative not in _ALLOWED_COMMIT_CALLERS
+                and not (
+                    node.func.attr in _ADAPTER_SELF_CALLABLE_METHODS
+                    and relative in _STORE_ADAPTER_FILES
+                )
+            ):
                 violations.append(
                     Violation(
                         relative,

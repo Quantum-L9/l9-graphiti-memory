@@ -47,6 +47,8 @@ from l9_graphite_memory.ports import Clock, ProjectionAdapter, RecordStore, Syst
 from l9_graphite_memory.ports.projection import RenderedProjectionAdapter
 from l9_graphite_memory.projections.runtime import ProjectionRuntime, ProjectionTargetBinding
 
+from .memory_service import MemoryService
+
 log = get_logger("l9.memory.outbox")
 
 
@@ -94,6 +96,7 @@ class OutboxWorker:
         *,
         clock: Clock | None = None,
         worker_id: str | None = None,
+        service: MemoryService | None = None,
     ) -> None:
         self.store = store
         self.projections = ProjectionRuntime.coerce(projection)
@@ -105,6 +108,13 @@ class OutboxWorker:
         # Identifies this worker in outbox leases so an operator can see which
         # worker holds a claim and which one abandoned it.
         self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}"
+        # Canonical mutations reach the store only through the control plane,
+        # which holds the write capability; the worker never sees it
+        # (ADR-036 amendment 2026-11-24). A composer that already has the
+        # service passes it; otherwise one is built over the same store.
+        if service is not None and service.store is not store:
+            raise ValueError("outbox worker service must wrap the worker's own store")
+        self.service = service or MemoryService(store, self.projections, clock=self.clock)
 
     def _settle(
         self,
@@ -555,7 +565,7 @@ class OutboxWorker:
                             },
                         )
                     else:
-                        self.store.complete_deletion(
+                        self.service.complete_verified_deletion(
                             event.aggregate_id,
                             UUID(receipt_id),
                             completed_at=now,

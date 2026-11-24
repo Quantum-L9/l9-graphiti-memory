@@ -1689,6 +1689,7 @@ class MemoryService:
         """
 
         self.store.complete_deletion(
+            SERVICE_WRITE_CAPABILITY,
             record_id,
             receipt_id,
             completed_at=completed_at,

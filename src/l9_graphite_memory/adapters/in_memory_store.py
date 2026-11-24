@@ -627,6 +627,7 @@ class InMemoryRecordStore:
                     self.projection_links.pop(key, None)
                 for record_id, receipt_id in deletion_completions:
                     self.complete_deletion(
+                        capability,
                         record_id,
                         receipt_id,
                         completed_at=receipt.created_at,
@@ -760,12 +761,14 @@ class InMemoryRecordStore:
 
     def complete_deletion(
         self,
+        capability: ServiceWriteCapability,
         record_id: UUID,
         receipt_id: UUID,
         *,
         completed_at: datetime,
         actor: str = "memory.outbox-worker",
     ) -> None:
+        require_service_write_capability(capability)
         with self._write_lock:
             record = self.records.get(record_id)
             receipt = self.deletion_receipts.get(receipt_id)

@@ -1862,12 +1862,14 @@ class SQLiteRecordStore:
 
     def complete_deletion(
         self,
+        capability: ServiceWriteCapability,
         record_id: UUID,
         receipt_id: UUID,
         *,
         completed_at: datetime,
         actor: str = "memory.outbox-worker",
     ) -> None:
+        require_service_write_capability(capability)
         try:
             with self._transaction() as tx:
                 self._complete_deletion_tx(tx, record_id, receipt_id, completed_at, actor)

@@ -94,3 +94,54 @@ names, and the only callers it permits are `MemoryService` and the three store
 adapters. The list of guarded methods in the Decision above therefore reads
 `commit_write`, `commit_deletion`, `commit_archive`, `commit_lifecycle`,
 `transition_state`, `save_phase_lock`.
+
+## Amendment 2026-11-24 — Verified-deletion completion carries the capability; mutator classification
+
+Campaign `layer1-memory-repair-v1`, lane STO, finding F05. Everything above
+stands.
+
+**Defect.** The 2026-09-04 amendment says the capability covers every
+canonical mutation, but `RecordStore.complete_deletion` moved a record from
+DELETION_PENDING to DELETED, appended to the lifecycle ledger and completed
+the deletion receipt without one, and the outbox worker called it directly.
+
+**Decision.**
+
+- `complete_deletion` takes the `ServiceWriteCapability` first, in the
+  protocol and in all three adapters, and rejects a call without it.
+- The outbox worker never references the capability. It completes a deletion
+  through `MemoryService.complete_verified_deletion`, the control plane's
+  delegator, which holds the capability and passes it to the store. A
+  composer may hand the worker its existing `MemoryService`; otherwise the
+  worker builds one over its own store. A service that wraps a different
+  store is refused.
+- The bypass scanner guards `complete_deletion`: outside the store adapters,
+  only `MemoryService` may call it. Inside an adapter, a capability-bound
+  composite commit may call it with the capability it was handed: the
+  in-memory legacy release completes the deletions it unblocks this way.
+  This is the same shape as the adapters' existing `transition_state`
+  exception.
+
+**Mutator classification.** Every `RecordStore` method that writes is one of
+these two classes. A conformance test
+(`tests/regression/test_l1_sto_f05_complete_deletion_capability.py`)
+enumerates the protocol and fails on any mutator not classified here.
+
+| Method | Class | Reason |
+|---|---|---|
+| `commit_write`, `commit_deletion`, `commit_archive`, `commit_lifecycle`, `transition_state`, `commit_conflict_links`, `commit_source_invalidation`, `commit_projection_rebuild`, `commit_legacy_projection_release`, `commit_graph_cutover`, `save_phase_lock` | canonical | already capability-bound (this ADR and its amendments) |
+| `complete_deletion` | **canonical** | moves lifecycle state, appends to the lifecycle ledger, completes the deletion receipt |
+| `save_projection_link` | bookkeeping | records where a derived provider copy lives; never changes record content, state or lifecycle |
+| `save_projection_link_if_active` | bookkeeping | the same, atomic against lifecycle and conflict-checked (ADR-092) |
+| `delete_projection_link` | bookkeeping | removes the locator of an erased provider copy. Deletion completion still re-checks that no link remains |
+| `save_projection_retirement` | bookkeeping | append-only receipt that a derived copy was withdrawn; the withdrawal intent itself is committed under the capability |
+| `save_maintenance_run` | bookkeeping | operation ledger of a maintenance run; the run's canonical effects go through `MemoryService` under the capability |
+| `update_outbox`, `claim_outbox` | bookkeeping | lease and settle delivery intents. The intents are written under the capability with the canonical change that caused them |
+
+The bookkeeping methods stay callable by the outbox worker and the
+maintenance service, because they record facts about derived or operational
+state, not canonical memory. Moving one of them to the canonical class is a
+change to this table, the conformance test and the scanner together.
+
+**Validation.** The test module above, on the in-memory, SQLite and
+PostgreSQL stores, and `tools/assurance/check_memory_write_bypass.py`.
