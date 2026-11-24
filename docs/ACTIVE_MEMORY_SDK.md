@@ -113,7 +113,57 @@ A session publishes lifecycle pointer events on the awareness bus by itself:
 `replace_context`, `agent.draining` on `drain()` and `agent.unregistered` on
 close. The bus is lossy by contract; a subscriber re-reads current state with
 `list_active()` and `get_peer_context()` rather than trusting the stream to be
-complete.
+complete. When a re-registration replaces the instance, the session also
+publishes `agent.unregistered` for the old `instance_id`, so peers drop it.
+
+## Groups, discovery and status
+
+A session is authorized for the groups it was opened with (`group_ids`,
+which the consumer derives from the authenticated principal's grants; see
+`agent.authorized_group_ids`). `list_active`, `get_peer_context` and
+`subscribe` return only agents in one of those groups or in no group at all,
+and a `group_id` filter outside them raises `ScopeAuthorizationError`
+(ADR-065 amendment, D1′). A session opened with groups publishes its events
+only on its groups' channels, never on the deployment-wide one.
+
+`list_active` reads every page up to `LIST_ACTIVE_MAX_PEERS` (1000). The
+result is still a tuple; its `truncated` attribute is `True` when more peers
+matched than were read.
+
+The session records its operating status on its presence record: `ACTIVE`
+once registered (and again after a re-registration) and `DRAINING` on
+`drain()`. `replace_context` also accepts `observations` and
+`graph_references`, both empty by default.
+
+### Subscriptions
+
+`subscribe()` (lazy) and `await agent.open_subscription()` (eager: delivery is
+live when it returns) take an optional `group_id`. Without one, a session
+hears the deployment-wide leg plus each authorized group's leg, merged, and an
+event delivered on several legs is yielded once. NEW, FAILED and closed
+sessions cannot subscribe. Closing the session ends every subscription it
+handed out with `SubscriptionClosedError`.
+
+## Session signals and supervision
+
+A session reports what happens to it outside the call path as typed
+`ActiveSessionSignal` values. Read them with `agent.signals()` or receive them
+as they happen with `agent.add_signal_listener(callback)`; a listener that
+raises is logged and never stops supervision.
+
+| `ActiveSessionSignalKind` | When | Consumer action |
+|---|---|---|
+| `HEARTBEAT_RESTARTED` | The heartbeat failed with an error other than `ActiveMemoryUnavailableError`; the session is `DEGRADED` and the heartbeat restarts after `resync_backoff_seconds * attempt` | None required; writes resume once the session is `ACTIVE` again |
+| `FAILED` | `heartbeat_failure_threshold` consecutive restarts failed; the session is `FAILED` and `background_exception()` is an `ActiveSessionFailedError` whose `__cause__` is the last failure | Close the session and open a new one |
+| `CONTEXT_LOST` | An expired lease forced re-registration; the old instance and its context are gone | Rewrite the context with `replace_context`, starting from `expected_version=None`; `previous_context` carries the last context written for the old instance |
+
+`ActiveSessionFailedError` subclasses `ActiveMemoryUnavailableError`, so code
+that already treats unavailability as retryable keeps working.
+
+`close()` always ends in `CLOSED`, from any state, including a session closed
+while it was still registering or resynchronizing; it releases every lease
+the session handed to the store, including one whose registration was
+interrupted after the store committed it.
 
 ## What NOT to import
 
@@ -144,5 +194,6 @@ for unsupported major schema versions.
 |---|---|---|
 | `ActiveMemoryUnavailableError` | Backend unreachable or session not `ACTIVE` | Retry with backoff; do not block canonical memory operations |
 | `ContextVersionConflictError` | Optimistic version check failed | Re-read current context, reapply change, retry |
+| `ActiveSessionFailedError` | Background supervision gave up; session is `FAILED` | Close the session and open a new one |
 | `LeaseExpiredError` | Lease no longer valid | Handled internally by the session; surfaces only if raised outside session lifecycle management |
 | `SchemaCompatibilityError` | Unsupported major schema version observed | Upgrade consumer dependency on this package |
