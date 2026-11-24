@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.0
-#   updated: 2026-10-26
+#   version: 3.0.1
+#   updated: 2026-11-23
 
 """The container release is one thin, admission-gated call to l9-ci-core.
 
@@ -35,8 +35,11 @@ DOCKERFILE = ROOT / "Dockerfile"
 ADMISSION_TOOL = ROOT / "tools" / "assurance" / "verify_release_admission.py"
 # l9-ci-core main carrying the l9.deployment-request/v2 producer
 # (container-release emits l9.release.requested.v2, the only event l9-deploy accepts).
+# Moved from 89c9bc4e to ff4d6c9a on 2026-11-23: .github/actions/container-release
+# is the same git tree (b80cf42a) at both revisions, so the producer is unchanged
+# byte for byte; analyze-semgrep.yml differs only in two pins inside Core.
 CORE = "Quantum-L9/l9-ci-core"
-CORE_REVISION = "89c9bc4e5ceafab932c92a2fdca2d3739fccf95f"
+CORE_REVISION = "ff4d6c9a11c28db306caf053463a1e8a705a0048"
 CONTAINER_RELEASE = f"{CORE}/.github/actions/container-release@{CORE_REVISION}"
 ANALYSIS = f"{CORE}/.github/workflows/analyze-semgrep.yml@{CORE_REVISION}"
 FULL_SHA = re.compile(r"@[0-9a-f]{40}$")
