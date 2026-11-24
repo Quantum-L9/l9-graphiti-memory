@@ -296,6 +296,17 @@ def _init_run_fresh(base: Path, mode: str) -> tuple[Path, Path, Path, Ed25519Pri
     return Path(process.stdout.strip()), ledger_private_path, ledger_public_path, evidence_private, evidence_public_path
 
 
+def _path_under(base: Path, cache_root: Path, cached: Path) -> Path:
+    """Replay ``cached`` under ``base``.
+
+    Resolve both sides of ``relative_to`` first. A temporary directory and the
+    path a subprocess prints can be two spellings of one directory, and
+    ``relative_to`` compares the spellings.
+    """
+
+    return base / cached.resolve().relative_to(cache_root.resolve())
+
+
 def init_run(base: Path, mode: str = "synthetic_test") -> tuple[Path, Path, Path, Ed25519PrivateKey, Path]:
     if mode not in _EMPTY_RUN_CACHE:
         cache_root = Path(tempfile.mkdtemp(prefix=f"phase6h2-empty-{mode}-"))
@@ -304,11 +315,11 @@ def init_run(base: Path, mode: str = "synthetic_test") -> tuple[Path, Path, Path
     cache_root, cached_run, cached_ledger_private, cached_ledger_public, evidence_private, cached_evidence_public = _EMPTY_RUN_CACHE[mode]
     shutil.copytree(cache_root, base, dirs_exist_ok=True)
     return (
-        base / cached_run.relative_to(cache_root),
-        base / cached_ledger_private.relative_to(cache_root),
-        base / cached_ledger_public.relative_to(cache_root),
+        _path_under(base, cache_root, cached_run),
+        _path_under(base, cache_root, cached_ledger_private),
+        _path_under(base, cache_root, cached_ledger_public),
         evidence_private,
-        base / cached_evidence_public.relative_to(cache_root),
+        _path_under(base, cache_root, cached_evidence_public),
     )
 
 
@@ -344,12 +355,12 @@ def build_bundle(base: Path, mutate: dict[str, dict[str, object]] | None = None)
     cache_root, cached_run, cached_ledger_private, cached_ledger_public, cached_evidence_public, evidence_private, cached_stage = _BUNDLE_CACHE
     shutil.copytree(cache_root, base, dirs_exist_ok=True)
     return (
-        base / cached_run.relative_to(cache_root),
-        base / cached_ledger_private.relative_to(cache_root),
-        base / cached_ledger_public.relative_to(cache_root),
-        base / cached_evidence_public.relative_to(cache_root),
+        _path_under(base, cache_root, cached_run),
+        _path_under(base, cache_root, cached_ledger_private),
+        _path_under(base, cache_root, cached_ledger_public),
+        _path_under(base, cache_root, cached_evidence_public),
         evidence_private,
-        base / cached_stage.relative_to(cache_root),
+        _path_under(base, cache_root, cached_stage),
     )
 
 

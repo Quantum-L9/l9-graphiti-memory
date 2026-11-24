@@ -161,27 +161,39 @@ class RetrievalPlanner:
         # window means an older lexical match may lie beyond it, and the
         # receipt must say so (F01, ADR-039 amendment 2026-11-22).
         window_truncated = False
+        # temporal-filter is reported only when the request carried a temporal
+        # selector: an explicit ``valid_at``, or a ``recorded_before`` other
+        # than the ``now`` the service defaults it to. The store applies both
+        # inside its window query, so the strategy succeeds exactly when that
+        # query does (R-04).
+        temporal_selector = "valid_at" in request.model_fields_set or (
+            request.recorded_before is not None and request.recorded_before != now
+        )
+        if not temporal_selector:
+            strategies_attempted = [
+                strategy for strategy in strategies_attempted if strategy != "temporal-filter"
+            ]
         try:
             window = self.store.search_record_window(tenant_id, request, namespaces)
             window_truncated = window.truncated
             records = [record for record in window.records if _matches_tags(record, request.tags)]
             stores_succeeded.append(self.store.name)
-            strategies_succeeded.extend(
-                strategy
-                for strategy in classification.strategies
-                if strategy in {"lexical-ranking", "temporal-filter"}
-            )
+            if temporal_selector and "temporal-filter" in classification.strategies:
+                strategies_succeeded.append("temporal-filter")
         except Exception as exc:  # noqa: BLE001
             records = []
             stores_failed[self.store.name] = str(exc)
+            # Lexical ranking scores the store's window; without the window it
+            # never ran.
             for strategy in classification.strategies:
-                if strategy in {"lexical-ranking", "temporal-filter"}:
+                if strategy == "lexical-ranking" or (
+                    strategy == "temporal-filter" and temporal_selector
+                ):
                     strategies_failed[strategy] = str(exc)
 
         projection_scores: dict[UUID, float] = {}
         # (target identity, mode, strategy, error, hit record ids)
         attempts: list[tuple[str, str, str, str | None, tuple[UUID, ...]]] = []
-        projection_attempted = False
         failed_required = False
         for binding in self.projections.active_targets():
             adapter = binding.adapter
@@ -189,7 +201,6 @@ class RetrievalPlanner:
             for strategy in classification.strategies:
                 if strategy not in adapter.capabilities:
                     continue
-                projection_attempted = True
                 store_label = f"{binding.identity}:{strategy}"
                 stores_attempted.append(store_label)
                 try:
@@ -205,7 +216,9 @@ class RetrievalPlanner:
                     # A provider failure is a failed strategy, never an empty
                     # successful one.
                     stores_failed[store_label] = str(exc)
-                    strategies_failed[strategy] = str(exc)
+                    # Strategies aggregate across targets; naming the target
+                    # says why one may both succeed elsewhere and fail here.
+                    strategies_failed[strategy] = f"{binding.identity}: {exc}"
                     failed_required = failed_required or binding.required
                     attempts.append((binding.identity, "active", strategy, str(exc), ()))
                     continue
@@ -253,12 +266,14 @@ class RetrievalPlanner:
                             tuple(hit.record_id for hit in shadow_hits),
                         )
                     )
-        if not projection_attempted:
-            strategies_attempted = [
-                strategy
-                for strategy in strategies_attempted
-                if strategy not in {"graph-search", "semantic-search"}
-            ]
+        # A projection strategy that no active target served was never
+        # attempted; it must not be left attempted with no outcome.
+        served = set(strategies_succeeded) | set(strategies_failed)
+        strategies_attempted = [
+            strategy
+            for strategy in strategies_attempted
+            if strategy not in {"graph-search", "semantic-search"} or strategy in served
+        ]
         if projection_scores and self.store.name not in stores_failed:
             records = self._hydrate_projection_hits(
                 tenant_id, request, namespaces, records, projection_scores, now=now
@@ -302,8 +317,24 @@ class RetrievalPlanner:
                         matched_by=tuple(matched_by),
                     )
                 )
+        # Lexical ranking ran only when the window was scored. A search that
+        # failed before ranking reports it failed rather than succeeded (R-04).
+        if "lexical-ranking" in classification.strategies:
+            if status is not OperationStatus.FAILED:
+                strategies_succeeded.append("lexical-ranking")
+            elif "lexical-ranking" not in strategies_failed:
+                strategies_failed["lexical-ranking"] = (
+                    "not run: the search failed before ranking (a required "
+                    "projection target failed)"
+                )
+        # record_id breaks score/recency ties so equal hits keep one order
+        # across runs and stores (R-04); every key sorts descending.
         hits.sort(
-            key=lambda item: (item.score, item.record.temporal.recorded_at),
+            key=lambda item: (
+                item.score,
+                item.record.temporal.recorded_at,
+                item.record.record_id,
+            ),
             reverse=True,
         )
         hits = hits[: request.limit]
