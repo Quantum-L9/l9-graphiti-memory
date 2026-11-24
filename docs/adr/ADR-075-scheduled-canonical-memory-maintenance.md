@@ -8,7 +8,7 @@ layer: adr
 owner: memory-control-plane
 status: active
 version: 2.3.0
-updated: 2026-08-20
+updated: 2026-11-22
 /L9_META -->
 
 
@@ -182,3 +182,73 @@ Completes ADR-071 by giving the deferred semantic work a home. Extends ADR-008
 supersession and the ADR-030 retention model.
 
 No later ADR supersedes this decision as of 2026-08-20.
+
+## Amendment 2026-11-22 — Supersede Needs a Stated Order; Consolidation Keeps Consent; Every Run Is Recorded
+
+**Status:** Accepted (operator decision D2, 2026-11-22). Amends *supersede*,
+*Consolidation is additive*, and the run ledger above; reads with ADR-071.
+
+**Context.** ADR-071 left semantic work to maintenance, and the distiller
+(`SourceDistiller` with `DeterministicAtomicExtractor`) turns every
+"X is/uses/requires/prefers Y" sentence of a document into a structured
+assertion whose `valid_from` is the write-time default. Supersede read that
+default as "when the fact became true", so distilling
+"The deployment is scheduled for Monday.\nThe deployment is complete." and then
+running maintenance retired the Monday sentence (finding M-01). The order it
+acted on was the order of writes, not of the world.
+
+**Decision.**
+
+1. *Automatic supersede never retires two records that came from the same
+   source document* (they share a `provenance.source_digest`). Sentences of
+   one document are parts of one account, not successive observations.
+2. *Automatic supersede never acts on an assertion produced by the
+   deterministic extractor* (`provenance.extraction_method` in the
+   `deterministic-atomic/` family) — not as the record retired, and not as the
+   successor that would retire another — because its `valid_from` is not a
+   stated valid time. Neither the extractor nor the distiller can state one
+   today, and `MemoryRecord` carries no field that distinguishes a stated
+   `valid_from` from the default, so for these records the order is unknown
+   and stays unknown.
+3. Agent-written facts with explicit times keep automatic supersede exactly as
+   before.
+4. Genuinely conflicting distilled documents with overlapping validity are
+   still reported by *reconcile*, which changes nothing.
+5. Lineage survives consolidation. A record maintenance derives carries, in
+   its metadata, `source_extraction_methods` and `source_document_digests` —
+   the union over its sources — and rules 1–2 read those in place of the
+   derived record's own `maintenance-*` provenance. A derived record written
+   before this amendment has no `source_extraction_methods`; its lineage is
+   unknown and it is treated as rule 2 treats a deterministic assertion.
+6. *Consolidation never crosses consent grants* (finding M-03). Dedupe and
+   refine partition each candidate set by the record's consent grant;
+   records under the same grant — including the identical duplicates a
+   re-distill produces (decision D1) — still merge. A set spanning more than
+   one grant yields a reported action with outcome `consent_mismatch`, which
+   supersedes nothing, is never marked applied (so it records no digest and
+   resurfaces every run), and adds its records to the receipt's
+   `escalated_record_ids` for a person. The service also refuses, as a
+   per-action failure, any consolidation whose sources hold different grants.
+7. *Every applied run writes its receipt* (finding M-02). Any exception raised
+   while applying one action fails that action only and is recorded in
+   `failures` with status `PARTIAL`; the remaining actions run, and the run
+   receipt is saved in every outcome, so actions that committed are in the
+   ledger and their digests are not replanned. Digest idempotency is
+   unchanged.
+
+**Consequences.** Some changes in the world that only a distilled document
+reports are no longer closed out automatically; they remain active, and where
+their validity overlaps they are reported by reconcile. A future extractor that
+can state a source's own `valid_from` needs a record-level signal to qualify for
+automatic supersede; adding that field is a contract change and needs its own
+decision.
+
+**Validation.** `tests/regression/test_l2_m_maintenance_safety.py` reproduces
+M-01, M-02, and M-03 on the memory and sqlite backends (failing before this
+amendment, passing after) and guards that explicitly timed agent facts still
+supersede and identical-consent duplicates still merge.
+
+**Contract, migration, and wiring impact.** No contract field, schema, or
+migration changes: the decision reads existing `MemoryRecord` fields and writes
+two new keys into a derived record's free-form `metadata`. No new wiring:
+maintenance still applies every transition through `MemoryService`.

@@ -38,6 +38,7 @@ from .enums import (
     WriteStatus,
 )
 from .evidence import EvidenceRef
+from .identity import AUDIT_SUBJECT_MAX_LENGTH
 from .memory import MemoryRecord
 from .temporal import utc_now
 
@@ -131,7 +132,8 @@ class LifecycleTransitionReceipt(BaseModel):
     authorization: AuthorizationReceipt
     outbox_event_ids: tuple[UUID, ...] = ()
     reason: str = Field(min_length=1, max_length=2_000)
-    actor: str = Field(min_length=1, max_length=400)
+    # Holds ``MemoryPrincipal.audit_subject`` (L1-03).
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     #: What justified the transition beyond the actor's authority: the review
     #: verdict that released a quarantined record, for instance (ADR-080).
     evidence: tuple[EvidenceRef, ...] = ()
@@ -307,7 +309,8 @@ class ConflictLinkReceipt(BaseModel):
     links: tuple[ConflictItem, ...]
     authorization: AuthorizationReceipt
     reason: str = Field(min_length=1, max_length=2_000)
-    actor: str = Field(min_length=1, max_length=400)
+    # Holds ``MemoryPrincipal.audit_subject`` (L1-03).
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     created_at: datetime = Field(default_factory=utc_now)
 
 
