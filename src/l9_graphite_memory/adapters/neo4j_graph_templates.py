@@ -60,7 +60,8 @@ _NODE_MAP = "{uuid: x.uuid, group_id: x.group_id, name: x.name, labels: labels(x
 _EDGE_MAP = (
     "{uuid: r.uuid, source: startNode(r).uuid, target: endNode(r).uuid, type: type(r), "
     "group_id: r.group_id, fact: r.fact, valid_at: r.valid_at, invalid_at: r.invalid_at, "
-    "episodes: coalesce(r.episodes, [])[..$support_limit]}"
+    "episodes: coalesce(r.episodes, [])[..$support_limit], "
+    "episode_total: size(coalesce(r.episodes, []))}"
 )
 
 _EXPAND = (
@@ -126,8 +127,16 @@ STRUCTURAL_TEMPLATES: tuple[QueryTemplate, ...] = (
         TemplateKind.READ,
         "UNWIND $entity_uuids AS id MATCH (n:Entity {uuid: id}) WHERE n.group_id IN $group_ids "
         "OPTIONAL MATCH (ep:Episodic)-[:MENTIONS]->(n) WHERE ep.group_id IN $group_ids "
-        f"WITH n, {_SUPPORT_ID} AS support ORDER BY support "
-        "RETURN n.uuid AS uuid, collect(DISTINCT support)[..$support_limit] AS episodes",
+        # Canonically named episodes (ADR-091) sort ahead of legacy uuid ones,
+        # so the bound keeps the support most likely to rehydrate, and the
+        # full count is returned so a cut is reported, never read as
+        # "unsupported" (G-02).
+        f"WITH n, {_SUPPORT_ID} AS support, "
+        "CASE WHEN ep.name STARTS WITH 'memory:' THEN 0 ELSE 1 END AS support_rank "
+        "ORDER BY support_rank, support "
+        "WITH n, collect(DISTINCT support) AS supports "
+        "RETURN n.uuid AS uuid, supports[..$support_limit] AS episodes, "
+        "size(supports) AS support_total",
     ),
     QueryTemplate(
         "episode_support_ids_v1",
