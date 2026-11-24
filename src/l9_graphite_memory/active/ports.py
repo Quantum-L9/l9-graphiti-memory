@@ -31,6 +31,7 @@ from l9_graphite_memory.active.models import (
     AgentPresence,
     AgentScope,
     AgentSubscription,
+    LeaseGrant,
 )
 
 
@@ -57,10 +58,38 @@ class ActiveStore(Protocol):
     directly to these methods; it is bound at construction time).
     """
 
-    async def register(self, identity: AgentIdentity, lease: AgentLease) -> AgentPresence:
-        """Register a new agent instance and store its initial presence.
+    async def register_lease(
+        self,
+        identity: AgentIdentity,
+        *,
+        lease_ttl_seconds: int,
+        heartbeat_interval_seconds: int,
+    ) -> LeaseGrant:
+        """Register an agent instance under a lease the store mints.
+
+        The store generates the ``lease_id`` and stamps ``issued_at`` and
+        ``expires_at`` from its own clock, then stores presence and lease in
+        one atomic step. A different live lease for the same
+        ``(agent_id, instance_id)`` is never overwritten.
 
         Raises:
+            LeaseHeldError: if a different, unexpired lease holds the instance.
+            ActiveMemoryUnavailableError: if the backend cannot be reached.
+        """
+        ...
+
+    async def register(self, identity: AgentIdentity, lease: AgentLease) -> AgentPresence:
+        """Register an agent instance under a caller-proposed lease id.
+
+        Compatibility path for callers that still build their own
+        `AgentLease` (ADR-067 amendment, 2026-11-22); new callers use
+        `register_lease`. The proposed ``lease_id`` is accepted only when no
+        different live lease holds the instance; re-registering under the
+        lease id already held is allowed. Lease authorization and the write
+        happen in one atomic step.
+
+        Raises:
+            LeaseHeldError: if a different, unexpired lease holds the instance.
             ActiveMemoryUnavailableError: if the backend cannot be reached.
         """
         ...
@@ -78,7 +107,9 @@ class ActiveStore(Protocol):
         """Gracefully remove presence and context for this instance.
 
         Must be idempotent: unregistering an already-unregistered or
-        expired lease must not raise.
+        expired lease must not raise. Removes state only when the stored
+        lease carries this lease's ``lease_id``; with no stored lease, or a
+        different one, it is a no-op.
         """
         ...
 

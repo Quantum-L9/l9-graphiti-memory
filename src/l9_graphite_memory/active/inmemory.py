@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -31,6 +32,7 @@ from l9_graphite_memory.active.errors import (
     ActiveMemoryUnavailableError,
     ContextVersionConflictError,
     LeaseExpiredError,
+    LeaseHeldError,
 )
 from l9_graphite_memory.active.models import (
     ActiveContext,
@@ -42,6 +44,7 @@ from l9_graphite_memory.active.models import (
     AgentScope,
     AgentStatus,
     AgentSubscription,
+    LeaseGrant,
 )
 
 Clock = Callable[[], datetime]
@@ -133,24 +136,57 @@ class InMemoryActiveStore:
                 return idx + 1
         return 0
 
+    async def register_lease(
+        self,
+        identity: AgentIdentity,
+        *,
+        lease_ttl_seconds: int,
+        heartbeat_interval_seconds: int,
+    ) -> LeaseGrant:
+        self._check_available()
+        async with self._lock:
+            now = self._clock()
+            lease = AgentLease(
+                lease_id=uuid.uuid4().hex,
+                agent_id=identity.agent_id,
+                instance_id=identity.instance_id,
+                issued_at=now,
+                expires_at=now + timedelta(seconds=lease_ttl_seconds),
+                heartbeat_interval_seconds=heartbeat_interval_seconds,
+            )
+            presence = self._register_locked(identity, lease, now)
+            return LeaseGrant(presence=presence, lease=lease)
+
     async def register(self, identity: AgentIdentity, lease: AgentLease) -> AgentPresence:
         self._check_available()
         async with self._lock:
-            key = (identity.agent_id, identity.instance_id)
-            now = self._clock()
-            presence = AgentPresence(
-                identity=identity,
-                status=AgentStatus.STARTING,
-                deployment_id=self._deployment.deployment_id,
-                started_at=now,
-                heartbeat_at=now,
-                expires_at=now + timedelta(seconds=self._presence_ttl_seconds),
-                presence_version=next(self._presence_version_counter),
-            )
-            self._presences[key] = presence
-            self._leases[key] = lease
-            self._lease_ttl[key] = lease.expires_at - lease.issued_at
-            return presence
+            return self._register_locked(identity, lease, self._clock())
+
+    def _register_locked(
+        self, identity: AgentIdentity, lease: AgentLease, now: datetime
+    ) -> AgentPresence:
+        """Store presence and lease, refusing a live lease issued to someone else.
+
+        Caller holds ``self._lock``, so the check and the write are one step.
+        """
+
+        key = (identity.agent_id, identity.instance_id)
+        held = self._leases.get(key)
+        if held is not None and held.lease_id != lease.lease_id and not held.is_expired(now):
+            raise LeaseHeldError(identity.agent_id, identity.instance_id)
+        presence = AgentPresence(
+            identity=identity,
+            status=AgentStatus.STARTING,
+            deployment_id=self._deployment.deployment_id,
+            started_at=now,
+            heartbeat_at=now,
+            expires_at=now + timedelta(seconds=self._presence_ttl_seconds),
+            presence_version=next(self._presence_version_counter),
+        )
+        self._presences[key] = presence
+        self._leases[key] = lease
+        self._lease_ttl[key] = lease.expires_at - lease.issued_at
+        return presence
 
     def _valid_lease(self, lease: AgentLease, now: datetime) -> AgentLease:
         """Return the stored lease this caller holds, or raise.
@@ -198,8 +234,9 @@ class InMemoryActiveStore:
         async with self._lock:
             key = (lease.agent_id, lease.instance_id)
             stored = self._leases.get(key)
-            if stored is not None and stored.lease_id != lease.lease_id:
-                # Idempotent for the holder, inert for anyone else.
+            if stored is None or stored.lease_id != lease.lease_id:
+                # Idempotent for the holder, inert for anyone else: with no
+                # stored lease there is no proof this caller owns the state.
                 return
             self._presences.pop(key, None)
             self._contexts.pop(key, None)

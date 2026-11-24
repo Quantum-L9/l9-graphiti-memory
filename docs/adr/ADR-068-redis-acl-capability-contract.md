@@ -145,3 +145,43 @@ and tooling-input only; it does not change adapter runtime behavior.
 ## Supersedes / Superseded By
 
 Supersedes no prior ADR. Not superseded.
+
+## Amendment — injective instance-key encoding (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WI ADP-03; operator decision D5).
+
+### The gap
+
+The Redis adapter built instance keys as
+`{prefix}:v1:{hash}:agent:{agent_id}:{instance_id}:{kind}`, while identifiers
+may contain `:`. `("a:b", "c")` and `("a", "b:c")` therefore addressed the same
+presence, lease and context keys: one agent could read, overwrite or delete
+another's state.
+
+### Decision
+
+1. Instance keys encode each identifier as a length-prefixed segment:
+   `{prefix}:v1:{hash}:agent:{len(agent_id)}:{agent_id}:{len(instance_id)}:{instance_id}:{kind}`.
+   The encoding is decodable left to right and therefore injective. The index
+   key `{prefix}:v1:{hash}:agent:index` cannot collide with it, since an encoded
+   key always continues `agent:<digit>`.
+2. Every key stays under the manifest pattern `{key_prefix}:v1:{deployment_hash}:agent:*`;
+   the ACL contract, its renderer and the `v1` key-space version are unchanged
+   (D5). `tests/unit/active/test_redis_acl_renderer.py` asserts the new keys
+   match the rendered patterns.
+3. No migration. Instance keys are ephemeral and expire on their own TTLs
+   (presence 30 s, context 60 s, lease its own interval by default); a process
+   on the new encoding re-registers under a new `instance_id`, as every session
+   start does. Keys written under the old encoding are not read again and lapse.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_03.py` (Redis leg) and the renderer case
+above, red on 16491ab and green with this amendment.
+
+### Rollback condition
+
+Revert only together with a rollback of every process on the new encoding:
+mixed encodings within one deployment do not see each other's presence for up
+to one TTL.
