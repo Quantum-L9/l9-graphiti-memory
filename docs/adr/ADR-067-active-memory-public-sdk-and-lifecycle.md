@@ -342,3 +342,104 @@ and ADP-22 on the Redis leg), red on 16491ab and green with this amendment.
 
 Revert item 1 only together with a new operator decision replacing D1′; the
 other items are additive and revert with their tests.
+
+## Amendment — session facade on the repaired ports (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-SES, WIs SES-01 to SES-11; operator decisions D1′ and D2).
+
+### The gaps
+
+The session facade (`ActiveAgentSession`) still behaved as it did before the
+port amendments above. It minted its own leases, read and subscribed across
+every group, paged discovery once, never recorded its status, and could not
+write a full `ActiveContextDraft`. Its lifecycle could also strand a session
+short of CLOSED, let the heartbeat die silently, and drop a re-registered
+instance's context without saying so.
+
+### Decision
+
+1. **Store-minted leases (SES-01, D2).** The session registers through
+   `ActiveStore.register_lease` and holds the lease the store returns. The
+   registration runs shielded. A cancelled `start()` therefore leaves it for
+   `close()` to collect and release, and `close()` waits at most one lease
+   TTL for it.
+2. **Group authorization (SES-02, D1′).** A session's `authorized_group_ids`
+   are the groups it was opened with. `get_peer_context`, `list_active` and
+   `subscribe` pass them to the group-scoped ports. A group-scoped session
+   publishes only on its groups' legs, never on the deployment-wide leg
+   (ADR-065 amendment, item 4).
+3. **Paged discovery (SES-03).** `list_active` drains cursor pages up to
+   `LIST_ACTIVE_MAX_PEERS` (1000). It returns `ActivePeers`, a tuple whose
+   `truncated` attribute reports that more peers matched than were read.
+4. **Subscriptions (SES-04, SES-09).**
+   - `open_subscription()` opens every leg eagerly through
+     `AwarenessBus.open_subscription`, so delivery is live when it returns.
+     `subscribe()` stays the lazy form.
+   - Without a `group_id`, a session hears the deployment-wide leg and each
+     authorized group's leg, merged.
+   - All legs of one announcement carry one `event_id`, and the merged
+     subscription yields it once.
+   - NEW, FAILED and CLOSED sessions are refused.
+   - `close()` ends every subscription it handed out with
+     `SubscriptionClosedError`.
+5. **Presence status (SES-05).** The session records `ACTIVE` after
+   registration and after re-registration, and `DRAINING` on `drain()`. It
+   does so through `ActiveStore.set_status`, best effort.
+6. **Lifecycle closure (SES-06).** NEW→CLOSED is a legal transition. So is
+   DRAINING from REGISTERING, RESYNCHRONIZING and RE_REGISTERING. `close()`
+   reaches CLOSED from every state without swallowing
+   `LifecycleTransitionError`.
+7. **Supervision (SES-07, SES-11).**
+   - An untyped heartbeat failure degrades the session and restarts the
+     heartbeat after `resync_backoff_seconds * attempt`.
+   - After `heartbeat_failure_threshold` consecutive failures the session is
+     FAILED. `background_exception()` is then `ActiveSessionFailedError`, a
+     subclass of `ActiveMemoryUnavailableError`.
+   - Signals are observable through `signals()` and
+     `add_signal_listener()` as `ActiveSessionSignal`:
+     `HEARTBEAT_RESTARTED`, `FAILED` and `CONTEXT_LOST`.
+8. **Re-registration (SES-08).** The session publishes `AGENT_UNREGISTERED`
+   for the old instance. It raises `CONTEXT_LOST` with the last context
+   written for that instance, whose `expected_version` no longer applies.
+9. **Full drafts (SES-10).** `replace_context` accepts `observations` and
+   `graph_references`, both empty by default.
+10. **Hardening (SES-11).**
+    - `ActiveAgentClient.close` closes the bus even when the store close
+      raises.
+    - `ActiveMemoryBinding.health` folds every ordinary probe failure into
+      its result.
+    - State guards are explicit checks rather than `assert` statements.
+
+### Compatibility
+
+All public changes add to the API; no existing argument or return type
+changes.
+- New symbols: `ActivePeers`, `ActiveSessionSignal`,
+  `ActiveSessionSignalKind`, `ActiveSessionFailedError` and
+  `SessionSubscription`.
+- New session methods: `signals`, `add_signal_listener`,
+  `open_subscription` and the `authorized_group_ids` property.
+- `replace_context` gains two keyword-only parameters with empty defaults.
+  This is the only change to an existing signature.
+- `list_active` still returns a tuple.
+
+Two behaviour changes follow from D1′:
+- A session opened without groups sees only deployment-public agents.
+- A group-scoped session's events no longer appear on the deployment-wide
+  leg.
+
+### Validation
+
+`tests/regression/test_l3_ses_01.py` to `test_l3_ses_11.py` (one per WI;
+SES-06 to SES-08 and SES-11 in their own files). Each is red on 16491ab and
+green with this amendment, on the in-memory and Redis legs.
+`tests/external_runtime/test_concurrent_heartbeat.py` counts
+`register_lease`, because D2 made the old `register` count obsolete.
+
+### Rollback condition
+
+Items 1 and 2 revert only together with the port amendments they consume (D2
+and D1′). The others are additive and revert with their tests. Revert item 7
+only if a consumer depends on a heartbeat that stops on the first untyped
+failure.
