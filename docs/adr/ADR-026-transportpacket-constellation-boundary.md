@@ -90,3 +90,43 @@ Keep compatibility parsing at the external adapter while preserving the internal
 Supersedes universal-envelope-as-everything assumptions from L9_Original_Repo.
 
 ADR-060 operationalizes this decision without transferring ownership of the shared transport model.
+
+## Amendment — routing provenance, idempotency and attribution at the boundary (2026-11-22)
+
+Campaign `layer3-memory-agent-interaction-repair-v1`, lane L3-GATE (GATE-06,
+GATE-09, GATE-10). The RP-002 sentence "dispatch receipts are the response
+`TransportPacket` validated against the dispatched packet id / trace id" is
+refined by the ADR-060 amendment of the same date: every receipt field is read
+from Gate's response, and the binding to the dispatched packet is the echoed
+trace and correlation (plus `causation_id` when Gate supplies one).
+
+**Routing provenance (GATE-10).** `CanonicalTransportPacketFactory` attaches an
+explicit `constellation_node_sdk.RoutingProvenance` to every root packet it
+builds for a configured local node: `origin_kind="node"`,
+`requested_action=<operation>`, `resolved_by_gate=False`,
+`original_source_node=<local node>`. That is value-identical to the SDK's own
+default for a node origin (`_default_provenance`, SDK `a770e85`), so the packet
+Gate receives is unchanged; the provenance is now stated rather than inferred.
+A factory without a local node keeps the SDK default. `RoutingProvenance` is
+`extra="forbid"` and has no principal, agent or grant field, so **per-agent
+authority does not cross the boundary**: Gate learns which node sent a packet,
+never which memory principal asked, and memory re-derives the principal from
+its own door on the receiving side. Nothing in this repository encodes an agent
+identity into a packet field, payload key or header to work around that.
+
+**Idempotency (GATE-06).** A root packet carries its request's
+`idempotency_key` (`MemoryWriteRequest`, `PhaseLockRequest`) in
+`header.idempotency_key`. `packet_id` is a fresh `uuid4` on every create (SDK
+`create_transport_packet`) and is never a de-duplication key: a retry is
+recognized by its key. A follow-up built with `TransportPacket.derive` inherits
+the parent's key, because `derive` accepts no new one; that is SDK behavior,
+not an assertion of this repository.
+
+**Attribution (GATE-09).** `SessionEvent.source_agent_id` and a governed
+candidate's `provenance.source_agent_id` remain accepted for compatibility and
+are ignored: `Provenance.source_agent_id` is the authenticated
+`principal.agent_id`, as ADR-083 states. A hook principal (no `agent_id`)
+writes `None`.
+
+Rollback: revert the lane commit. No stored record, schema or wire field
+changes; packets are byte-identical apart from the idempotency key now present.
