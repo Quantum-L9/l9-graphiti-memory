@@ -33,6 +33,7 @@ _ENV_TO_FIELD = {
     "L9_MEMORY_ACKNOWLEDGE_BACKEND_TRANSITION": "acknowledge_backend_transition",
     "L9_MEMORY_REGISTRY_PATH": "registry_path",
     "L9_MEMORY_WORKSPACE_NAMESPACE": "workspace_namespace",
+    "L9_MEMORY_DISTILL_INGEST_ROOT": "distill_ingest_root",
     "L9_MEMORY_ENABLED": "memory_enabled",
     "L9_MEMORY_WRITE_GATES": "write_gates_enabled",
     "L9_MEMORY_GATE_TTL_MINUTES": "gate_ttl_minutes",
