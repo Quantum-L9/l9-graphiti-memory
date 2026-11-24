@@ -340,6 +340,16 @@ class MemorySettings(BaseModel):
                 "active_lease_ttl_seconds must exceed active_heartbeat_interval_seconds, "
                 "or every heartbeat would find its lease already lapsed"
             )
+        if self.active_presence_ttl_seconds <= self.active_heartbeat_interval_seconds:
+            raise ValueError(
+                "active_presence_ttl_seconds must exceed active_heartbeat_interval_seconds, "
+                "or every session would drop out of presence between two heartbeats"
+            )
+        if self.active_context_ttl_seconds < self.active_presence_ttl_seconds:
+            raise ValueError(
+                "active_context_ttl_seconds must be at least active_presence_ttl_seconds, "
+                "or a session could stay present after its context expired"
+            )
         return self
 
     @model_validator(mode="after")
