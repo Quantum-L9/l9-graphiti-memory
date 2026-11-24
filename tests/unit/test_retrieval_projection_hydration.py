@@ -32,6 +32,7 @@ from l9_graphite_memory.contracts import (
     RetirementMode,
 )
 from l9_graphite_memory.ports import ProjectionHit
+from l9_graphite_memory.ports.record_store import SearchCandidateWindow
 from l9_graphite_memory.services import MemoryService
 
 
@@ -68,6 +69,12 @@ class PinnedProjection:
         )
 
 
+def _window_moved_past(*_args, **_kwargs) -> SearchCandidateWindow:
+    """The store's recency window no longer holds the record (it moved past it)."""
+
+    return SearchCandidateWindow(records=(), window=20, truncated=True)
+
+
 def _maintainer(principal):
     """The caller with MAINTAIN on its namespace: superseding retires records (ADR-007)."""
 
@@ -96,7 +103,7 @@ def test_projection_hit_outside_the_store_window_is_hydrated(principal, monkeypa
     old = _write(service, principal, "who is the owner of the billing service")
     projection.record_id = old.record_id
     # Simulate the recency window having moved past the record.
-    monkeypatch.setattr(store, "search_records", lambda *args, **kwargs: [])
+    monkeypatch.setattr(store, "search_record_window", _window_moved_past)
 
     receipt = service.search(
         principal, MemorySearchRequest(query="who is the owner", namespaces=("repo-a",))
@@ -113,7 +120,7 @@ def test_hydrated_hit_still_obeys_lifecycle_and_temporal_filters(principal, monk
     _write(service, _maintainer(principal), "who is the new owner", supersedes=(old.record_id,))
     assert store.get_record(old.record_id).state is MemoryState.SUPERSEDED
     projection.record_id = old.record_id
-    monkeypatch.setattr(store, "search_records", lambda *args, **kwargs: [])
+    monkeypatch.setattr(store, "search_record_window", _window_moved_past)
 
     current = service.search(
         principal, MemorySearchRequest(query="who is the owner", namespaces=("repo-a",))
@@ -155,7 +162,7 @@ def test_hydration_never_crosses_the_authorized_namespace(principal, monkeypatch
         ),
     )
     projection.record_id = foreign.record_id
-    monkeypatch.setattr(store, "search_records", lambda *args, **kwargs: [])
+    monkeypatch.setattr(store, "search_record_window", _window_moved_past)
 
     receipt = service.search(
         principal, MemorySearchRequest(query="who is the owner", namespaces=("repo-a",))

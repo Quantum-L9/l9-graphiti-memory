@@ -159,3 +159,43 @@ the old contract and now use a MAINTAIN principal.
 Validation: the F06 cases in
 `tests/regression/test_l1_svc_admission_findings.py` fail at `16491ab` and
 pass with the change.
+
+## Amendment 2026-11-23 — Tenant-scoped reads, search truncation, and deletion completion
+
+Campaign layer1-memory-repair-v1, lane SVC-2: the service half of F13, the
+wiring half of F01, and step 1 of F05. The store halves are recorded in the
+ADR-072 and ADR-039 amendments of 2026-11-22 (lane STO).
+
+- **Tenant-scoped reads (F13).** Every read that serves a principal goes
+  through `RecordStore.get_record_for_tenant(principal.tenant_id, id)`:
+  supersession, lifecycle transitions, source invalidation, close replay,
+  conflict links, lineage, promotion support, projection-hit hydration in the
+  retrieval planner, procedural synthesis sources, and graph anchors. Another
+  tenant's record therefore reads as missing before any of its fields is seen,
+  and each path refuses it the way it refuses an unknown id. `get` and `delete`
+  keep their public error contract (operator decision 2026-11-23): a record that
+  exists in another tenant is refused with `AuthorizationError`, mapped to the
+  MCP authorization error, not reported as missing. They read through the scoped
+  read and, only when it misses, probe the identity read to tell "another
+  tenant's" from "absent", as the former post-check did; that record is never
+  returned. A principal holding the explicit cross-tenant grant
+  (`can_cross_tenant`) reads through the identity read, because crossing tenants
+  is its authority, and still checks tenant and namespace on what comes back.
+  The outbox worker keeps the identity read, as ADR-072 records: it serves no
+  principal and resolves aggregates the service itself committed.
+- **Search truncation (F01).** The retrieval planner reads candidates through
+  `search_record_window` and copies the store's `truncated` report into
+  `SearchReceipt.candidate_window_truncated`. A search whose 20 × `limit`
+  recency window was full therefore says that an older lexical match may lie
+  beyond it, on every store. The result digest is unchanged.
+- **Deletion completion through the control plane (F05, step 1).**
+  `MemoryService.complete_verified_deletion` delegates to the store's
+  `complete_deletion` with the same arguments. It is the path that holds
+  `SERVICE_WRITE_CAPABILITY`, so lane STO's step 2 can require the capability
+  on the store method and move the outbox worker onto this delegator without a
+  second service change. The store's guards (refuse while a projection link
+  remains; idempotent once DELETED) are unchanged and reached through it.
+
+Validation: `tests/regression/test_l1_svc2_tenant_reads_truncation_deletion.py`
+on the in-memory, SQLite and PostgreSQL stores; every finding case fails at
+`31be0d9` and passes with the change.

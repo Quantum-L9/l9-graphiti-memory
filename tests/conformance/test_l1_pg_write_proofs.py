@@ -176,11 +176,12 @@ def test_commit_failing_partway_leaves_no_partial_state(
     prior = service.write(writer, _request("prior truth"))
     assert prior.status is WriteStatus.ADMITTED
 
-    read_prior = store.get_record
+    # The service reads the prior through the tenant-scoped read (F13).
+    read_prior = store.get_record_for_tenant
     raced: dict[str, Any] = {}
 
-    def read_then_race(record_id: UUID):
-        seen = read_prior(record_id)
+    def read_then_race(tenant_id: str, record_id: UUID):
+        seen = read_prior(tenant_id, record_id)
         if record_id == prior.record_id and not raced:
             raced["receipt"] = rival.write(
                 writer, _request("rival successor", supersedes=(prior.record_id,))
@@ -188,7 +189,7 @@ def test_commit_failing_partway_leaves_no_partial_state(
             raced["counts"] = _counts(store)
         return seen
 
-    monkeypatch.setattr(store, "get_record", read_then_race)
+    monkeypatch.setattr(store, "get_record_for_tenant", read_then_race)
     with pytest.raises(StoreError, match="status transition expected active but found superseded"):
         service.write(writer, _request("losing successor", supersedes=(prior.record_id,)))
     monkeypatch.undo()
