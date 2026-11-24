@@ -398,10 +398,15 @@ def test_slow_canonical_evidence_rehydration_is_bounded() -> None:
     service, store, principal, write = seeded_memory()
     record = write("tenant-a", "falcon")
     real_get = store.get_record
+    real_scoped_get = store.get_record_for_tenant
 
     def slow_get(record_id):
         release.wait(5)
         return real_get(record_id)
+
+    def slow_scoped_get(tenant_id, record_id):
+        release.wait(5)
+        return real_scoped_get(tenant_id, record_id)
 
     def result(request):
         return GraphProviderResult(
@@ -422,6 +427,7 @@ def test_slow_canonical_evidence_rehydration_is_bounded() -> None:
         namespace_policy=service.namespace_policy,
     )
     store.get_record = slow_get  # evidence rehydration reads canonical records
+    store.get_record_for_tenant = slow_scoped_get  # ...through the tenant-scoped read (F13)
     try:
         receipt, elapsed = _timed(graph, principal("tenant-a"), _request(limits=_BUDGET))
     finally:
