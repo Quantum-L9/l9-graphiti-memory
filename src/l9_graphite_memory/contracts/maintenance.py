@@ -26,6 +26,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .enums import MaintenanceOperation, MaintenanceStatus, OperationStatus
+from .identity import AUDIT_SUBJECT_MAX_LENGTH
 from .receipts import AuthorizationReceipt
 from .temporal import utc_now
 
@@ -107,7 +108,8 @@ class MaintenanceRunReceipt(BaseModel):
     #: has to decide these. Everything else in the run needed nobody (ADR-080).
     escalated_record_ids: tuple[UUID, ...] = ()
     authorization: AuthorizationReceipt
-    actor: str = Field(min_length=1, max_length=400)
+    # Holds ``MemoryPrincipal.audit_subject`` (L1-03).
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     reason: str = Field(min_length=1, max_length=2_000)
     failures: tuple[str, ...] = ()
     started_at: datetime = Field(default_factory=utc_now)

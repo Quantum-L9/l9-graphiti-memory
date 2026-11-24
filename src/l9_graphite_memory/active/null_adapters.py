@@ -31,6 +31,8 @@ from l9_graphite_memory.active.models import (
     AgentLease,
     AgentPresence,
     AgentScope,
+    AgentStatus,
+    LeaseGrant,
 )
 
 _DISABLED_MESSAGE = (
@@ -61,6 +63,15 @@ class NullActiveStore:
     for Liskov compatibility, not incidental.
     """
 
+    async def register_lease(
+        self,
+        _identity: AgentIdentity,
+        *,
+        lease_ttl_seconds: int,
+        heartbeat_interval_seconds: int,
+    ) -> LeaseGrant:
+        raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
+
     async def register(self, _identity: AgentIdentity, _lease: AgentLease) -> AgentPresence:
         raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
 
@@ -78,20 +89,25 @@ class NullActiveStore:
     ) -> ActiveContext:
         raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
 
+    async def set_status(self, _lease: AgentLease, _status: AgentStatus) -> AgentPresence:
+        raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
+
     async def get_context(
-        self, _agent_id: str, _instance_id: str | None = None
-    ) -> ActiveContext | None:  # NOSONAR(S7503)
-        return None
+        self,
+        _agent_id: str,
+        _instance_id: str | None = None,
+        *,
+        authorized_group_ids: frozenset[str] | None = None,
+    ) -> ActiveContext | None:
+        raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
 
     async def get_presence(
         self, _agent_id: str, _instance_id: str | None = None
-    ) -> AgentPresence | None:  # NOSONAR(S7503)
-        return None
+    ) -> AgentPresence | None:
+        raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
 
-    async def list_active(
-        self, _scope: AgentScope, _cursor: str | None, _limit: int
-    ) -> _NullPage:  # NOSONAR(S7503)
-        return _NullPage()
+    async def list_active(self, _scope: AgentScope, _cursor: str | None, _limit: int) -> _NullPage:
+        raise ActiveMemoryUnavailableError(_DISABLED_MESSAGE)
 
     async def health(self) -> _NullHealth:  # NOSONAR(S7503)
         return _NullHealth()

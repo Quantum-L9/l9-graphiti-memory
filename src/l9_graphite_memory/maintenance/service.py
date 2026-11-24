@@ -6,7 +6,7 @@
 #   owner: memory-control-plane
 #   status: active
 #   version: 2.2.0
-#   updated: 2026-07-22
+#   updated: 2026-11-22
 
 """Apply bounded maintenance plans to already-canonical memory."""
 
@@ -45,11 +45,22 @@ from l9_graphite_memory.ports import QuarantineReviewer
 from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.version import PACKAGE_VERSION
 
-from .planner import MaintenancePlanner
+from .planner import (
+    CONSENT_MISMATCH,
+    LINEAGE_DOCUMENT_DIGESTS,
+    LINEAGE_EXTRACTION_METHODS,
+    MAINTENANCE_SOURCE,
+    MaintenancePlanner,
+    consent_key,
+    document_digests,
+    extraction_methods,
+)
 
 log = get_logger("l9.memory.maintenance")
 
-MAINTENANCE_SOURCE = "memory-maintenance"
+#: Exceptions that are an expected refusal of one action. Anything else is
+#: still captured per action (M-02), but logged with its traceback.
+_EXPECTED_ACTION_ERRORS = (StoreError, AuthorizationError, AdmissionError)
 
 
 class MaintenanceService:
@@ -128,6 +139,25 @@ class MaintenanceService:
 
         ordered = sorted(sources, key=lambda item: item.temporal.recorded_at)
         primary = ordered[-1]
+        # The planner never proposes this, but a consolidation must not carry
+        # one grant over records held under another (M-03).
+        if len({consent_key(record) for record in ordered}) > 1:
+            raise AdmissionError(
+                f"consolidation sources hold different consent grants: {action.action_digest}"
+            )
+        # Lineage survives consolidation, so the derived record is no more
+        # supersedable than its sources were (ADR-075 amendment, D2). A source
+        # of unknown lineage leaves the derived lineage unknown.
+        source_methods = [extraction_methods(record) for record in ordered]
+        lineage: dict[str, Any] = {
+            LINEAGE_DOCUMENT_DIGESTS: sorted(
+                {digest for record in ordered for digest in document_digests(record)}
+            ),
+        }
+        if all(methods is not None for methods in source_methods):
+            lineage[LINEAGE_EXTRACTION_METHODS] = sorted(
+                {method for methods in source_methods if methods is not None for method in methods}
+            )
 
         valid_from = min(record.temporal.valid_from for record in ordered)
         # An open-ended source keeps the consolidation open-ended.
@@ -184,6 +214,7 @@ class MaintenanceService:
                 "maintenance_action_digest": action.action_digest,
                 "consolidated_record_ids": [str(item) for item in source_ids],
                 "consolidated_count": len(source_ids),
+                **lineage,
             },
             idempotency_key=f"maintenance:{action.operation.value}:{action.action_digest}",
             supersedes=source_ids,
@@ -442,9 +473,72 @@ class MaintenanceService:
         applied: list[MaintenanceAction] = []
         failures: list[str] = []
         escalated: list[UUID] = []
+        try:
+            self._apply_plan(
+                principal,
+                request,
+                plan.actions,
+                by_id,
+                applied=applied,
+                failures=failures,
+                escalated=escalated,
+            )
+        except BaseException as exc:
+            # Only an interrupt reaches here (every action error is captured
+            # below). The actions already committed are still recorded.
+            failures.append(f"run interrupted: {exc!r}")
+            raise
+        finally:
+            # The receipt is the ledger of what committed; it is written in
+            # every outcome so applied digests are never replanned (M-02).
+            receipt = MaintenanceRunReceipt(
+                tenant_id=principal.tenant_id,
+                namespace=request.namespace,
+                status=(OperationStatus.PARTIAL if failures else OperationStatus.COMPLETE),
+                maintenance_status=(
+                    MaintenanceStatus.FAILED
+                    if failures and not applied
+                    else MaintenanceStatus.APPLIED
+                ),
+                applied=True,
+                operations=tuple(request.operations),
+                watermark=watermark,
+                previous_watermark=previous_watermark,
+                considered_record_count=plan.considered_record_count,
+                actions=tuple(applied),
+                skipped_action_digests=plan.skipped_action_digests,
+                escalated_record_ids=tuple(dict.fromkeys(escalated)),
+                authorization=authorization,
+                actor=principal.audit_subject,
+                reason=request.reason,
+                failures=tuple(failures),
+                started_at=started_at,
+                completed_at=self.service.clock.now(),
+            )
+            self.store.save_maintenance_run(receipt)
+        return receipt
+
+    def _apply_plan(
+        self,
+        principal: MemoryPrincipal,
+        request: MaintenanceRequest,
+        actions: tuple[MaintenanceAction, ...],
+        by_id: dict[UUID, MemoryRecord],
+        *,
+        applied: list[MaintenanceAction],
+        failures: list[str],
+        escalated: list[UUID],
+    ) -> None:
+        """Apply each action in order, capturing every per-action failure."""
+
         reviews_performed = 0
-        for action in plan.actions:
+        for action in actions:
             try:
+                if action.details.get("outcome") == CONSENT_MISMATCH:
+                    # Refused by the planner: reported, escalated, never applied.
+                    applied.append(action)
+                    escalated.extend(action.source_record_ids)
+                    continue
                 if action.operation in {
                     MaintenanceOperation.DEDUPE,
                     MaintenanceOperation.REFINE,
@@ -504,39 +598,22 @@ class MaintenanceService:
                         escalated.extend(outcome.source_record_ids)
                 else:
                     raise AdmissionError(f"unsupported maintenance operation {action.operation}")
-            except (StoreError, AuthorizationError, AdmissionError) as exc:
-                failures.append(f"{action.operation.value}: {exc}")
+            except Exception as exc:
+                # Any failure fails this action only: earlier actions have
+                # committed and later ones are independent of it (M-02).
+                expected = isinstance(exc, _EXPECTED_ACTION_ERRORS)
+                failures.append(
+                    f"{action.operation.value}: {exc}"
+                    if expected
+                    else f"{action.operation.value}: {type(exc).__name__}: {exc}"
+                )
                 log.warning(
                     "maintenance_action_failed",
+                    exc_info=not expected,
                     extra={
                         "operation": action.operation.value,
                         "action_digest": action.action_digest,
                         "error": str(exc),
+                        "error_type": type(exc).__name__,
                     },
                 )
-
-        completed_at = self.service.clock.now()
-        receipt = MaintenanceRunReceipt(
-            tenant_id=principal.tenant_id,
-            namespace=request.namespace,
-            status=(OperationStatus.PARTIAL if failures else OperationStatus.COMPLETE),
-            maintenance_status=(
-                MaintenanceStatus.FAILED if failures and not applied else MaintenanceStatus.APPLIED
-            ),
-            applied=True,
-            operations=tuple(request.operations),
-            watermark=watermark,
-            previous_watermark=previous_watermark,
-            considered_record_count=plan.considered_record_count,
-            actions=tuple(applied),
-            skipped_action_digests=plan.skipped_action_digests,
-            escalated_record_ids=tuple(dict.fromkeys(escalated)),
-            authorization=authorization,
-            actor=principal.audit_subject,
-            reason=request.reason,
-            failures=tuple(failures),
-            started_at=started_at,
-            completed_at=completed_at,
-        )
-        self.store.save_maintenance_run(receipt)
-        return receipt

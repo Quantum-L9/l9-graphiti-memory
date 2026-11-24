@@ -282,8 +282,11 @@ class Neo4jGraphIntelligence(UnservedOperations):
         GraphCapability.LINK_PREDICTION,
         GraphCapability.STRUCTURAL_EMBEDDING,
     )
-    #: Canonical support ids collected per entity or edge.
-    support_limit = 50
+    #: Canonical support ids collected per entity or edge. Canonically named
+    #: episodes are kept first; when an entity or edge has more support than
+    #: this, the result is reported ``truncated`` so a cut can never read as
+    #: an unsupported observation (G-02).
+    support_limit = 500
     #: Entities a record or text anchor may resolve to.
     anchor_resolution_limit = 10
 
@@ -609,7 +612,13 @@ class Neo4jGraphIntelligence(UnservedOperations):
         limits = request.limits
         if len(nodes) > limits.max_nodes or len(edges) > limits.max_edges:
             truncated = True
-        support = self._entity_support(request, list(nodes)) if nodes else {}
+        support, support_truncated = (
+            self._entity_support(request, list(nodes)) if nodes else ({}, False)
+        )
+        edge_support_truncated = any(
+            _count(edge.get("episode_total")) > self.support_limit for edge in edges.values()
+        )
+        truncated = truncated or support_truncated or edge_support_truncated
         edge_support = self._episode_support(
             request, [str(e) for edge in edges.values() for e in edge.get("episodes") or ()]
         )
@@ -723,9 +732,11 @@ class Neo4jGraphIntelligence(UnservedOperations):
 
     def _nodes_for(
         self, request: GraphProviderRequest, entity_uuids: list[str]
-    ) -> tuple[GraphProviderNode, ...]:
+    ) -> tuple[tuple[GraphProviderNode, ...], bool]:
+        """Nodes with their support, and whether any support list was cut."""
+
         if not entity_uuids:
-            return ()
+            return (), False
         rows = self._read(
             "anchor_entities_v1",
             {"anchor_uuids": entity_uuids, "group_ids": list(request.group_ids)},
@@ -737,8 +748,8 @@ class Neo4jGraphIntelligence(UnservedOperations):
             for node in row.get("nodes") or []
             if node and node.get("uuid")
         }
-        support = self._entity_support(request, list(found))
-        return tuple(
+        support, truncated = self._entity_support(request, list(found))
+        nodes = tuple(
             GraphProviderNode(
                 entity_uuid=UUID(uuid),
                 group_id=str(node.get("group_id")),
@@ -748,6 +759,7 @@ class Neo4jGraphIntelligence(UnservedOperations):
             )
             for uuid, node in sorted(found.items())
         )
+        return nodes, truncated
 
     def describe_entities(
         self, request: GraphProviderRequest, entity_uuids: tuple[UUID, ...]
@@ -756,13 +768,16 @@ class Neo4jGraphIntelligence(UnservedOperations):
         if _REQUEST_DEADLINE.get() is None:
             token = _REQUEST_DEADLINE.set(self._monotonic() + request.limits.max_runtime_ms / 1_000)
         try:
-            nodes = self._nodes_for(request, sorted({str(uuid) for uuid in entity_uuids}))
+            nodes, truncated = self._nodes_for(
+                request, sorted({str(uuid) for uuid in entity_uuids})
+            )
         finally:
             if token is not None:
                 _REQUEST_DEADLINE.reset(token)
         return GraphProviderResult(
             operation=request.operation,
             nodes=nodes,
+            truncated=truncated,
             provider_metadata={"backend": self.name, "database": self.config.database},
         )
 
@@ -777,11 +792,12 @@ class Neo4jGraphIntelligence(UnservedOperations):
         members = {str(s.entity_uuid) for s in scores} | {
             str(s.target_uuid) for s in scores if s.target_uuid
         }
+        nodes, support_truncated = self._nodes_for(request, sorted(members))
         return GraphProviderResult(
             operation=request.operation,
-            nodes=self._nodes_for(request, sorted(members)),
+            nodes=nodes,
             scores=tuple(scores),
-            truncated=truncated or bool(metadata.get("projection_truncated")),
+            truncated=truncated or support_truncated or bool(metadata.get("projection_truncated")),
             provider_metadata=metadata,
         )
 
@@ -962,7 +978,14 @@ class Neo4jGraphIntelligence(UnservedOperations):
 
     def _entity_support(
         self, request: GraphProviderRequest, entity_uuids: list[str]
-    ) -> dict[str, tuple[UUID, ...]]:
+    ) -> tuple[dict[str, tuple[UUID, ...]], bool]:
+        """Canonical support per entity, and whether any entity's list was cut.
+
+        The template keeps canonically named episodes first and returns the
+        full support count, so an entity whose support exceeds the bound is
+        reported truncated rather than silently judged unsupported (G-02).
+        """
+
         rows = self._read(
             "entity_supporting_episodes_v1",
             {
@@ -972,7 +995,9 @@ class Neo4jGraphIntelligence(UnservedOperations):
             },
             timeout_ms=request.limits.max_runtime_ms,
         )
-        return {str(row["uuid"]): _uuids(row.get("episodes")) for row in rows}
+        support = {str(row["uuid"]): _uuids(row.get("episodes")) for row in rows}
+        truncated = any(_count(row.get("support_total")) > self.support_limit for row in rows)
+        return support, truncated
 
     def _episode_support(
         self, request: GraphProviderRequest, episode_uuids: list[str]
@@ -997,6 +1022,15 @@ class Neo4jGraphIntelligence(UnservedOperations):
         """Audit hook: every statement this adapter can execute, by name."""
 
         yield from self.registry.names()
+
+
+def _count(value: Any) -> int:
+    """A provider-reported count; anything unparseable counts as zero."""
+
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _uuids(values: Any) -> tuple[UUID, ...]:

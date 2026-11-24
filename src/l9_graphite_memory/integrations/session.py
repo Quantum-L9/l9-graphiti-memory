@@ -35,6 +35,8 @@ class SessionEvent(BaseModel):
     sequence: int = Field(ge=0)
     content: str = Field(min_length=1, max_length=64_000)
     event_type: str = Field(default="message", min_length=1, max_length=100)
+    #: Accepted for compatibility and ignored: attribution is the
+    #: authenticated ``principal.agent_id`` (ADR-083), never a caller claim.
     source_agent_id: str | None = Field(default=None, max_length=300)
     tags: tuple[str, ...] = ()
 
@@ -65,7 +67,7 @@ class SessionIngestor:
             provenance=Provenance(
                 source="session-ingestion",
                 source_id=f"{event.session_id}:{event.sequence}",
-                source_agent_id=event.source_agent_id or principal.agent_id,
+                source_agent_id=principal.agent_id,
                 session_id=event.session_id,
                 tool="SessionIngestor",
                 extraction_method="session-event/v1",
