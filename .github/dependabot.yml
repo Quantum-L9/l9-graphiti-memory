@@ -7,3 +7,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # The CodeQL action's init and analyze halves must run the same release,
+      # so Dependabot raises one PR that bumps them together instead of one PR
+      # per half (each of which fails CodeQL on its own). Both patterns are
+      # listed because the docs do not say whether `*` crosses `/`.
+      codeql-action:
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
