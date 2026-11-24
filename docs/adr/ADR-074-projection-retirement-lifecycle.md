@@ -185,3 +185,43 @@ Allowed transitions on this path: `ACTIVE → SUPERSEDED`, `ACTIVE → ARCHIVED`
 and `SUPERSEDED → ARCHIVED` under `MAINTAIN`; `SUPERSEDED → ACTIVE` and
 `ARCHIVED → ACTIVE` under `ADMIN`. Quarantine and deletion states are not
 governed here.
+
+**2026-11-24 — projection erasure integrity (Layer 2 lane P).**
+
+Campaign layer2-memory-intelligence-repair-v1. This amendment tightens the
+erasure guarantees above; it removes none of them.
+
+**A copy delivered after its record left ACTIVE is an obligation (P-01).**
+When the worker's post-provider re-read (or the link install) finds the record
+no longer ACTIVE, the delivered copy, which is possibly only queued
+(`pending_ingest`, a name locator), is first persisted as a live projection
+link carrying `outbox_event_id`, with any legacy obligations of the link it
+replaces carried. Only then is the copy withdrawn (`erase` when the record is
+DELETION_PENDING or DELETED, `retire` otherwise), and the link is dropped only
+after the provider confirms the removal. A failed withdrawal keeps the link: the
+project event retries and finishes the withdrawal on its retry (a not-ACTIVE
+skip still withdraws a link that event wrote), and any retire or erase event
+finds the link. Verified deletion therefore never completes over a copy the
+provider still holds.
+
+**One aggregate is never delivered by two claimers at once (P-02).**
+`claim_outbox` does not claim an event whose aggregate has another event
+PROCESSING under an unexpired lease. One claim may still carry several events of
+one aggregate, which its single worker delivers in `created_at` order. The
+in-memory and SQLite stores decide this under their write lock. PostgreSQL
+adds a transaction-scoped advisory lock per aggregate and re-checks in a fresh
+READ COMMITTED snapshot, since `SKIP LOCKED` alone leaves two claim
+transactions able to split an aggregate. An expired lease frees the aggregate,
+as before.
+
+**Not ingested yet is pending, not rejected (P-03).** When a name-located
+episode is not listed (and the listing was not truncated), the Graphiti adapter
+raises `EpisodePendingIngest` (`pending_ingest = True`, a `ProjectionError`).
+The worker keeps such an event in RETRY with its usual backoff and never
+dead-letters it: a dead erase would strand a copy that is ingested later. A
+truncated listing and a provider error remain ordinary failures under the retry
+budget. Neither one, and no DEAD event, removes the link or completes a deletion,
+so DEAD is never reported as erased.
+
+Validation: `tests/regression/test_l2_p_projection_erasure.py` (in-memory,
+SQLite, PostgreSQL).

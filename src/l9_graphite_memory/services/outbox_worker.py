@@ -311,6 +311,68 @@ class OutboxWorker:
             lease_owner=self.worker_id,
         )
         delivered = retried = dead = lost = 0
+
+        def persist_obligation(
+            record: MemoryRecord,
+            target: ProjectionTargetBinding,
+            locator: str,
+            link_metadata: dict[str, object],
+            render_digest: str | None,
+        ) -> ProjectionLink:
+            """Record a delivered copy of a no-longer-ACTIVE record before withdrawing it.
+
+            The provider accepted a copy (possibly only queued,
+            ``pending_ingest``) of a record that left ACTIVE during delivery.
+            Without a link, a failed withdrawal would leave a copy no retire or
+            erase event can find, and verified deletion would complete over it
+            (P-01). Legacy obligations of the link it replaces are carried.
+            """
+
+            previous = self.store.get_projection_link(record.record_id, target.identity)
+            metadata = dict(link_metadata)
+            carried = self._carried_legacy_copies(previous, metadata.get("scope_scheme"), now)
+            if carried:
+                metadata[LEGACY_COPIES_KEY] = carried
+            obligation = ProjectionLink(
+                record_id=record.record_id,
+                namespace=record.namespace,
+                projection_name=target.projection_name,
+                target_identity=target.identity,
+                projection_version=target.projection_version,
+                provider_type=target.provider_type,
+                locator=locator,
+                manifest_digest=target.manifest_digest,
+                render_contract_digest=render_digest,
+                metadata=metadata,
+                created_at=now,
+            )
+            self.store.save_projection_link(obligation)
+            return obligation
+
+        def withdraw_obligation(
+            link: ProjectionLink, adapter: ProjectionAdapter, state: MemoryState | None
+        ) -> None:
+            """Remove a copy the project path delivered after its record left ACTIVE.
+
+            The link is the obligation: it was persisted before this call, so
+            a failure here (an episode not ingested yet, a provider error)
+            leaves it in place for this event's retry and for any retire or
+            erase event, and verified deletion stays pending. It is dropped
+            only after the provider confirmed the removal (P-01, ADR-074
+            amendment 2026-11-24).
+            """
+
+            if state is None or state in {MemoryState.DELETION_PENDING, MemoryState.DELETED}:
+                adapter.erase(link.record_id, link.namespace, locator=link.locator)
+            else:
+                adapter.retire(
+                    link.record_id,
+                    link.namespace,
+                    locator=link.locator,
+                    reason="post-project-race-stale",
+                )
+            self._drop_live_copy(link, now)
+
         for event in events:
             attempts = event.attempts + 1
             try:
@@ -340,6 +402,19 @@ class OutboxWorker:
                                 "state": record.state.value,
                             },
                         )
+                        # A copy this event delivered before the record left
+                        # ACTIVE is still owed its removal: an earlier attempt
+                        # persisted the link and failed to withdraw it, and
+                        # the retry must finish that, never skip it (P-01).
+                        owed = self.store.get_projection_link(record.record_id, target.identity)
+                        if (
+                            owed is not None
+                            and not link_withdrawn(owed)
+                            and owed.metadata.get("outbox_event_id") == str(event.event_id)
+                        ):
+                            withdraw_obligation(
+                                owed, self.projections.adapter_for(target.identity), record.state
+                            )
                     elif not target.delivers:
                         # The target was disabled after this intent was queued.
                         # A disabled target receives nothing new.
@@ -372,6 +447,18 @@ class OutboxWorker:
                                 f"projection target {target.identity} did not return a stable "
                                 f"locator for record {record.record_id}"
                             )
+                        link_metadata: dict[str, object] = {
+                            "transport_result": result,
+                            "outbox_event_id": str(event.event_id),
+                            # Provider group scheme the copy was written
+                            # under (ADR-085); None for a provider without
+                            # scoped groups.
+                            "scope_scheme": getattr(adapter, "scope_scheme", None),
+                        }
+                        if rendered is not None:
+                            link_metadata["render_content_digest"] = rendered.content_digest
+                        render_digest = None if rendered is None else rendered.template_digest
+
                         # Re-read canonical state after the external provider
                         # call to close the concurrent-deletion race: another
                         # worker may have deleted or superseded the record
@@ -392,30 +479,21 @@ class OutboxWorker:
                                     "target_identity": target.identity,
                                 },
                             )
-                            adapter.retire(
-                                record.record_id,
-                                record.namespace,
-                                locator=locator,
-                                reason="post-project-race-stale",
+                            withdraw_obligation(
+                                persist_obligation(
+                                    record, target, locator, link_metadata, render_digest
+                                ),
+                                adapter,
+                                fresh.state if fresh is not None else None,
                             )
                         else:
-                            link_metadata: dict[str, object] = {
-                                "transport_result": result,
-                                "outbox_event_id": str(event.event_id),
-                                # Provider group scheme the copy was written
-                                # under (ADR-085); None for a provider without
-                                # scoped groups.
-                                "scope_scheme": getattr(adapter, "scope_scheme", None),
-                            }
-                            if rendered is not None:
-                                link_metadata["render_content_digest"] = rendered.content_digest
                             installed = self._install_link(
                                 record,
                                 target,
                                 adapter,
                                 locator,
                                 link_metadata,
-                                None if rendered is None else rendered.template_digest,
+                                render_digest,
                                 now,
                             )
                             if not installed:
@@ -427,11 +505,13 @@ class OutboxWorker:
                                         "target_identity": target.identity,
                                     },
                                 )
-                                adapter.retire(
-                                    record.record_id,
-                                    record.namespace,
-                                    locator=locator,
-                                    reason="post-project-race-stale",
+                                after = self.store.get_record(record.record_id)
+                                withdraw_obligation(
+                                    persist_obligation(
+                                        record, target, locator, link_metadata, render_digest
+                                    ),
+                                    adapter,
+                                    after.state if after is not None else None,
                                 )
                 elif event.event_type == "memory.record.retire":
                     # Withdraw a superseded or archived projection. This path
@@ -586,7 +666,13 @@ class OutboxWorker:
                 else:
                     lost += 1
             except Exception as exc:  # noqa: BLE001
-                if attempts >= self.settings.outbox_max_attempts:
+                # A removal whose copy is not listed yet (Graphiti queues
+                # ingestion) is pending, not rejected: it stays in RETRY with
+                # its backoff and never dead-letters, since a dead erase would
+                # strand a copy that appears later (P-03). Its link remains,
+                # so verified deletion stays pending; DEAD is never erased.
+                pending = getattr(exc, "pending_ingest", False) is True
+                if attempts >= self.settings.outbox_max_attempts and not pending:
                     status = OutboxStatus.DEAD
                     dead += 1
                     next_attempt = now
