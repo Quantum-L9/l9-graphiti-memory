@@ -313,7 +313,7 @@ class SessionSubscription:
             self._queue.put_nowait(SubscriptionClosedError("awareness leg ended"))
         except asyncio.CancelledError:
             raise
-        except BaseException as exc:  # noqa: BLE001 - every leg failure reaches the reader
+        except Exception as exc:  # noqa: BLE001 - every leg failure reaches the reader
             self._queue.put_nowait(exc)
 
     def __aiter__(self) -> SessionSubscription:
@@ -742,9 +742,6 @@ class ActiveAgentSession:
                     return
                 await asyncio.sleep(self._runtime_config.resync_backoff_seconds * consecutive)
                 continue
-            except BaseException as exc:  # noqa: BLE001 # NOSONAR(S5754)
-                self._heartbeat_failed(exc, bound, bound)
-                return
             consecutive = 0
 
     def _heartbeat_failed(self, exc: BaseException, attempt: int, bound: int) -> bool:

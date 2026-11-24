@@ -14,11 +14,11 @@ import pytest
 
 import l9_graphite_memory.active.client as client_module
 from l9_graphite_memory.active import (
+    ActiveAgentClient,
     ActiveSessionFailedError,
     ActiveSessionSignal,
     ActiveSessionSignalKind,
 )
-from l9_graphite_memory.active.client import ActiveAgentClient
 from l9_graphite_memory.active.deployment import ActiveDeployment, DeploymentEnvironment
 from l9_graphite_memory.active.errors import ActiveMemoryUnavailableError
 from l9_graphite_memory.active.inmemory import InMemoryActiveStore, InMemoryAwarenessBus
