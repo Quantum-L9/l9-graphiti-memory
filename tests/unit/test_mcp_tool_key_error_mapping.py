@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from l9_graphite_memory.adapters import InMemoryRecordStore, NullProjection
+from l9_graphite_memory.config import MemorySettings
 from l9_graphite_memory.contracts import MemoryPrincipal
 from l9_graphite_memory.mcp_tools import MCPToolApplication
 from l9_graphite_memory.server import MCPServer
@@ -52,7 +53,10 @@ def _call(server: MCPServer, name: str, arguments: dict[str, Any]) -> dict[str, 
 
 
 def test_an_internal_key_error_is_an_internal_error_not_a_missing_argument() -> None:
-    server = MCPServer(SimpleNamespace(service=_broken_service(), graph_service=None))  # type: ignore[arg-type]
+    runtime = SimpleNamespace(
+        service=_broken_service(), graph_service=None, settings=MemorySettings()
+    )
+    server = MCPServer(runtime)  # type: ignore[arg-type]
     error = _call(server, "memory.health", {})["error"]
     assert error["code"] == -32603
     assert "missing" not in error["message"]
@@ -66,6 +70,7 @@ def test_an_internal_key_error_does_not_escape_as_a_key_error() -> None:
 
 def test_a_missing_declared_argument_is_still_invalid_params() -> None:
     service = MemoryService(InMemoryRecordStore(), NullProjection())
-    server = MCPServer(SimpleNamespace(service=service, graph_service=None))  # type: ignore[arg-type]
+    runtime = SimpleNamespace(service=service, graph_service=None, settings=MemorySettings())
+    server = MCPServer(runtime)  # type: ignore[arg-type]
     error = _call(server, "memory.write_agent", {"content": "no namespace"})["error"]
     assert error == {"code": -32602, "message": "invalid params: missing namespace"}

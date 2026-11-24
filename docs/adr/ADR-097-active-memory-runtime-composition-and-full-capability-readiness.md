@@ -226,3 +226,52 @@ nightly lane of `ci.yml`. It runs nightly when `main` changed, and on manual
 dispatch (ADR-093 amendment of the same date). Its services, its suites and its
 fail-on-skip rule are unchanged. The readiness verdict is still proven in CI,
 once per `main` change instead of once per PR.
+
+## Amendment — the projection family honours each target's `required` flag (2026-11-22)
+
+Operator decision D3 (2026-11-22). Until this amendment `readiness()` marked
+the projection family required whenever an active target existed, ignoring
+the `required` flag each target declares (`ProjectionTargetBinding.required`,
+`ProviderTarget.required`). The family is now required only when at least one
+active target is declared `required: true`, and it is ready only when every
+such target's probe verified it healthy. The detail adds `required_targets`
+and `unproven_required_targets`.
+
+With an active Graphiti target declared `required: false`, a Graphiti outage
+keeps `/readyz` ready. The family reports `healthy=false` and the outbox
+backlog, the status is `partial`, projection events queue in the outbox, and
+search runs canonical-only, listing the failed target strategy in
+`stores_failed` on its receipt. A target declared `required: true` keeps the
+previous not-ready behaviour. Legacy scalar mode follows
+`settings.projection_required` (`ProjectionRuntime.legacy(required=...)`).
+Graph and semantic systems remain optional, non-canonical projections.
+
+Validation: `tests/regression/test_l2_r_readiness_projection_required.py`.
+Rollback: restore `required=projection_selected` in `MemoryRuntime.readiness()`;
+no stored state or contract field changes.
+
+## Amendment — active-memory bus health and group visibility (2026-11-22)
+
+Campaign `layer3-memory-agent-interaction-repair-v1`, lane L3-XL, item XL-07.
+Documentation only; this records how two Layer 3 changes bear on the
+active-memory family that `readiness()` composes. Neither changes the family's
+`required`, `healthy` or `ready` rules above.
+
+1. **Bus health proves SUBSCRIBE.** The bus health probe now subscribes to and
+   unsubscribes from a probe channel inside the manifest's `agent.*` pattern,
+   and reports the outcome in a separate `subscribe_proven` field. The
+   capability list is unchanged (`["ping", "publish"]`), so the active-memory
+   family's readiness verdict is unchanged; a consumer that needs proof of
+   SUBSCRIBE reads `subscribe_proven` (L3 PR #162, ADP-24; ADR-068 amendment
+   of 2026-11-22).
+2. **Group-scoped sessions see only their authorized groups.** Under operator
+   decision D1′, a session opened with groups hears the deployment-wide leg
+   plus the leg of each group it is authorized for, and nothing else.
+   Deployment-wide events carry no group-private data. This is SDK-level
+   policy, not a Redis credential boundary: every agent of a deployment uses
+   the same Redis ACL user (ADR-068), so the boundary binds callers that go
+   through the SDK ports (L3 PRs #161 and #163; ADR-065 amendment, D1′).
+
+Validation: covered by the tests named in those PRs; this amendment adds none.
+Rollback: delete this section; no code, stored state or contract field depends
+on it.

@@ -44,20 +44,23 @@ async def test_two_concurrent_heartbeats_on_an_expired_lease_re_register_once(
         release = asyncio.Event()
         unregister = active_store.unregister
         register_calls = 0
-        register = active_store.register
+        # The session registers under a store-minted lease (operator decision
+        # D2, ADR-067 amendment), so re-registration is counted on
+        # `register_lease`; the caller-lease `register` is no longer called.
+        register_lease = active_store.register_lease
 
         async def gated_unregister(lease):
             entered.set()
             await release.wait()
             return await unregister(lease)
 
-        async def counting_register(identity, lease):
+        async def counting_register_lease(identity, **kwargs):
             nonlocal register_calls
             register_calls += 1
-            return await register(identity, lease)
+            return await register_lease(identity, **kwargs)
 
         monkeypatch.setattr(active_store, "unregister", gated_unregister)
-        monkeypatch.setattr(active_store, "register", counting_register)
+        monkeypatch.setattr(active_store, "register_lease", counting_register_lease)
 
         clock.advance(4)  # exceeds lease_ttl_seconds=3: renew raises LeaseExpiredError
         first = asyncio.ensure_future(session._heartbeat_once())

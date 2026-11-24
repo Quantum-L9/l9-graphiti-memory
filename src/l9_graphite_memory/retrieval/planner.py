@@ -120,7 +120,9 @@ class RetrievalPlanner:
         for record_id in projection_scores:
             if record_id in known:
                 continue
-            record = self.store.get_record(record_id)
+            # Tenant-scoped read (F13): a projection hit naming another
+            # tenant's id reads as missing, before any field of it is seen.
+            record = self.store.get_record_for_tenant(tenant_id, record_id)
             if record is None:
                 continue
             if record.tenant_id != tenant_id or record.namespace not in namespaces:
@@ -155,12 +157,14 @@ class RetrievalPlanner:
         strategies_attempted = list(classification.strategies)
         strategies_succeeded: list[str] = []
         strategies_failed: dict[str, str] = {}
+        # The store reports whether its recency window was full; a truncated
+        # window means an older lexical match may lie beyond it, and the
+        # receipt must say so (F01, ADR-039 amendment 2026-11-22).
+        window_truncated = False
         try:
-            records = [
-                record
-                for record in self.store.search_records(tenant_id, request, namespaces)
-                if _matches_tags(record, request.tags)
-            ]
+            window = self.store.search_record_window(tenant_id, request, namespaces)
+            window_truncated = window.truncated
+            records = [record for record in window.records if _matches_tags(record, request.tags)]
             stores_succeeded.append(self.store.name)
             strategies_succeeded.extend(
                 strategy
@@ -364,5 +368,6 @@ class RetrievalPlanner:
             stores_succeeded=tuple(stores_succeeded),
             stores_failed=stores_failed,
             projection_evidence=projection_evidence,
+            candidate_window_truncated=window_truncated,
             result_digest=digest,
         )

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,9 +40,12 @@ from l9_graphite_memory.graph.ports import GraphIntelligencePort
 from l9_graphite_memory.graph.service import GraphIntelligenceService, GraphServiceConfig
 from l9_graphite_memory.group_resolver import GroupResolution, resolve_group
 from l9_graphite_memory.observability import configure_logging
+from l9_graphite_memory.ports import RecordStore
 from l9_graphite_memory.projections.runtime import graph_projection_adapter
 from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION, PACKAGE_VERSION
+
+_log = logging.getLogger("l9.memory.runtime")
 
 #: The capability families a full-capability deployment proves independently.
 READINESS_FAMILIES: tuple[str, ...] = (
@@ -95,15 +99,35 @@ def _disabled_active_memory() -> ActiveMemoryBinding:
     return build_active_memory(MemorySettings())
 
 
+# Teardown tasks scheduled on a running loop. The loop holds tasks weakly, so
+# without this strong reference a pending teardown can be garbage-collected.
+_PENDING_TEARDOWNS: set[asyncio.Task[Any]] = set()
+
+
 def _run_sync(coroutine: Coroutine[Any, Any, Any]) -> None:
-    """Run adapter teardown from a synchronous close, inside or outside a loop."""
+    """Run adapter teardown from a synchronous close, inside or outside a loop.
+
+    Inside a running loop the teardown is scheduled as a task that is kept
+    strongly referenced until it completes; an exception it raises is logged.
+    """
 
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         asyncio.run(coroutine)
         return
-    loop.create_task(coroutine)
+    task = loop.create_task(coroutine)
+    _PENDING_TEARDOWNS.add(task)
+
+    def _finished(done: asyncio.Task[Any]) -> None:
+        _PENDING_TEARDOWNS.discard(done)
+        if done.cancelled():
+            return
+        error = done.exception()
+        if error is not None:
+            _log.error("adapter teardown failed", exc_info=error)
+
+    task.add_done_callback(_finished)
 
 
 @dataclass
@@ -146,21 +170,39 @@ class MemoryRuntime:
         # Only an active target is a retrievable projection. A shadow target
         # delivers but never feeds retrieval and never degrades health, so a
         # shadow-only projection must not read as a selected, healthy family.
-        projection_selected = bool(self.service.projections.active_targets())
+        active_targets = self.service.projections.active_targets()
+        projection_selected = bool(active_targets)
         projection_healthy = bool(health.projection.get("healthy", True))
         projection_detail = dict(health.projection)
         projection_detail["outbox_backlog"] = health.outbox_backlog
-        # A projection with an active target is a selected capability: its failure keeps
-        # the process from reporting ready, exactly as the health status
-        # ``partial`` already did for ``/readyz`` before families existed.
+        # Each active target carries its own ``required`` flag (manifest
+        # targets declare it; the legacy scalar target takes
+        # ``settings.projection_required``). Only a required target that is
+        # unproven keeps ``/readyz`` from reporting ready. An optional target
+        # that is down degrades the family (healthy=false, backlog in the
+        # detail) while events queue and search runs canonical-only (D3).
+        required_identities = sorted(
+            binding.identity for binding in active_targets if binding.required
+        )
+        verified = {
+            str(target.get("target_identity")): bool(target.get("verified"))
+            for target in health.projection.get("targets") or ()
+            if isinstance(target, dict)
+        }
+        unproven_required = [
+            identity for identity in required_identities if not verified.get(identity, False)
+        ]
+        projection_detail["required_targets"] = required_identities
+        projection_detail["unproven_required_targets"] = unproven_required
         families.append(
             _family(
                 "projection",
                 selected=projection_selected,
-                required=projection_selected,
+                required=bool(required_identities),
                 healthy=projection_selected and projection_healthy,
                 detail=projection_detail,
                 reasons=reasons,
+                ready=not unproven_required,
             )
         )
 
@@ -311,26 +353,61 @@ def build_runtime(
 
     settings = load_settings(config_path)
     configure_logging(settings.log_level, json_output=settings.json_logs)
+    # build_store is the single initialization owner: it initializes the store
+    # before the backend-transition guard reads it (ADR-077). The service is
+    # not initialized a second time here; MemoryService.initialize() only
+    # re-initializes the store, which would re-run every DDL statement,
+    # including the outbox ALTERs a live worker contends with (A2-L1-06, F09;
+    # ADR-072 amendment 2026-11-22).
     store = build_store(settings)
-    # Legacy settings yield the one scalar adapter as a one-target runtime;
-    # manifest settings yield every compiled target. Either way the service
-    # receives the runtime, never a raw manifest (ADR-084).
+    graph_intelligence: GraphIntelligencePort | None = None
+    active_memory: ActiveMemoryBinding | None = None
+    # Everything after the store is acquired is covered: a failure anywhere in
+    # composition releases what was already opened, never only the store and
+    # never only on some steps (F10).
     try:
+        # Legacy settings yield the one scalar adapter as a one-target runtime;
+        # manifest settings yield every compiled target. Either way the service
+        # receives the runtime, never a raw manifest (ADR-084).
         projections = build_projection_runtime(settings)
         graph_intelligence = build_graph_intelligence(settings)
         active_memory = build_active_memory(settings, secret_provider=secret_provider)
-    except Exception:
-        store.close()
+        service = MemoryService(store, projections)
+        return MemoryRuntime(
+            settings=settings,
+            service=service,
+            graph_intelligence=graph_intelligence,
+            graph_service=build_graph_service(settings, service, graph_intelligence),
+            active_memory=active_memory,
+        )
+    except BaseException:
+        _release_partial_runtime(store, graph_intelligence, active_memory)
         raise
-    service = MemoryService(store, projections)
-    service.initialize()
-    return MemoryRuntime(
-        settings=settings,
-        service=service,
-        graph_intelligence=graph_intelligence,
-        graph_service=build_graph_service(settings, service, graph_intelligence),
-        active_memory=active_memory,
-    )
+
+
+def _release_partial_runtime(
+    store: RecordStore,
+    graph_intelligence: GraphIntelligencePort | None,
+    active_memory: ActiveMemoryBinding | None,
+) -> None:
+    """Close what a failed composition opened, in reverse order, every step.
+
+    A teardown failure is logged and the next resource is still released; the
+    composition error the caller re-raises is never replaced by a cleanup one.
+    """
+
+    steps: list[tuple[str, Callable[[], None]]] = []
+    if active_memory is not None:
+        binding = active_memory
+        steps.append(("active memory", lambda: _run_sync(binding.close())))
+    if graph_intelligence is not None:
+        steps.append(("graph intelligence", graph_intelligence.close))
+    steps.append(("canonical store", store.close))
+    for label, close in steps:
+        try:
+            close()
+        except Exception:  # noqa: BLE001 - release the remaining resources
+            _log.warning("failed to release %s after a composition failure", label, exc_info=True)
 
 
 def build_graph_service(

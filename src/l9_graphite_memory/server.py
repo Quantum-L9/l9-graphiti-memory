@@ -116,7 +116,11 @@ class MCPServer:
             raise ValueError("an MCP transport must support at least one protocol version")
         self.runtime = runtime
         self.protocol_versions = protocol_versions
-        self.tools = MCPToolApplication(runtime.service, runtime.graph_service)
+        self.tools = MCPToolApplication(
+            runtime.service,
+            runtime.graph_service,
+            distill_ingest_root=runtime.settings.distill_ingest_root,
+        )
 
     def negotiate(self, requested: Any) -> str:
         """The revision answered for a requested one (MCP lifecycle negotiation)."""
@@ -141,6 +145,27 @@ class MCPServer:
         return {"jsonrpc": JSONRPC_VERSION, "id": request_id, "error": error}
 
     def handle(self, request: dict[str, Any], principal: MemoryPrincipal) -> dict[str, Any] | None:
+        # Imported here so this change stays inside handle(); errors is
+        # already loaded by the module import above, so this costs a lookup.
+        from l9_graphite_memory.errors import AuthorizationError
+
+        def tool_error(exc: BaseException, failure: str) -> dict[str, Any]:
+            # A tool execution failure is a tools/call result with isError
+            # (MCP; operator decision D4), so the caller sees it as the tool's
+            # own outcome. Refusals of the request itself (authentication,
+            # authorization, envelope and params shape, unknown tool) stay
+            # JSON-RPC errors. The text item is a JSON object naming the
+            # exception type, its message and the failure class; the remote
+            # client maps it back to the exception and failure kind it raised
+            # when these were JSON-RPC errors (-32602 / -32010).
+            body = {"error": type(exc).__name__, "message": str(exc), "failure": failure}
+            return {"isError": True, "content": [{"type": "text", "text": json.dumps(body)}]}
+
+        if "id" not in request:
+            # A message without an id is a notification. JSON-RPC 2.0 and MCP
+            # forbid any response to one, an error included, and none of the
+            # methods served here has an effect worth taking unacknowledged.
+            return None
         request_id = request.get("id")
         method = request.get("method", "")
         params = request.get("params", {})
@@ -176,10 +201,12 @@ class MCPServer:
                 return self.error(request_id, -32602, f"invalid params: missing {field}")
             except AuthenticationError as exc:
                 return self.error(request_id, -32001, str(exc))
-            except L9MemoryError as exc:
+            except AuthorizationError as exc:
                 return self.error(request_id, -32010, str(exc), data={"type": type(exc).__name__})
+            except L9MemoryError as exc:
+                return self.response(request_id, tool_error(exc, "tool_failure"))
             except (ValueError, TypeError) as exc:
-                return self.error(request_id, -32602, str(exc))
+                return self.response(request_id, tool_error(exc, "invalid_request"))
             except Exception as exc:
                 log.exception("unhandled tool failure", extra={"tool": name})
                 return self.error(
@@ -293,7 +320,16 @@ def _agents_door_env(name: str) -> str:
 
 
 def _human_door_principal(settings: MemorySettings) -> MemoryPrincipal | None:
-    """Tier 1 — ``L9_MEMORY_HUMAN_DOOR_SECRET`` set and non-empty grants admin."""
+    """Tier 1 — the local-stdio human door, a presence flag (ADR-083, D6).
+
+    ``L9_MEMORY_HUMAN_DOOR_SECRET`` is a presence flag, not a secret that is
+    checked: when it is set and non-empty this local stdio process serves the
+    administrator principal. Its value is never compared with anything a
+    caller sends, so it authenticates no one; the trust boundary is who can
+    start the stdio process with that environment. The HTTP transport never
+    consults it (``_http_local_principal`` and the HTTP auth modes do not call
+    this function), so the door is unreachable over HTTP.
+    """
 
     if not os.environ.get("L9_MEMORY_HUMAN_DOOR_SECRET", "").strip():
         return None
@@ -810,8 +846,9 @@ def create_http_app(runtime: MemoryRuntime) -> Any:
     @app.get("/readyz")
     async def readyz() -> JSONResponse:
         # Every capability family is probed on its own evidence (ADR-097):
-        # canonical and an enabled projection always gate; graph and active
-        # memory gate only when the deployment marks them required.
+        # canonical always gates; a projection gates only through an active
+        # target declared required (D3), and graph and active memory gate only
+        # when the deployment marks them required.
         readiness = await runtime.readiness()
         health = await await_health(runtime.service.health)
         content = public_readiness(

@@ -92,6 +92,11 @@ class MemorySettings(BaseModel):
     acknowledge_backend_transition: bool = False
     registry_path: Path | None = None
     workspace_namespace: str = "l9-workspace"
+    # The one folder ``memory.distill`` may read (ADR-048 amendment 2026-11-22, D4). Every MCP
+    # distill path is resolved, symlinks included, and refused unless it lies
+    # inside this folder. Unset disables ``memory.distill`` for remote (HTTP)
+    # principals; the local ``l9-memory distill`` CLI does not read it.
+    distill_ingest_root: Path | None = None
 
     memory_enabled: bool = True
     write_gates_enabled: bool = False
@@ -237,6 +242,7 @@ class MemorySettings(BaseModel):
         "state_dir",
         "database_path",
         "registry_path",
+        "distill_ingest_root",
         "projection_manifest",
         "active_redis_url_file",
         "active_redis_password_file",
@@ -333,6 +339,16 @@ class MemorySettings(BaseModel):
             raise ValueError(
                 "active_lease_ttl_seconds must exceed active_heartbeat_interval_seconds, "
                 "or every heartbeat would find its lease already lapsed"
+            )
+        if self.active_presence_ttl_seconds <= self.active_heartbeat_interval_seconds:
+            raise ValueError(
+                "active_presence_ttl_seconds must exceed active_heartbeat_interval_seconds, "
+                "or every session would drop out of presence between two heartbeats"
+            )
+        if self.active_context_ttl_seconds < self.active_presence_ttl_seconds:
+            raise ValueError(
+                "active_context_ttl_seconds must be at least active_presence_ttl_seconds, "
+                "or a session could stay present after its context expired"
             )
         return self
 

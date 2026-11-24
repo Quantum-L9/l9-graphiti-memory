@@ -140,7 +140,7 @@ It also carries:
   - generated public keys are `0640` (S2612);
   - `scripts/create_issues.py` reads its data from `.github/`, where it lives.
 
-  Six findings stay open as non-code decisions: the five `package.json` overlay fragments in the WIP pack (S8564), whose lockfile `apply.sh` generates in the target repository, and the constellation job's `uv sync` (S8541), which must build the commit-pinned Gate SDK. Both phase6 and WIP packs re-validate against regenerated manifests.
+  The five WIP-pack dependency manifests are stored as `package.overlay.json`. `apply.sh` places them as `package.json` in the target repository and then generates that repository's lockfile, so this tree has no installable `package.json` without a lockfile (S8564). The constellation job passes `--no-build` and builds only the lockfile-pinned Gate SDK, via `--no-binary-package constellation-node-sdk` (S8541).
 
 The deployment profile admits only `refs/tags/v3.1.0`. Once that tag is deployed, the operator grant moves from the hand-typed list to `@l9-repositories` (RUNBOOK "Hosted Memory on C1", ADR-107 migration). Rollback: before redeploying a tag older than this one, put the explicit list back first, because an older release matches the token literally and silently denies every repository.
 

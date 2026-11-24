@@ -18,9 +18,10 @@ storage backend and MUST remain importable without the optional
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 
@@ -28,6 +29,7 @@ from l9_graphite_memory.active.deployment import (
     DeploymentIdentityError,
     validate_identifier,
 )
+from l9_graphite_memory.active.errors import InvalidCursorError, ScopeAuthorizationError
 
 _SCHEMA_VERSION = 1
 
@@ -72,11 +74,92 @@ class AgentEventType(str, Enum):
 def _validate_id_field(value: str, field_name: str) -> str:
     if not isinstance(value, str) or not value:
         raise DeploymentIdentityError(f"{field_name} must be a non-empty string")
-    if not _ID_PATTERN.match(value):
+    # fullmatch, not match: ``$`` also matches before a trailing newline, so
+    # ``match`` accepted "agent\n" as a valid identifier.
+    if not _ID_PATTERN.fullmatch(value):
         raise DeploymentIdentityError(
             f"{field_name}={value!r} is invalid; must match {_ID_PATTERN.pattern}"
         )
     return value
+
+
+def _json_default(value: object) -> object:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, (tuple, frozenset, set)):
+        return list(value)
+    raise TypeError(type(value).__name__)
+
+
+def serialized_context_bytes(draft: ActiveContextDraft) -> int:
+    """Return the UTF-8 size of ``draft`` as every adapter serializes it.
+
+    One canonical encoding (compact separators, sorted keys) so the
+    ``MAX_CONTEXT_BYTES`` bound means the same thing in the draft, in the
+    in-memory reference adapter and in the Redis adapter.
+    """
+
+    encoded = json.dumps(
+        asdict(draft), default=_json_default, separators=(",", ":"), sort_keys=True
+    )
+    return len(encoded.encode("utf-8"))
+
+
+def check_context_size(draft: ActiveContextDraft) -> None:
+    """Raise `DeploymentIdentityError` if ``draft`` exceeds ``MAX_CONTEXT_BYTES``."""
+
+    size = serialized_context_bytes(draft)
+    if size > MAX_CONTEXT_BYTES:
+        raise DeploymentIdentityError(
+            f"context serialized size {size} exceeds {MAX_CONTEXT_BYTES} bytes"
+        )
+
+
+_CURSOR_VERSION = "c1"
+
+
+def encode_cursor(agent_id: str, instance_id: str) -> str:
+    """Encode a discovery cursor naming the last ``(agent_id, instance_id)`` seen.
+
+    Every adapter pages in ``(agent_id, instance_id)`` order and resumes
+    strictly after the instance a cursor names, so cursors are stable while
+    the set changes and identical across adapters. Length prefixes keep the
+    encoding injective although identifiers may contain the separator.
+    """
+
+    return f"{_CURSOR_VERSION}.{len(agent_id)}.{agent_id}.{len(instance_id)}.{instance_id}"
+
+
+def decode_cursor(cursor: str) -> tuple[str, str]:
+    """Decode `encode_cursor` output, or raise `InvalidCursorError`."""
+
+    try:
+        version, rest = cursor.split(".", 1)
+        if version != _CURSOR_VERSION:
+            raise ValueError(version)
+        parts: list[str] = []
+        for _ in range(2):
+            length_text, rest = rest.split(".", 1)
+            if not length_text.isdigit():
+                raise ValueError(length_text)
+            length = int(length_text)
+            value, rest = rest[:length], rest[length:]
+            if len(value) != length:
+                raise ValueError("truncated")
+            parts.append(value)
+            if rest.startswith("."):
+                rest = rest[1:]
+            elif rest:
+                raise ValueError("trailing")
+        if rest:
+            raise ValueError("trailing")
+        _validate_id_field(parts[0], "cursor.agent_id")
+        _validate_id_field(parts[1], "cursor.instance_id")
+    except (ValueError, AttributeError) as exc:
+        raise InvalidCursorError("cursor was not issued by an active-memory store") from exc
+    return parts[0], parts[1]
 
 
 def _validate_metadata(metadata: Mapping[str, object]) -> Mapping[str, object]:
@@ -84,8 +167,6 @@ def _validate_metadata(metadata: Mapping[str, object]) -> Mapping[str, object]:
         raise DeploymentIdentityError(
             f"metadata has {len(metadata)} keys, exceeding limit of {MAX_METADATA_KEYS}"
         )
-    import json
-
     encoded = json.dumps(metadata, default=str)
     if len(encoded.encode("utf-8")) > MAX_METADATA_BYTES:
         raise DeploymentIdentityError(
@@ -220,6 +301,20 @@ class AgentPresence:
 
 
 @dataclass(frozen=True, slots=True)
+class LeaseGrant:
+    """Result of a store-minted registration (`ActiveStore.register_lease`).
+
+    Attributes:
+        presence: The presence record the registration stored.
+        lease: The lease the store minted. Its ``lease_id``, ``issued_at``
+            and ``expires_at`` come from the store, never from the caller.
+    """
+
+    presence: AgentPresence
+    lease: AgentLease
+
+
+@dataclass(frozen=True, slots=True)
 class ActiveObservation:
     """One bounded, ephemeral observation published by an agent.
 
@@ -288,6 +383,7 @@ class ActiveContextDraft:
             raise DeploymentIdentityError(
                 f"observations count {len(self.observations)} exceeds limit of {MAX_OBSERVATIONS}"
             )
+        check_context_size(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,11 +438,19 @@ class AgentScope:
             deployment's active-memory namespace.
         group_id: Optional group filter.
         role: Optional role filter.
+        authorized_group_ids: The groups the calling principal is authorized
+            for (ADR-065 amendment, 2026-11-22, D1′). When set, reads and
+            subscriptions return only agents in at least one of these groups
+            or in no group at all, and a ``group_id`` outside it is refused
+            with `ScopeAuthorizationError`. ``None`` means the caller supplied
+            no group authorization (the pre-amendment behaviour, kept so
+            existing callers work until the session passes its set).
     """
 
     deployment_id: str
     group_id: str | None = None
     role: str | None = None
+    authorized_group_ids: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
         validate_identifier(self.deployment_id, field_name="deployment_id")
@@ -354,6 +458,41 @@ class AgentScope:
             _validate_id_field(self.group_id, "group_id")
         if self.role is not None:
             _validate_id_field(self.role, "role")
+        if self.authorized_group_ids is not None:
+            for group_id in self.authorized_group_ids:
+                _validate_id_field(group_id, "authorized_group_ids[]")
+
+    def check_authorized(self) -> None:
+        """Refuse a ``group_id`` filter outside ``authorized_group_ids``."""
+
+        if (
+            self.authorized_group_ids is not None
+            and self.group_id is not None
+            and self.group_id not in self.authorized_group_ids
+        ):
+            raise ScopeAuthorizationError(
+                f"group_id={self.group_id!r} is outside the caller's authorized groups"
+            )
+
+    def permits_groups(self, group_ids: tuple[str, ...]) -> bool:
+        """May a caller with this scope see an agent in ``group_ids``?
+
+        An agent in no group is deployment-public. An agent in groups is
+        visible only when one of them is authorized.
+        """
+
+        if self.authorized_group_ids is None or not group_ids:
+            return True
+        return any(g in self.authorized_group_ids for g in group_ids)
+
+    def permits_event_group(self, group_id: str | None) -> bool:
+        """May a caller with this scope receive an event on ``group_id``'s leg?"""
+
+        return (
+            self.authorized_group_ids is None
+            or group_id is None
+            or group_id in self.authorized_group_ids
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,3 +545,41 @@ class AgentEvent:
         validate_identifier(self.deployment_id, field_name="deployment_id")
         if self.group_id is not None:
             _validate_id_field(self.group_id, "group_id")
+
+
+#: ``agent_id`` of the catch-up marker an `AwarenessBus` yields after it
+#: transparently reconnected. Outside the agent namespace in spirit: no agent
+#: registers under it, and a subscriber recognises the marker with
+#: `is_catch_up_marker`.
+CATCH_UP_AGENT_ID = "active-memory.awareness-bus"
+
+
+def catch_up_marker(
+    deployment_id: str, group_id: str | None, occurred_at: datetime, event_id: str
+) -> AgentEvent:
+    """Build the marker a bus yields after a gap in delivery (ADR-067 amendment).
+
+    It reports that events may have been missed while the transport was
+    reconnecting, never which ones: the subscriber re-reads current state from
+    the store. It carries no agent's identity, context or state version.
+    """
+
+    return AgentEvent(
+        event_id=event_id,
+        event_type=AgentEventType.ACTIVE_MEMORY_RECOVERED,
+        agent_id=CATCH_UP_AGENT_ID,
+        instance_id=CATCH_UP_AGENT_ID,
+        role="system",
+        deployment_id=deployment_id,
+        occurred_at=occurred_at,
+        group_id=group_id,
+    )
+
+
+def is_catch_up_marker(event: AgentEvent) -> bool:
+    """Is ``event`` a bus catch-up marker rather than an agent's event?"""
+
+    return (
+        event.event_type is AgentEventType.ACTIVE_MEMORY_RECOVERED
+        and event.agent_id == CATCH_UP_AGENT_ID
+    )

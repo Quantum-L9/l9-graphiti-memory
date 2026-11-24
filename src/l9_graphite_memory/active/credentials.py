@@ -39,13 +39,18 @@ import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
+
+from l9_graphite_memory.active.errors import ActiveMemoryError
 
 MAX_SECRET_FILE_BYTES = 16384
 
 
-class CredentialResolutionError(ValueError):
-    """Raised when a Redis credential cannot be resolved or is invalid."""
+class CredentialResolutionError(ActiveMemoryError, ValueError):
+    """Raised when a Redis credential cannot be resolved or is invalid.
+
+    `ValueError` stays a base so existing handlers keep catching it.
+    """
 
 
 class AmbiguousCredentialSourceError(CredentialResolutionError):
@@ -143,9 +148,18 @@ def _resolve_password_file(settings: RedisCredentialSettings) -> ResolvedRedisCr
         raise CredentialResolutionError("host is required when password_file is configured")
     password = _read_secret_file(settings.password_file, field_name="password_file")
     scheme = "rediss" if settings.tls else "redis"
-    userinfo = f"{settings.username}:{password}" if settings.username else f":{password}"
-    netloc = f"{userinfo}@{settings.host}:{settings.port}"
+    # Userinfo is percent-encoded: a password holding '@', ':', '/' or '%'
+    # otherwise changes which host the URL names.
+    secret = quote(password, safe="")
+    userinfo = (
+        f"{quote(settings.username, safe='')}:{secret}" if settings.username else f":{secret}"
+    )
+    host = settings.host
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{userinfo}@{host}:{settings.port}"
     url = urlunsplit((scheme, netloc, f"/{settings.database}", "", ""))
+    _validate_redis_url(url)
     return ResolvedRedisCredential(redis_url=url, credential_source="password_file")
 
 

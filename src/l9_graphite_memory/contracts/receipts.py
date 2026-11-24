@@ -38,6 +38,7 @@ from .enums import (
     WriteStatus,
 )
 from .evidence import EvidenceRef
+from .identity import AUDIT_SUBJECT_MAX_LENGTH
 from .memory import MemoryRecord
 from .temporal import utc_now
 
@@ -131,7 +132,8 @@ class LifecycleTransitionReceipt(BaseModel):
     authorization: AuthorizationReceipt
     outbox_event_ids: tuple[UUID, ...] = ()
     reason: str = Field(min_length=1, max_length=2_000)
-    actor: str = Field(min_length=1, max_length=400)
+    # Holds ``MemoryPrincipal.audit_subject`` (L1-03).
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     #: What justified the transition beyond the actor's authority: the review
     #: verdict that released a quarantined record, for instance (ADR-080).
     evidence: tuple[EvidenceRef, ...] = ()
@@ -244,6 +246,12 @@ class SearchReceipt(BaseModel):
     stores_succeeded: tuple[str, ...] = ()
     stores_failed: dict[str, str] = Field(default_factory=dict)
     projection_evidence: tuple[ProjectionStrategyEvidence, ...] = ()
+    # ADR-039 amendment 2026-11-22: True when the canonical store's recency window held fewer
+    # records than matched the store-side selectors, so a match that only
+    # post-store selection (lexical relevance) would admit may lie beyond it.
+    # False means the window was not proven full -- the default, and the only
+    # value a receipt built without the store's window report can carry.
+    candidate_window_truncated: bool = False
     ranking_policy_version: str = RANKING_POLICY_VERSION
     result_digest: str
     created_at: datetime = Field(default_factory=utc_now)
@@ -301,7 +309,8 @@ class ConflictLinkReceipt(BaseModel):
     links: tuple[ConflictItem, ...]
     authorization: AuthorizationReceipt
     reason: str = Field(min_length=1, max_length=2_000)
-    actor: str = Field(min_length=1, max_length=400)
+    # Holds ``MemoryPrincipal.audit_subject`` (L1-03).
+    actor: str = Field(min_length=1, max_length=AUDIT_SUBJECT_MAX_LENGTH)
     created_at: datetime = Field(default_factory=utc_now)
 
 

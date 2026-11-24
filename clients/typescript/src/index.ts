@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 
 export type MemoryClass =
   | 'identity' | 'preference' | 'constraint' | 'decision' | 'episodic'
@@ -66,7 +67,7 @@ interface ToolCallResult { content?: Array<{ type: string; text?: string }>; isE
 // l9-graphiti-memory). The server refuses any other MCP-Protocol-Version.
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18'] as const;
 export type ProtocolVersion = typeof SUPPORTED_PROTOCOL_VERSIONS[number];
-const CLIENT_VERSION = '3.0.0';
+const CLIENT_VERSION = '3.0.1';
 
 function isSupportedProtocolVersion(value: unknown): value is ProtocolVersion {
   return typeof value === 'string' && (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(value);
@@ -82,6 +83,46 @@ export class MemoryRpcError extends Error {
     super(message); this.name = 'MemoryRpcError';
   }
 }
+function ipv4Octets(host: string): number[] | undefined {
+  if (isIP(host) !== 4) return undefined;
+  return host.split('.').map(Number);
+}
+
+/**
+ * Whether plain http:// to `hostname` stays on a private network, so a bearer
+ * token sent in clear text never crosses the public internet. Private means:
+ * loopback; a single-label name (a Docker or Compose service name); a name
+ * under .local, .internal or .lan; or an RFC 1918, link-local or unique-local
+ * (ULA) IP literal. Anything else is public and must be reached over https.
+ */
+export function isPrivateNetworkHost(hostname: string): boolean {
+  let host = hostname.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  if (host.endsWith('.')) host = host.slice(0, -1);
+  if (!host) return false;
+  const v4 = ipv4Octets(host);
+  if (v4) {
+    const [a = -1, b = -1] = v4;
+    return a === 127 // loopback
+      || a === 10 // RFC 1918
+      || (a === 172 && b >= 16 && b <= 31) // RFC 1918
+      || (a === 192 && b === 168) // RFC 1918
+      || (a === 169 && b === 254); // link-local
+  }
+  if (isIP(host) === 6) {
+    if (host === '::1') return true; // loopback
+    const first = Number.parseInt(host.split(':')[0] || '0', 16);
+    return (first & 0xfe00) === 0xfc00 // unique local fc00::/7
+      || (first & 0xffc0) === 0xfe80; // link-local fe80::/10
+  }
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (!host.includes('.')) return true; // single-label service name
+  return ['.local', '.internal', '.lan'].some(suffix => host.endsWith(suffix));
+}
+
+/** The JSON-RPC code a server reported before it returned this failure as isError (D4). */
+const IS_ERROR_LEGACY_CODES: Record<string, number> = { invalid_request: -32602, tool_failure: -32010 };
+
 export function clientMemoryNamespace(clientId: string): string {
   const normalized = clientId.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(normalized)) {
@@ -105,6 +146,11 @@ export class GraphitiMemoryClient {
   constructor(config: MemoryClientConfig) {
     const parsed = new URL(config.baseUrl);
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new RangeError('baseUrl must use http or https');
+    // The bearer token travels in a header, so plain http is refused for a
+    // public host; private-network deployments keep working unchanged.
+    if (parsed.protocol === 'http:' && !isPrivateNetworkHost(parsed.hostname)) {
+      throw new RangeError(`baseUrl must use https for the public host ${parsed.hostname}; plain http is accepted only on a private network`);
+    }
     const normalizedPath = parsed.pathname.replace(/\/+$/, '');
     parsed.pathname = normalizedPath.endsWith('/mcp') ? normalizedPath : `${normalizedPath}/mcp`;
     parsed.search = '';
@@ -221,7 +267,18 @@ export class GraphitiMemoryClient {
     const result = payload.result as ToolCallResult | undefined;
     const text = result?.content?.find(item => item.type === 'text')?.text;
     if (!text) throw new MemoryRpcError(`memory tool ${name} returned no text result`);
-    if (result?.isError) throw new MemoryRpcError(`memory tool ${name} failed: ${text}`);
+    if (result?.isError) {
+      // A server that reports a tool failure as isError (D4) names its type
+      // and failure class; carry the JSON-RPC code and data it used to send.
+      let code: number | undefined;
+      let data: unknown;
+      try {
+        const body = JSON.parse(text) as { error?: unknown; failure?: unknown };
+        if (typeof body.failure === 'string') code = IS_ERROR_LEGACY_CODES[body.failure];
+        if (body.failure === 'tool_failure' && typeof body.error === 'string') data = { type: body.error };
+      } catch { /* an unstructured isError text is reported as it is */ }
+      throw new MemoryRpcError(`memory tool ${name} failed: ${text}`, code, data);
+    }
     try { return JSON.parse(text) as T; }
     catch (error) { throw new MemoryRpcError(`memory tool ${name} returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`); }
   }

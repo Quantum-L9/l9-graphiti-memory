@@ -1,6 +1,6 @@
 {
   "schema": "l9.pack-manifest/v1",
-  "file_count": 101,
+  "file_count": 102,
   "files": [
     {
       "path": ".npmrc.example",
@@ -24,13 +24,13 @@
     },
     {
       "path": "MANIFEST.md",
-      "bytes": 12625,
-      "sha256": "233469adad7cd86d0e5b06949b20d48f5511b73e917d4c7f932fab4dcab046d8"
+      "bytes": 12781,
+      "sha256": "5f7287466d05682f71338871699b7b1fa6d4a5b62eb1bfedd307806730734b89"
     },
     {
       "path": "MANIFEST.sha256",
-      "bytes": 10854,
-      "sha256": "d1552e02e4fe1b18430555885b242f722c0589bb271a830a716b809d6f942c30"
+      "bytes": 10754,
+      "sha256": "3ce8be7904bc0a89e5299d0b7c513fea24c27be1cfadaae2135a77d039a2f3da"
     },
     {
       "path": "ORG_PR_TEMPLATE.md",
@@ -84,8 +84,8 @@
     },
     {
       "path": "repos/LLM-Router/apply.sh",
-      "bytes": 2009,
-      "sha256": "c23debf01327788b343c512acdf4c964285fb04e54bf92caabbf5fba5118b559"
+      "bytes": 2069,
+      "sha256": "fb36e934fced36c1b71984f9cc46300095b80ac57c35e6afa1b707bafab7fab8"
     },
     {
       "path": "repos/LLM-Router/base-branch.txt",
@@ -118,7 +118,7 @@
       "sha256": "6a81b602794a8949c53dcd54d693080d4d2e5c0db0e28d0c2b44f9a47a6be4b0"
     },
     {
-      "path": "repos/LLM-Router/files/package.json",
+      "path": "repos/LLM-Router/files/package.overlay.json",
       "bytes": 2251,
       "sha256": "a6a7318f3148eebee466871a648fa649f4324b97e81d2c1dcd05360e70b90da4"
     },
@@ -159,8 +159,8 @@
     },
     {
       "path": "repos/SEO-Bot/apply.sh",
-      "bytes": 2077,
-      "sha256": "15f7c0226fb3219c54c2f8a6b5c00126955d09ce1253efe912ada072f30a916b"
+      "bytes": 2137,
+      "sha256": "20b8ab93b882da8fcf867b0dd1f5be9793be225ca1a3c6e6cf40b5237124c77b"
     },
     {
       "path": "repos/SEO-Bot/base-branch.txt",
@@ -193,7 +193,7 @@
       "sha256": "e73fa2765f3ae9d10440c0f149a42d6a286fb797ad76b5ec933b590228e89693"
     },
     {
-      "path": "repos/SEO-Bot/files/package.json",
+      "path": "repos/SEO-Bot/files/package.overlay.json",
       "bytes": 2544,
       "sha256": "88c6f707f49aab557d4180d64c13d09796faeb4e3544558c9831437312d68bd1"
     },
@@ -249,8 +249,8 @@
     },
     {
       "path": "repos/Website-Bot/apply.sh",
-      "bytes": 2221,
-      "sha256": "1e05fe7fa5d75b754bbeabc6d600599bdb1dd828299379ab3702b54668acf73b"
+      "bytes": 2281,
+      "sha256": "e508dbff6e2170ef5d58973ef870d0c3068a2b6cbe1bc1d40dd64780e13c3821"
     },
     {
       "path": "repos/Website-Bot/base-branch.txt",
@@ -293,7 +293,7 @@
       "sha256": "ea73566f611a5e5e78ad2857642d50e4356305732df15d178dc0aa23dab5c816"
     },
     {
-      "path": "repos/Website-Bot/files/package.json",
+      "path": "repos/Website-Bot/files/package.overlay.json",
       "bytes": 4857,
       "sha256": "91063bdda86653715451dfc8cde59dccf0ab7efb6c27591cea7edbd22b9b0ce7"
     },
@@ -303,7 +303,7 @@
       "sha256": "2191a73f06617b1d994ee771e7dc2e58c6ce5b5146cc03068284c9d941435171"
     },
     {
-      "path": "repos/Website-Bot/files/packages/bot-interop/package.json",
+      "path": "repos/Website-Bot/files/packages/bot-interop/package.overlay.json",
       "bytes": 838,
       "sha256": "ec3d57955be74911628821b452c91620f77b6b244c03b636464744f2b2804c15"
     },
@@ -379,8 +379,8 @@
     },
     {
       "path": "repos/l9-graphiti-memory/apply.sh",
-      "bytes": 2532,
-      "sha256": "f1bc22358485145c324e54314b190d03e5e79b8c72420f315e633015e8a11e11"
+      "bytes": 2592,
+      "sha256": "564eee586034ba8d369d937e2241004cadbdda8a931b6a833137b999a29b8089"
     },
     {
       "path": "repos/l9-graphiti-memory/base-branch.txt",
@@ -428,7 +428,7 @@
       "sha256": "c636e0e4d17694f217dade705c2bb35af22b313132136dc7f403c4c18f2df822"
     },
     {
-      "path": "repos/l9-graphiti-memory/files/clients/typescript/package.json",
+      "path": "repos/l9-graphiti-memory/files/clients/typescript/package.overlay.json",
       "bytes": 856,
       "sha256": "d9a99d734beb2052bba4da9334ebd47932195367a31250b2035e2a5a2416ae60"
     },
@@ -468,6 +468,11 @@
       "sha256": "7a22503b494984893f06cd6ef930904f671e46f8b50d8741c4a7ce8fb1177352"
     },
     {
+      "path": "scripts/place-package-overlays.py",
+      "bytes": 1214,
+      "sha256": "2b870f8ef9b7624dff456d464be781e823a6e547f066fa7b766de8d6548b002c"
+    },
+    {
       "path": "scripts/preflight-stack.sh",
       "bytes": 1742,
       "sha256": "11975b9daa7604d89e6fb57c8a515f12c97de39a7d27ccfd1d9dc52bb52f09a8"
@@ -504,8 +509,8 @@
     },
     {
       "path": "scripts/validate-pack.sh",
-      "bytes": 7386,
-      "sha256": "841ff1dbebbc16db5ce2ce3d30544490b01552b6c9dc847079735c2f295db5cc"
+      "bytes": 7596,
+      "sha256": "327b524963b2e9d2dfca20e0782fb306d6e71c84f5671faa5c03fe1f1ea6df5b"
     }
   ]
 }

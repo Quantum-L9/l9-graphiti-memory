@@ -719,7 +719,8 @@ class GraphIntelligenceService:
         for anchor in (request.anchor, request.target):
             if anchor is None or anchor.record_id is None:
                 continue
-            record = self.store.get_record(anchor.record_id)
+            # Tenant-scoped read (F13): another tenant's anchor reads as missing.
+            record = self.store.get_record_for_tenant(tenant_id, anchor.record_id)
             if (
                 record is None
                 or record.tenant_id != tenant_id

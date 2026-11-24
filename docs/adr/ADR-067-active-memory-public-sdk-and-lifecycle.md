@@ -171,3 +171,275 @@ every consumer that has adopted the public SDK surface.
 ## Supersedes / Superseded By
 
 Supersedes no prior ADR. Not superseded.
+
+## Amendment — store-minted leases and atomic lifecycle operations (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WIs ADP-01, ADP-02, ADP-05; operator decision D2).
+
+### The gap
+
+`ActiveStore.register()` stored whatever `AgentLease` the caller passed and
+overwrote any lease already held for the same `(agent_id, instance_id)`, so
+anyone who knew an instance's ids could take over its live registration. In
+the Redis adapter the lease check of `renew()` and `put_context()` ran as a
+separate round trip before the writes, and register, renew and unregister were
+three to five independent commands: an unregister landing between renew's
+check and its writes was undone (the agent was resurrected), and a context
+write could land under a lease that no longer held the instance. `unregister()`
+with no stored lease still deleted presence and context.
+
+### Decision
+
+1. **The store mints and verifies leases (D2).** A new port operation,
+   `ActiveStore.register_lease(identity, *, lease_ttl_seconds,
+   heartbeat_interval_seconds) -> LeaseGrant`, generates the `lease_id` and
+   stamps `issued_at`/`expires_at` from the store's clock, and returns the
+   presence and the minted lease together.
+2. **Registration never overwrites a live foreign lease.** Both
+   `register_lease()` and `register()` raise the new typed
+   `LeaseHeldError(ActiveMemoryError)` while a different, unexpired lease
+   holds the instance. A lapsed lease may be replaced; re-registering under the
+   lease id already held is allowed.
+3. **Compatibility path.** `register(identity, lease)` keeps its signature and
+   return type and accepts a caller-proposed lease id under rule 2, so the
+   current `ActiveAgentSession` keeps working unchanged until the session lane
+   (SES-01) switches to `register_lease()`. New callers use `register_lease()`.
+4. **One atomic step per lifecycle operation.** In the Redis adapter, register,
+   renew, unregister and put_context are each one Lua script that verifies the
+   lease id, its expiry (judged against the adapter's clock, passed in) and the
+   record version inside the script, and performs every write in that same
+   step. The in-memory reference adapter already serializes them under its
+   lock.
+5. **Unregister proves ownership.** It removes presence and context only when
+   the stored lease carries the caller's `lease_id`; with no stored lease, or a
+   different one, it is a no-op. It stays idempotent and never raises for a
+   missing or lapsed lease.
+
+### Consequences
+
+`NullActiveStore.register_lease()` raises `ActiveMemoryUnavailableError`, as
+its other lifecycle operations do. No MCP tool, CLI, hook or HTTP surface
+changes. The scripts use only EVALSHA and SCRIPT LOAD and commands the
+ADR-068 manifest already grants.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_01.py`, `test_l3_adp_02.py` and
+`test_l3_adp_05.py`, on the in-memory and Redis adapters, red on 16491ab and
+green with this amendment.
+
+### Rollback condition
+
+Revert if a consumer is found that relies on `register()` replacing a live
+lease held under a different id; that consumer is then performing the takeover
+this amendment closes, and the fix is on its side.
+
+## Amendment — adapter parity and port hardening (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WIs ADP-06 to ADP-15, ADP-17 to ADP-19).
+
+### Decision
+
+The in-memory reference adapter and the Redis adapter now answer every port
+call identically, and the port states the shared contract:
+
+1. **Context version (ADP-06).** One counter per registration, kept in its own
+   key in Redis, survives eviction of the context record and restarts only
+   with a new registration (a different lease id) or unregistration.
+2. **Reads without an instance (ADP-07).** `get_presence(agent_id)` returns the
+   most recently heartbeating live instance and `get_context(agent_id)` the
+   most recently updated readable context, on both adapters (Redis used to
+   return `None`).
+3. **Paging (ADP-07, ADP-10).** Pages are in `(agent_id, instance_id)` order;
+   the cursor is an opaque, length-prefixed encoding of the last instance
+   returned, shared by both adapters, and the next page starts strictly after
+   it. Redis pages over a lexicographic index whose order heartbeats do not
+   move, and reads on until the page is full, so filters never shorten a page
+   and renewals between pages neither skip nor repeat an agent. `next_cursor`
+   is set only when a further match exists. Cursors issued before this
+   amendment (Redis offsets) are refused with `InvalidCursorError`.
+4. **Presence version (ADP-07)** is per instance on both adapters, and a write
+   against an expired presence is refused with `LeaseExpiredError` on both.
+5. **Liveness (ADP-08).** `renew` extends the context's expiry with the lease,
+   and a context is never returned once its owner's presence is gone.
+6. **Status (ADP-09).** New port operation `set_status(lease, status)`,
+   lease-verified and atomic, so an instance can leave `STARTING`; the session
+   calls it.
+7. **Size (ADP-13).** `MAX_CONTEXT_BYTES` bounds the whole UTF-8 serialized
+   draft (`serialized_context_bytes`), in the draft and in both adapters.
+8. **Disabled store (ADP-14).** `NullActiveStore` reads raise
+   `ActiveMemoryUnavailableError`, as its docstring always promised.
+9. **Errors (ADP-15).** `DeploymentIdentityError`, `LifecycleTransitionError`
+   and `CredentialResolutionError` gain the `ActiveMemoryError` base and keep
+   `ValueError`. A lease held under a different id raises
+   `LeaseMismatchError(LeaseExpiredError)`. Cursor and limit failures raise
+   `InvalidCursorError` and `InvalidLimitError`, both also `ValueError`.
+10. **Transport (ADP-12, ADP-17).** The store's Redis client has connect and
+    command timeouts; the bus client has a connect timeout and a health check
+    but no read timeout, because an idle `listen()` must not time out. The
+    password-file URL percent-encodes its userinfo, brackets IPv6 hosts and is
+    validated before use.
+
+### Consequences
+
+`ActiveStore.get_context` gains a keyword-only `authorized_group_ids`
+(ADR-065 amendment) and the port gains `set_status`; existing positional calls
+are unchanged. No MCP tool, CLI, hook or HTTP surface changes.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_06.py` to `test_l3_adp_19.py` on both
+adapters (ADP-18 is a guard that is green before and after).
+
+### Rollback condition
+
+Revert a numbered item only with its conformance test; the adapters must stay
+identical, so no item is reverted on one adapter alone.
+
+## Amendment — awareness-bus contract (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WIs ADP-20 to ADP-26).
+
+### Decision
+
+1. **Deployment-wide leg (ADP-20).** A subscription with `group_id=None`
+   receives only events published with `group_id=None`, on every adapter. The
+   in-memory wildcard over every group is removed: under the ADR-065 amendment
+   (D1′) groups are an authorization boundary, and the Redis adapter, which
+   uses exact SUBSCRIBE channels only, never had it.
+2. **Malformed frames (ADP-21)** are skipped, counted
+   (`RedisAwarenessBus.malformed_frames`) and logged without their content.
+   They neither end the subscription nor become events.
+3. **Reconnects (ADP-22).** When the Redis client re-subscribes on its own
+   after a dropped connection (a client with a retry policy), the bus yields a
+   catch-up marker (`models.catch_up_marker`, `ACTIVE_MEMORY_RECOVERED` from
+   `CATCH_UP_AGENT_ID`, recognised by `models.is_catch_up_marker`) and then
+   resumes. The marker says events may have been missed, never which ones; the
+   subscriber re-reads the store. A drop without reconnection raises
+   `ActiveMemoryUnavailableError`, as before.
+4. **Closing (ADP-23).** `close()` on either bus, and the in-memory outage
+   toggle, end every running subscription with `SubscriptionClosedError`
+   (an `ActiveMemoryUnavailableError`) instead of leaving it blocked. A
+   subscription never ends silently.
+5. **Publish (ADP-24, ADP-25).** Only Redis errors map to
+   `ActiveMemoryUnavailableError`; a serialization or programming error
+   surfaces as itself. An event whose `deployment_id` is not the bus's
+   deployment raises `DeploymentMismatchError`.
+6. **Eager subscription (ADP-26).** New port operation
+   `open_subscription(subscription)`: when it returns, the backend has
+   confirmed the subscription, so events published before the first iteration
+   are delivered. `subscribe()` keeps its lazy form and is implemented on top.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_20.py` to `test_l3_adp_26.py` (ADP-21
+and ADP-22 on the Redis leg), red on 16491ab and green with this amendment.
+
+### Rollback condition
+
+Revert item 1 only together with a new operator decision replacing D1′; the
+other items are additive and revert with their tests.
+
+## Amendment — session facade on the repaired ports (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-SES, WIs SES-01 to SES-11; operator decisions D1′ and D2).
+
+### The gaps
+
+The session facade (`ActiveAgentSession`) still behaved as it did before the
+port amendments above. It minted its own leases, read and subscribed across
+every group, paged discovery once, never recorded its status, and could not
+write a full `ActiveContextDraft`. Its lifecycle could also strand a session
+short of CLOSED, let the heartbeat die silently, and drop a re-registered
+instance's context without saying so.
+
+### Decision
+
+1. **Store-minted leases (SES-01, D2).** The session registers through
+   `ActiveStore.register_lease` and holds the lease the store returns. The
+   registration runs shielded. A cancelled `start()` therefore leaves it for
+   `close()` to collect and release, and `close()` waits at most one lease
+   TTL for it.
+2. **Group authorization (SES-02, D1′).** A session's `authorized_group_ids`
+   are the groups it was opened with. `get_peer_context`, `list_active` and
+   `subscribe` pass them to the group-scoped ports. A group-scoped session
+   publishes only on its groups' legs, never on the deployment-wide leg
+   (ADR-065 amendment, item 4).
+3. **Paged discovery (SES-03).** `list_active` drains cursor pages up to
+   `LIST_ACTIVE_MAX_PEERS` (1000). It returns `ActivePeers`, a tuple whose
+   `truncated` attribute reports that more peers matched than were read.
+4. **Subscriptions (SES-04, SES-09).**
+   - `open_subscription()` opens every leg eagerly through
+     `AwarenessBus.open_subscription`, so delivery is live when it returns.
+     `subscribe()` stays the lazy form.
+   - Without a `group_id`, a session hears the deployment-wide leg and each
+     authorized group's leg, merged.
+   - All legs of one announcement carry one `event_id`, and the merged
+     subscription yields it once.
+   - NEW, FAILED and CLOSED sessions are refused.
+   - `close()` ends every subscription it handed out with
+     `SubscriptionClosedError`.
+5. **Presence status (SES-05).** The session records `ACTIVE` after
+   registration and after re-registration, and `DRAINING` on `drain()`. It
+   does so through `ActiveStore.set_status`, best effort.
+6. **Lifecycle closure (SES-06).** NEW→CLOSED is a legal transition. So is
+   DRAINING from REGISTERING, RESYNCHRONIZING and RE_REGISTERING. `close()`
+   reaches CLOSED from every state without swallowing
+   `LifecycleTransitionError`.
+7. **Supervision (SES-07, SES-11).**
+   - An untyped heartbeat failure degrades the session and restarts the
+     heartbeat after `resync_backoff_seconds * attempt`.
+   - After `heartbeat_failure_threshold` consecutive failures the session is
+     FAILED. `background_exception()` is then `ActiveSessionFailedError`, a
+     subclass of `ActiveMemoryUnavailableError`.
+   - Signals are observable through `signals()` and
+     `add_signal_listener()` as `ActiveSessionSignal`:
+     `HEARTBEAT_RESTARTED`, `FAILED` and `CONTEXT_LOST`.
+8. **Re-registration (SES-08).** The session publishes `AGENT_UNREGISTERED`
+   for the old instance. It raises `CONTEXT_LOST` with the last context
+   written for that instance, whose `expected_version` no longer applies.
+9. **Full drafts (SES-10).** `replace_context` accepts `observations` and
+   `graph_references`, both empty by default.
+10. **Hardening (SES-11).**
+    - `ActiveAgentClient.close` closes the bus even when the store close
+      raises.
+    - `ActiveMemoryBinding.health` folds every ordinary probe failure into
+      its result.
+    - State guards are explicit checks rather than `assert` statements.
+
+### Compatibility
+
+All public changes add to the API; no existing argument or return type
+changes.
+- New symbols: `ActivePeers`, `ActiveSessionSignal`,
+  `ActiveSessionSignalKind`, `ActiveSessionFailedError` and
+  `SessionSubscription`.
+- New session methods: `signals`, `add_signal_listener`,
+  `open_subscription` and the `authorized_group_ids` property.
+- `replace_context` gains two keyword-only parameters with empty defaults.
+  This is the only change to an existing signature.
+- `list_active` still returns a tuple.
+
+Two behaviour changes follow from D1′:
+- A session opened without groups sees only deployment-public agents.
+- A group-scoped session's events no longer appear on the deployment-wide
+  leg.
+
+### Validation
+
+`tests/regression/test_l3_ses_01.py` to `test_l3_ses_11.py` (one per WI;
+SES-06 to SES-08 and SES-11 in their own files). Each is red on 16491ab and
+green with this amendment, on the in-memory and Redis legs.
+`tests/external_runtime/test_concurrent_heartbeat.py` counts
+`register_lease`, because D2 made the old `register` count obsolete.
+
+### Rollback condition
+
+Items 1 and 2 revert only together with the port amendments they consume (D2
+and D1′). The others are additive and revert with their tests. Revert item 7
+only if a consumer depends on a heartbeat that stops on the first untyped
+failure.

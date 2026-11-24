@@ -156,7 +156,7 @@ A missing locator, unavailable deletion tool, or provider error leaves the event
 l9-memory-server --transport stdio
 ```
 
-Stdio MCP is the supported agent transport of the 2.5.0 operational release and of `main`, and stays supported for local use in the ADR-098 candidate and the 3.0.0 target; it is not the multi-machine deployment. Its principal is established once at startup, server-side, in three tiers (ADR-083): the human door (`L9_MEMORY_HUMAN_DOOR_SECRET` set) yields an administrator principal; otherwise the agent door (`L9_MEMORY_AGENTS_DOOR_SECRET` set) yields the principal of a verified signed agent assertion and canonical identity assertion; otherwise the principal comes from the server working directory, with no administrator rights unless `L9_MEMORY_LOCAL_IS_ADMIN` (or `L9_MEMORY_LOCAL_IS_GLOBAL_ADMIN`) is set true. Desktop clients launched outside a repository need explicit local namespace claims:
+Stdio MCP is the supported agent transport of the 2.5.0 operational release and of `main`, and stays supported for local use in the ADR-098 candidate and the 3.0.0 target; it is not the multi-machine deployment. Its principal is established once at startup, server-side, in three tiers (ADR-083): the human door (`L9_MEMORY_HUMAN_DOOR_SECRET` set and non-empty) yields an administrator principal; otherwise the agent door (`L9_MEMORY_AGENTS_DOOR_SECRET` set) yields the principal of a verified signed agent assertion and canonical identity assertion; otherwise the principal comes from the server working directory, with no administrator rights unless `L9_MEMORY_LOCAL_IS_ADMIN` (or `L9_MEMORY_LOCAL_IS_GLOBAL_ADMIN`) is set true. `L9_MEMORY_HUMAN_DOOR_SECRET` is a local-stdio presence flag, not a checked secret: its value is never compared with anything a caller sends, so it authenticates no caller, and the trust boundary is whoever can start that stdio process with that environment (`_human_door_principal`, `src/l9_graphite_memory/server.py`). The HTTP transport never consults it: auth-disabled loopback HTTP resolves the signed agent door or the local principal (`_http_local_principal`), and the bearer, signed-agent and OAuth modes derive the principal from request credentials only (ADR-083 amendment of 2026-11-22). Desktop clients launched outside a repository need explicit local namespace claims:
 
 ```bash
 export L9_MEMORY_LOCAL_READ_NAMESPACES=l9-graphiti-memory,l9-workspace
@@ -184,7 +184,7 @@ remain in the package for local use; neither is how C1 is reached. What exists d
 
 | Code | HTTP server |
 |---|---|
-| 2.5.0, 2.6.0, `main@441b741` | not qualified for remote agents: one JSON object per `POST /mcp`; `initialize` always answers `2024-11-05`; no negotiation, `MCP-Protocol-Version`, `Origin` or `Accept` handling; `notifications/initialized` gets `200 {"status":"ok"}` instead of `202`; static bearer tokens only. With authentication disabled, loopback HTTP serves the stdio principal, which is the administrator when `L9_MEMORY_HUMAN_DOOR_SECRET` is set, so never disable authentication there. |
+| 2.5.0, 2.6.0, `main@441b741` | not qualified for remote agents: one JSON object per `POST /mcp`; `initialize` always answers `2024-11-05`; no negotiation, `MCP-Protocol-Version`, `Origin` or `Accept` handling; `notifications/initialized` gets `200 {"status":"ok"}` instead of `202`; static bearer tokens only. With authentication disabled, loopback HTTP serves the stdio principal, which is the administrator when `L9_MEMORY_HUMAN_DOOR_SECRET` is set, so never disable authentication there. Current code does not: `L9_MEMORY_HUMAN_DOOR_SECRET` is a local-stdio presence flag whose value is never compared, and HTTP never consults it (ADR-083 amendment of 2026-11-22). |
 | ADR-098 in the 3.0.0 release candidate (source 3.0.0; untagged) | stateless Streamable HTTP (`2025-11-25`, `2025-06-18`) with `bearer` (default) or `signed-agent` authentication; contract in `docs/REMOTE_MCP_CONTRACT.md`; not an accepted release, and neither mode is a hosted door (ADR-100) |
 
 On every version, `GET /healthz`, `GET /readyz` and FastAPI's default `/docs`,
@@ -1166,10 +1166,15 @@ export L9_NODE_NAME="memory-node"
 # optional signing: L9_SIGNING_KEY / L9_SIGNING_KEY_ID / L9_SIGNING_ALGORITHM / L9_REQUIRE_SIGNATURE
 ```
 
-`l9-memory health` reports the canonical store and projection. Gate availability is a
-separate `HealthReport.gate` snapshot (`configured` / `healthy` / `status`). Gate
-unavailable is `PARTIAL` with reason `gate is unavailable`; it does not mark the
-memory core failed. There is no peer URL, destination argument, retry, or
+`l9-memory health` reports the canonical store and projection. It does not report
+Gate: no runtime in this package populates `HealthReport.gate`, which stays at its
+default `{"name": "gate", "configured": false}`, and nothing under `src/` constructs
+`CanonicalGateClient` or `GateMemoryBridge`. The Gate client is a library surface a
+consumer injects (`docs/REMAINING_PRODUCTION_PROOF.md`, RP-002 hosted carrier). A
+consumer that injects it can attach a Gate snapshot (`configured` / `healthy` /
+`status`) with `attach_gate_health`; a configured, unhealthy Gate then makes the
+report `PARTIAL` with reason `gate is unavailable` and does not mark the memory core
+failed. There is no peer URL, destination argument, retry, or
 circuit-breaker on dispatch — `send_to_gate` does not authorize those.
 
 ## Release validation

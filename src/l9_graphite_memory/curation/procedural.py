@@ -5,10 +5,16 @@
 #   layer: package
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-22
+#   version: 3.1.0
+#   updated: 2026-11-22
 
-"""Deterministic procedural-candidate synthesis with governance review boundary."""
+"""Deterministic procedural-candidate synthesis with governance review boundary.
+
+Source records are read only inside the caller's scope: a source record whose
+tenant or namespace differs from the synthesis target, or that does not exist,
+is refused before any of its content is read, is named in the report, and never
+counts toward support (CTO-A3-01).
+"""
 
 from __future__ import annotations
 
@@ -19,12 +25,14 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from l9_graphite_memory.contracts import (
+    AuthorizationAction,
     Confidence,
     ConfidenceMethod,
     EvidenceKind,
     EvidenceRef,
     MemoryClass,
     MemoryPrincipal,
+    MemoryRecord,
     MemoryWriteRequest,
     Provenance,
     WriteReceipt,
@@ -40,6 +48,11 @@ class ProceduralSynthesisReport(BaseModel):
 
     namespace: str
     source_record_count: int = Field(ge=0)
+    in_scope_source_record_count: int = Field(default=0, ge=0)
+    #: Supplied ids that were not read: another tenant, another namespace, or
+    #: unknown. The three are reported alike so the report is no existence
+    #: oracle for records outside the caller's scope. Ids only, never content.
+    refused_source_record_ids: tuple[UUID, ...] = ()
     candidate_count: int = Field(ge=0)
     candidates: tuple[SynthesizedProcedure, ...] = ()
     write_receipts: tuple[WriteReceipt, ...] = ()
@@ -73,15 +86,52 @@ class PatternProceduralSynthesizer:
             {"success", "passed", "test-backed"} & set(record_tags)
         )
 
-    def synthesize(self, source_record_ids: tuple[UUID, ...]) -> tuple[SynthesizedProcedure, ...]:
+    def read_in_scope(
+        self,
+        source_record_ids: tuple[UUID, ...],
+        *,
+        tenant_id: str,
+        namespace: str,
+    ) -> tuple[tuple[MemoryRecord, ...], tuple[UUID, ...]]:
+        """Split supplied ids into in-scope records and refused ids.
+
+        Scope is checked on the stored record before anything else reads it,
+        so out-of-scope content never reaches pattern extraction.
+        """
+
+        records: list[MemoryRecord] = []
+        refused: list[UUID] = []
+        for record_id in dict.fromkeys(source_record_ids):
+            # Tenant-scoped read (F13): another tenant's id reads as missing.
+            record = self.store.get_record_for_tenant(tenant_id, record_id)
+            if record is None or record.tenant_id != tenant_id or record.namespace != namespace:
+                refused.append(record_id)
+                continue
+            records.append(record)
+        return tuple(records), tuple(refused)
+
+    def synthesize(
+        self,
+        source_record_ids: tuple[UUID, ...],
+        *,
+        tenant_id: str,
+        namespace: str,
+    ) -> tuple[SynthesizedProcedure, ...]:
+        records, _ = self.read_in_scope(source_record_ids, tenant_id=tenant_id, namespace=namespace)
+        return self.synthesize_records(records)
+
+    def synthesize_records(
+        self, records: tuple[MemoryRecord, ...]
+    ) -> tuple[SynthesizedProcedure, ...]:
+        """Build candidates from records the caller has already scoped."""
+
         grouped: dict[tuple[str, str], list[UUID]] = defaultdict(list)
-        for record_id in source_record_ids:
-            record = self.store.get_record(record_id)
-            if record is None or not self._success(record.tags, record.metadata):
+        for record in records:
+            if not self._success(record.tags, record.metadata):
                 continue
             pattern = self._pattern(record.content, record.metadata)
             if pattern is not None:
-                grouped[(pattern[0].casefold(), pattern[1].casefold())].append(record_id)
+                grouped[(pattern[0].casefold(), pattern[1].casefold())].append(record.record_id)
         candidates: list[SynthesizedProcedure] = []
         for (condition, action), ids in grouped.items():
             unique_ids = tuple(dict.fromkeys(ids))
@@ -115,7 +165,12 @@ class ProceduralSynthesisWorker:
         source_record_ids: tuple[UUID, ...],
         dry_run: bool = False,
     ) -> ProceduralSynthesisReport:
-        candidates = self.synthesizer.synthesize(source_record_ids)
+        # Reading source content is a read of the target namespace.
+        self.service.namespace_policy.require(principal, AuthorizationAction.READ, namespace)
+        records, refused = self.synthesizer.read_in_scope(
+            source_record_ids, tenant_id=principal.tenant_id, namespace=namespace
+        )
+        candidates = self.synthesizer.synthesize_records(records)
         receipts: list[WriteReceipt] = []
         for candidate in candidates:
             evidence = tuple(
@@ -167,6 +222,8 @@ class ProceduralSynthesisWorker:
         return ProceduralSynthesisReport(
             namespace=namespace,
             source_record_count=len(source_record_ids),
+            in_scope_source_record_count=len(records),
+            refused_source_record_ids=refused,
             candidate_count=len(candidates),
             candidates=candidates,
             write_receipts=tuple(receipts),

@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -225,6 +227,64 @@ def _dry_run_receipt(receipt: WriteReceipt) -> WriteReceipt:
     return receipt.model_copy(update={"warnings": (*receipt.warnings, DRY_RUN_WARNING)})
 
 
+#: Carried by the reason of a write refused because it supersedes records
+#: without a MAINTAIN grant on the namespace (ADR-007).
+SUPERSEDE_REQUIRES_MAINTAIN = (
+    "a write that supersedes records retires them, which requires a MAINTAIN grant "
+    "on the namespace (ADR-007)"
+)
+
+#: Carried by a denial receipt that the denial audit budget did not persist.
+DENIAL_AUDIT_COALESCED_WARNING = (
+    "denial_audit_coalesced: this principal exhausted its denial audit budget for the "
+    "current window; the denial is returned but not persisted again (ADR-007)"
+)
+
+#: Default denial audit budget: at most this many denial receipts persisted per
+#: (tenant, principal) per window, per service instance (ADR-007).
+DEFAULT_DENIAL_AUDIT_LIMIT = 10
+DEFAULT_DENIAL_AUDIT_WINDOW = timedelta(seconds=60)
+_DENIAL_AUDIT_MAX_PRINCIPALS = 4096
+
+
+class _DenialAuditBudget:
+    """Bound how many authorization-denial receipts one principal can persist.
+
+    A denied write is evidence and its first receipts are kept. Without a
+    bound, though, a principal with no grant turns every call into a row in
+    ``operation_receipts`` (F12). The budget is a fixed window per
+    (tenant, principal): the first ``limit`` denials in a window persist, the
+    rest are returned with ``DENIAL_AUDIT_COALESCED_WARNING`` and not stored.
+    The key is the authenticated principal, never the namespace the caller
+    names, so varying the namespace does not mint a fresh budget. Tracked
+    principals are bounded; evicting the least recently denied one only resets
+    its window (ADR-007).
+    """
+
+    def __init__(self, *, limit: int, window: timedelta) -> None:
+        if limit < 1:
+            raise ValueError("denial audit limit must be at least 1")
+        if window <= timedelta(0):
+            raise ValueError("denial audit window must be positive")
+        self._limit = limit
+        self._window = window
+        self._windows: OrderedDict[tuple[str, str], tuple[datetime, int]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def admit(self, key: tuple[str, str], now: datetime) -> bool:
+        """Spend one unit of ``key``'s budget; say whether to persist."""
+
+        with self._lock:
+            started, spent = self._windows.get(key, (now, 0))
+            if now - started >= self._window or now < started:
+                started, spent = now, 0
+            self._windows[key] = (started, spent + 1)
+            self._windows.move_to_end(key)
+            while len(self._windows) > _DENIAL_AUDIT_MAX_PRINCIPALS:
+                self._windows.popitem(last=False)
+            return spent < self._limit
+
+
 class MemoryService:
     """The only production-authorized path into canonical memory state."""
 
@@ -242,8 +302,13 @@ class MemoryService:
         retention_policy: RetentionPolicy | None = None,
         retention_engine: RetentionEngine | None = None,
         projection_required: bool = False,
+        denial_audit_limit: int = DEFAULT_DENIAL_AUDIT_LIMIT,
+        denial_audit_window: timedelta = DEFAULT_DENIAL_AUDIT_WINDOW,
     ) -> None:
         self.store = store
+        self._denial_audit = _DenialAuditBudget(
+            limit=denial_audit_limit, window=denial_audit_window
+        )
         # Every projection decision below is made per target identity; the
         # runtime says which targets exist, never what a provider means
         # (ADR-084).
@@ -316,9 +381,59 @@ class MemoryService:
         record already holds identical content. The semantic digest is recorded
         on the record as a maintenance candidate signal and never governs
         admission (ADR-071).
+
+        A key is supplied exactly when it is not ``None``; the lookup and every
+        receipt use that same rule. An empty supplied key names no operation
+        and is refused rather than read as "no key" (L1-002). The minted key is
+        opaque and bounded, never derived from the namespace: the store already
+        scopes keys by tenant and namespace, and a long namespace must not push
+        the key past ``MemoryRecord.idempotency_key``'s bound (L1-001, ADR-007).
         """
 
-        return request.idempotency_key or f"operation:{request.namespace}:{uuid4()}"
+        if request.idempotency_key is not None:
+            if not request.idempotency_key:
+                raise AdmissionError("idempotency_key must be non-empty when supplied")
+            return request.idempotency_key
+        return f"operation:{uuid4().hex}"
+
+    def _authorize_admission(
+        self,
+        principal: MemoryPrincipal,
+        request: MemoryWriteRequest,
+        action: AuthorizationAction,
+    ) -> AuthorizationReceipt:
+        """The authorization verdict that governs this admission.
+
+        ``action`` is the grant that admits the record. A write that names
+        ``supersedes`` also retires those records, and retiring current truth is
+        the ACTIVE -> SUPERSEDED transition, which requires MAINTAIN
+        (``_LIFECYCLE_TRANSITIONS``, ADR-075). So a non-empty ``supersedes``
+        additionally requires MAINTAIN on the namespace, whatever the admitting
+        grant; without it the write is refused as unauthorized (F06, ADR-007).
+        """
+
+        authorization = self.namespace_policy.evaluate(principal, action, request.namespace)
+        if (
+            not authorization.allowed
+            or not request.supersedes
+            or action is AuthorizationAction.MAINTAIN
+        ):
+            return authorization
+        maintain = self.namespace_policy.evaluate(
+            principal, AuthorizationAction.MAINTAIN, request.namespace
+        )
+        if maintain.allowed:
+            return authorization.model_copy(
+                update={
+                    "reasons": (
+                        *authorization.reasons,
+                        "supersedes authorized by MAINTAIN grant",
+                    )
+                }
+            )
+        return maintain.model_copy(
+            update={"reasons": (*maintain.reasons, SUPERSEDE_REQUIRES_MAINTAIN)}
+        )
 
     def write(self, principal: MemoryPrincipal, request: MemoryWriteRequest) -> WriteReceipt:
         """Admit a new memory under the caller's WRITE grant."""
@@ -339,13 +454,26 @@ class MemoryService:
         Scheduled maintenance uses MAINTAIN, so a nightly principal can derive
         consolidated memories from records the store already holds without
         gaining the authority to ingest new source material (ADR-075).
+
+        A dry run is named on its receipt at this one return boundary, whatever
+        verdict produced the receipt -- admitted, quarantined, rejected or
+        duplicate (L1-004).
         """
 
-        authorization = self.namespace_policy.evaluate(
-            principal,
-            action,
-            request.namespace,
+        receipt = self._admit_once(
+            principal, request, action=action, expected_phase_lock=expected_phase_lock
         )
+        return _dry_run_receipt(receipt) if request.dry_run else receipt
+
+    def _admit_once(
+        self,
+        principal: MemoryPrincipal,
+        request: MemoryWriteRequest,
+        *,
+        action: AuthorizationAction,
+        expected_phase_lock: PhaseLockPrecondition | None,
+    ) -> WriteReceipt:
+        authorization = self._authorize_admission(principal, request, action)
         context: dict[str, Any] = {
             "namespace": request.namespace,
             "memory_class": request.memory_class.value,
@@ -360,13 +488,15 @@ class MemoryService:
             context[NUMERIC_DECLARATIONS_KEY] = declarations
         normalization = normalize_candidate(request.content, context=context)
         idempotency_key = self._operation_identity(request)
+        # A denied principal learns nothing from the store: the lookup runs only
+        # once authorization allows the write (F12).
         existing = (
             self.store.find_by_idempotency(
                 principal.tenant_id,
                 request.namespace,
                 idempotency_key,
             )
-            if request.idempotency_key
+            if request.idempotency_key is not None and authorization.allowed
             else None
         )
         admission = self.admission.evaluate(
@@ -396,10 +526,16 @@ class MemoryService:
                 authorization=authorization,
                 warnings=admission.warnings,
             )
-            if not request.dry_run:
-                self.store.commit_write(SERVICE_WRITE_CAPABILITY, None, receipt)
+            if request.dry_run:
                 return receipt
-            return _dry_run_receipt(receipt)
+            if not authorization.allowed and not self._denial_audit.admit(
+                (principal.tenant_id, principal.principal_id), self.clock.now()
+            ):
+                return receipt.model_copy(
+                    update={"warnings": (*receipt.warnings, DENIAL_AUDIT_COALESCED_WARNING)}
+                )
+            self.store.commit_write(SERVICE_WRITE_CAPABILITY, None, receipt)
+            return receipt
 
         now = self.clock.now()
         state = (
@@ -451,7 +587,7 @@ class MemoryService:
 
         status_events: list[MemoryStatusEvent] = []
         for record_id in effective_supersedes:
-            prior = self.store.get_record(record_id)
+            prior = self.store.get_record_for_tenant(principal.tenant_id, record_id)
             if prior is None:
                 raise StoreError(f"superseded record does not exist: {record_id}")
             if prior.tenant_id != principal.tenant_id or prior.namespace != request.namespace:
@@ -580,8 +716,7 @@ class MemoryService:
                 return self._duplicate_receipt(
                     request, winner, normalization, duplicate, authorization, idempotency_key
                 )
-            return receipt
-        return _dry_run_receipt(receipt)
+        return receipt
 
     def _duplicate_receipt(
         self,
@@ -701,7 +836,7 @@ class MemoryService:
         required: set[AuthorizationAction] = set()
         evidence_items: list[EvidenceRef] = list(evidence)
         for record_id in dict.fromkeys(record_ids):
-            record = self.store.get_record(record_id)
+            record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
             if record is None:
                 raise StoreError(f"record not found: {record_id}")
             if record.tenant_id != principal.tenant_id or record.namespace != namespace:
@@ -841,7 +976,7 @@ class MemoryService:
                 record_ids[record_id] = None
         by_namespace: dict[str, list[UUID]] = {}
         for record_id in record_ids:
-            record = self.store.get_record(record_id)
+            record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
             if record is None or record.tenant_id != principal.tenant_id:
                 continue
             by_namespace.setdefault(record.namespace, []).append(record_id)
@@ -1074,7 +1209,11 @@ class MemoryService:
             status = OperationStatus.COMPLETE
             record_id = write_receipt.record_id
             replayed = True
-            stored = self.store.get_record(record_id) if record_id is not None else None
+            stored = (
+                self.store.get_record_for_tenant(principal.tenant_id, record_id)
+                if record_id is not None
+                else None
+            )
             stored_digest = stored.normalized_digest if stored is not None else None
             replay_payload_matched = (
                 stored_digest == write_receipt.normalized_digest
@@ -1108,8 +1247,33 @@ class MemoryService:
             authorization=write_receipt.authorization,
         )
 
+    def _read_for(
+        self, principal: MemoryPrincipal, record_id: UUID, *, foreign: str
+    ) -> MemoryRecord | None:
+        """Read a record for ``principal`` under the public error contract (F13).
+
+        The read itself is tenant-scoped, so no other tenant's payload is ever
+        returned. ``get`` and ``delete`` keep their established contract,
+        though: a record that exists in another tenant is refused with
+        ``AuthorizationError(foreign)``, not reported as missing (operator
+        decision 2026-11-23, ADR-007 amendment). When the scoped read misses,
+        an identity probe tells "another tenant's" from "absent", exactly as
+        the former post-check did; its record is never returned. A principal
+        that may cross tenants by explicit grant (``can_cross_tenant``) reads
+        through the identity read, because crossing tenants is its authority.
+        """
+
+        if principal.can_cross_tenant:
+            return self.store.get_record(record_id)
+        record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
+        if record is None and self.store.get_record(record_id) is not None:
+            raise AuthorizationError(foreign)
+        return record
+
     def get(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
-        record = self.store.get_record(record_id)
+        record = self._read_for(
+            principal, record_id, foreign="record belongs to a different tenant"
+        )
         if record is None:
             return None
         if record.tenant_id != principal.tenant_id and not principal.can_cross_tenant:
@@ -1268,7 +1432,7 @@ class MemoryService:
             seen.add((pair[0], pair[1]))
             sides = []
             for record_id in pair:
-                record = self.store.get_record(record_id)
+                record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
                 if record is None:
                     raise StoreError(f"conflict link target not found: {record_id}")
                 if record.tenant_id != principal.tenant_id or record.namespace != namespace:
@@ -1356,7 +1520,7 @@ class MemoryService:
         record_id: UUID,
     ) -> LineageReplay:
         self.namespace_policy.require(principal, AuthorizationAction.READ, namespace)
-        record = self.store.get_record(record_id)
+        record = self.store.get_record_for_tenant(principal.tenant_id, record_id)
         if record is None:
             raise StoreError(f"record not found: {record_id}")
         if record.tenant_id != principal.tenant_id or record.namespace != namespace:
@@ -1369,7 +1533,7 @@ class MemoryService:
             raise StoreError(f"record not found: {request.record_id}")
         self.namespace_policy.require(principal, AuthorizationAction.PROMOTE, record.namespace)
         for supporting_id in request.supporting_record_ids:
-            supporting = self.store.get_record(supporting_id)
+            supporting = self.store.get_record_for_tenant(principal.tenant_id, supporting_id)
             if supporting is None:
                 raise StoreError(f"supporting record not found: {supporting_id}")
             if (
@@ -1504,8 +1668,37 @@ class MemoryService:
             created_at=now,
         )
 
+    def complete_verified_deletion(
+        self,
+        record_id: UUID,
+        receipt_id: UUID,
+        *,
+        completed_at: datetime,
+        actor: str,
+    ) -> None:
+        """Complete a verified deletion once every projection copy is erased (F05).
+
+        DELETION_PENDING becomes DELETED and the deletion receipt is marked
+        COMPLETE. This is the control plane's completion path: the service
+        holds ``SERVICE_WRITE_CAPABILITY``, so this method is where the store's
+        completion will receive it once the store requires it (F05 step 2,
+        lane STO, ADR-007 amendment 2026-11-23). It serves a system process
+        (the outbox worker), not a principal; the store refuses while any
+        projection link remains and is idempotent for an already-DELETED
+        record (ADR-084).
+        """
+
+        self.store.complete_deletion(
+            record_id,
+            receipt_id,
+            completed_at=completed_at,
+            actor=actor,
+        )
+
     def delete(self, principal: MemoryPrincipal, request: DeletionRequest) -> DeletionReceipt:
-        record = self.store.get_record(request.record_id)
+        record = self._read_for(
+            principal, request.record_id, foreign="deletion target belongs to a different tenant"
+        )
         if record is None:
             raise StoreError(f"record not found: {request.record_id}")
         if record.tenant_id != principal.tenant_id and not principal.can_cross_tenant:

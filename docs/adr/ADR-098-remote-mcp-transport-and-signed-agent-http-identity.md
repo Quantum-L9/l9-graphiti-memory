@@ -297,3 +297,47 @@ are unreachable over HTTP for a signed agent. No signed-agent grant may carry
 `is_admin`, and both tools read paths on the server's filesystem. The client
 refuses them before sending anything. Serving them remotely would require a
 new decision, not a client change.
+
+## Amendment — error shape, notifications, client credentials and outcome-unknown (2026-11-22)
+
+Campaign `layer3-memory-agent-interaction-repair-v1`, lane L3-MCP.
+
+- **MCP-02 (D4).** Input-value and non-authorization domain failures of a tool
+  are `tools/call` results with `isError: true` (ADR-014 amendment of this
+  date). Authorization (`-32010`), authentication (`-32001`), params-shape
+  (`-32602`) and unknown-tool (`-32601`) refusals are unchanged. The client
+  half maps the new results back to the failure kind and type it raised
+  before.
+- **MCP-05.** A message without an `id` is a notification and receives no
+  response on any transport. Streamable HTTP already answered `202`; stdio
+  answered every id-less message except `notifications/initialized` with
+  `id: null`, and now answers none and executes none.
+- **MCP-03.** `RemoteMemoryClient` accepts `BearerTokenCredentials`, a
+  callable returning the current OAuth access token, read once per request
+  (ADR-100 makes OAuth the only hosted door). The client performs no
+  acquisition or refresh; an authentication refusal is retried once with the
+  provider's next token. No identity assertion header is sent with it. Signed
+  agent credentials remain the default (`from_environment`) and are unchanged.
+- **MCP-04.** `RemoteFailureKind.OUTCOME_UNKNOWN` (`error_type`
+  `RemoteOutcomeUnknown`): a write (`write_agent`, `write_governed`, `ingest`,
+  `close`) that was sent and then timed out awaiting its response, or was
+  answered 5xx. The error carries the `idempotency_key` it was sent under. A
+  write without a key is given `remote-client:<uuid4>`; a key the caller
+  supplied is sent untouched. The server mints a fresh operation identity for a
+  keyless write (ADR-071), so a generated key changes no admission outcome; the
+  receipt's `idempotency_key_supplied` is `true` for it. Reads, and a write that
+  was never sent (connect failure or connect timeout), keep `timeout` and
+  `unreachable`.
+- **MCP-01 (D7).** The TypeScript client 3.0.1 refuses plain `http://` to a
+  public host; loopback, single-label names, `.local`/`.internal`/`.lan` names
+  and RFC 1918, link-local and ULA literals keep working.
+
+No public signature loses or gains a required parameter: `RemoteMemoryError`
+gains an optional keyword `idempotency_key`, and `as_dict()["remote"]` gains an
+`idempotency_key` field only when one is set. Tests:
+`tests/regression/test_l3_mcp_0{2,3,4,5}.py`,
+`clients/typescript/tests/l3_mcp_01.test.ts`.
+
+Rollback condition: a consumer is found that depends on stdio answering an
+id-less message, on `timeout`/`unreachable` for a sent write, or on plain http
+to a public host from the TypeScript client.

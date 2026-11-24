@@ -65,6 +65,25 @@ class LeaseExpiredError(ActiveMemoryError):
         )
 
 
+class LeaseHeldError(ActiveMemoryError):
+    """Raised when registration meets a live lease issued to another holder.
+
+    The store mints and verifies leases (ADR-067 amendment, 2026-11-22): a
+    registration for an ``(agent_id, instance_id)`` whose current lease is
+    live and carries a different ``lease_id`` is refused, never overwritten.
+    The holder keeps its registration; the caller must use a new
+    ``instance_id`` or wait for the holder's lease to lapse.
+    """
+
+    def __init__(self, agent_id: str, instance_id: str) -> None:
+        self.agent_id = agent_id
+        self.instance_id = instance_id
+        super().__init__(
+            f"a live lease is held for agent_id={agent_id!r} instance_id={instance_id!r} "
+            "by another holder; registration refused"
+        )
+
+
 class SchemaCompatibilityError(ActiveMemoryError):
     """Raised when a record's schema_version is not supported.
 
@@ -79,3 +98,40 @@ class SchemaCompatibilityError(ActiveMemoryError):
         super().__init__(
             f"unsupported schema_version={observed_version!r}; supported={supported_versions!r}"
         )
+
+
+class LeaseMismatchError(LeaseExpiredError):
+    """Raised when the stored lease for an instance carries a different ``lease_id``.
+
+    A subclass of `LeaseExpiredError` so every existing handler keeps treating
+    it as "this caller no longer holds the registration"; callers that need to
+    tell a takeover attempt from a lapse can catch it specifically.
+    """
+
+
+class InvalidCursorError(ActiveMemoryError, ValueError):
+    """Raised when a discovery cursor was not issued by this store."""
+
+
+class InvalidLimitError(ActiveMemoryError, ValueError):
+    """Raised when a discovery page limit is not a positive integer."""
+
+
+class ScopeAuthorizationError(ActiveMemoryError, PermissionError):
+    """Raised when a scope names a group outside the caller's authorized set.
+
+    Groups are an SDK-level authorization boundary inside one deployment
+    (ADR-065 amendment, 2026-11-22, D1′), not a Redis-credential boundary.
+    """
+
+
+class DeploymentMismatchError(ActiveMemoryError, ValueError):
+    """Raised when an event names a deployment other than the bound one."""
+
+
+class SubscriptionClosedError(ActiveMemoryUnavailableError):
+    """Raised inside a running subscription when its bus closes or goes down.
+
+    A subclass of `ActiveMemoryUnavailableError`, which the port already
+    requires a subscriber to treat as "resynchronize from the store".
+    """

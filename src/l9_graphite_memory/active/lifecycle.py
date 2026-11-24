@@ -20,8 +20,10 @@ from __future__ import annotations
 
 from enum import Enum
 
+from l9_graphite_memory.active.errors import ActiveMemoryError
 
-class LifecycleTransitionError(ValueError):
+
+class LifecycleTransitionError(ActiveMemoryError, ValueError):
     """Raised when an illegal state transition is attempted."""
 
 
@@ -40,9 +42,19 @@ class ActiveAgentSessionState(str, Enum):
 
 
 _ALLOWED_TRANSITIONS: dict[ActiveAgentSessionState, frozenset[ActiveAgentSessionState]] = {
-    ActiveAgentSessionState.NEW: frozenset({ActiveAgentSessionState.REGISTERING}),
+    # NEW -> CLOSED: a session closed before it ever started has nothing to
+    # drain or release (ADR-067 amendment, SES-06).
+    ActiveAgentSessionState.NEW: frozenset(
+        {ActiveAgentSessionState.REGISTERING, ActiveAgentSessionState.CLOSED}
+    ),
+    # Every non-terminal state that holds, or may be acquiring, a lease can
+    # be drained, so `close()` reaches CLOSED from any of them (SES-06).
     ActiveAgentSessionState.REGISTERING: frozenset(
-        {ActiveAgentSessionState.ACTIVE, ActiveAgentSessionState.FAILED}
+        {
+            ActiveAgentSessionState.ACTIVE,
+            ActiveAgentSessionState.FAILED,
+            ActiveAgentSessionState.DRAINING,
+        }
     ),
     ActiveAgentSessionState.ACTIVE: frozenset(
         {
@@ -63,10 +75,15 @@ _ALLOWED_TRANSITIONS: dict[ActiveAgentSessionState, frozenset[ActiveAgentSession
             ActiveAgentSessionState.ACTIVE,
             ActiveAgentSessionState.RE_REGISTERING,
             ActiveAgentSessionState.DEGRADED,
+            ActiveAgentSessionState.DRAINING,
         }
     ),
     ActiveAgentSessionState.RE_REGISTERING: frozenset(
-        {ActiveAgentSessionState.RESYNCHRONIZING, ActiveAgentSessionState.DEGRADED}
+        {
+            ActiveAgentSessionState.RESYNCHRONIZING,
+            ActiveAgentSessionState.DEGRADED,
+            ActiveAgentSessionState.DRAINING,
+        }
     ),
     ActiveAgentSessionState.DRAINING: frozenset({ActiveAgentSessionState.CLOSED}),
     ActiveAgentSessionState.FAILED: frozenset({ActiveAgentSessionState.CLOSED}),

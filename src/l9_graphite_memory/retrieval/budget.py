@@ -45,6 +45,7 @@ class ContextBudgetAllocator:
         grouped: dict[str, list[tuple[str, SearchHit]]] = defaultdict(list)
         remaining = token_budget
         used = 0
+        dropped = 0
         for hit in sorted(
             search.hits,
             key=lambda item: (
@@ -55,6 +56,7 @@ class ContextBudgetAllocator:
             content = hit.record.content.strip()
             tokens = self.estimate_tokens(content)
             if tokens > remaining:
+                dropped += 1
                 continue
             grouped[hit.record.memory_class.value].append((content, hit))
             remaining -= tokens
@@ -78,6 +80,14 @@ class ContextBudgetAllocator:
         warnings: list[str] = []
         if search.hits and not sections:
             warnings.append("no complete memory record fit within the token budget")
+        elif dropped:
+            # A partial fit is still a truncation: the caller must learn that
+            # matching memories were left out, not read the sections as all of
+            # them (R-05).
+            warnings.append(
+                f"token budget truncated hydration: {dropped} of {len(search.hits)} "
+                "matching memory record(s) did not fit and were omitted"
+            )
         status = search.status
         digest = sha256_text(
             canonical_json(

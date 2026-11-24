@@ -145,3 +145,88 @@ and tooling-input only; it does not change adapter runtime behavior.
 ## Supersedes / Superseded By
 
 Supersedes no prior ADR. Not superseded.
+
+## Amendment — injective instance-key encoding (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WI ADP-03; operator decision D5).
+
+### The gap
+
+The Redis adapter built instance keys as
+`{prefix}:v1:{hash}:agent:{agent_id}:{instance_id}:{kind}`, while identifiers
+may contain `:`. `("a:b", "c")` and `("a", "b:c")` therefore addressed the same
+presence, lease and context keys: one agent could read, overwrite or delete
+another's state.
+
+### Decision
+
+1. Instance keys encode each identifier as a length-prefixed segment:
+   `{prefix}:v1:{hash}:agent:{len(agent_id)}:{agent_id}:{len(instance_id)}:{instance_id}:{kind}`.
+   The encoding is decodable left to right and therefore injective. The index
+   key `{prefix}:v1:{hash}:agent:index` cannot collide with it, since an encoded
+   key always continues `agent:<digit>`.
+2. Every key stays under the manifest pattern `{key_prefix}:v1:{deployment_hash}:agent:*`;
+   the ACL contract, its renderer and the `v1` key-space version are unchanged
+   (D5). `tests/unit/active/test_redis_acl_renderer.py` asserts the new keys
+   match the rendered patterns.
+3. No migration. Instance keys are ephemeral and expire on their own TTLs
+   (presence 30 s, context 60 s, lease its own interval by default); a process
+   on the new encoding re-registers under a new `instance_id`, as every session
+   start does. Keys written under the old encoding are not read again and lapse.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_03.py` (Redis leg) and the renderer case
+above, red on 16491ab and green with this amendment.
+
+### Rollback condition
+
+Revert only together with a rollback of every process on the new encoding:
+mixed encodings within one deployment do not see each other's presence for up
+to one TTL.
+
+## Amendment — the probe reports whether it proved a credential (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WI ADP-16; CTO decision option (b)).
+
+### The gap
+
+`RedisHealth.authentication` defaults to `authenticated`, so a probe against a
+server that requires no credential reports `authenticated` though nothing
+about a credential was proven.
+
+### Decision
+
+The store and bus probes add `credential_presented`: `True` only when the
+client sends a password, so a healthy probe proves the server accepted that
+credential; `False` means the connection was unauthenticated. The field is
+additive: `authentication`, the capability list and readiness
+(`runtime._probe_proven`) are unchanged, so development and CI servers without
+a password keep passing. A consumer that requires a proven ACL credential reads
+`credential_presented`.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_16.py`, red on 16491ab and green with
+this amendment.
+
+### Rollback condition
+
+Remove the field only if no consumer reads it; nothing else depends on it.
+
+## Amendment — the bus probe proves SUBSCRIBE (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WI ADP-24; CTO decision option (b)).
+
+The manifest grants SUBSCRIBE, but the bus health probe exercised only PING
+and PUBLISH, so an ACL that refused SUBSCRIBE passed. The bus probe now
+subscribes to and unsubscribes from `{channel_prefix}.v1.{hash}.agent.probe`,
+inside the manifest's `agent.*` channel pattern, and reports the outcome as
+`subscribe_proven`. The capability list stays `["ping", "publish"]` and
+readiness is unchanged; a consumer that needs proof of SUBSCRIBE reads the
+field. Validation: `tests/conformance/active/test_l3_adp_24_subscribe.py`, red
+on 16491ab and green with this amendment. Rollback: remove the field and probe
+together; nothing else depends on them.

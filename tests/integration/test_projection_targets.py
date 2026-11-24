@@ -43,6 +43,7 @@ from l9_graphite_memory.contracts import (
 from l9_graphite_memory.contracts.projection import legacy_copies
 from l9_graphite_memory.errors import ConfigurationError, ProjectionError, StoreError
 from l9_graphite_memory.ports import ProjectionHit
+from l9_graphite_memory.ports.record_store import SearchCandidateWindow
 from l9_graphite_memory.projections import (
     CompiledProjection,
     ProjectionRuntime,
@@ -128,6 +129,18 @@ class Clock:
 
     def advance(self, seconds: float) -> None:
         self.current += timedelta(seconds=seconds)
+
+
+def _window_moved_past(*_args, **_kwargs) -> SearchCandidateWindow:
+    """The store's recency window no longer holds the record (it moved past it)."""
+
+    return SearchCandidateWindow(records=(), window=20, truncated=True)
+
+
+def _maintainer(principal):
+    """The caller with MAINTAIN on its namespace: superseding retires records (ADR-007)."""
+
+    return principal.model_copy(update={"maintain_namespaces": ("repo-a",)})
 
 
 def compile_facts(
@@ -416,7 +429,9 @@ def test_graphiti_failure_does_not_settle_zep_falsely(harness, principal, graphi
 def test_supersession_retires_every_persisted_target(harness, principal, graphiti, zep) -> None:
     original = _write(harness, principal, "original fact")
     harness.run()
-    replacement = _write(harness, principal, "replacement fact", supersedes=(original.record_id,))
+    replacement = _write(
+        harness, _maintainer(principal), "replacement fact", supersedes=(original.record_id,)
+    )
 
     harness.run()
 
@@ -742,7 +757,7 @@ def retrieval(harness, principal, graphiti, zep, monkeypatch):
     graphiti.search_hits = [graphiti_record.record_id]
     zep.search_hits = [zep_record.record_id]
     # Only a projection hit can surface either record.
-    monkeypatch.setattr(harness.store, "search_records", lambda *args, **kwargs: [])
+    monkeypatch.setattr(harness.store, "search_record_window", _window_moved_past)
     return graphiti_record.record_id, zep_record.record_id
 
 
