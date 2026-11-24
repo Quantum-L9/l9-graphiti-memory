@@ -491,10 +491,17 @@ def test_a_sqlite_canonical_store_is_ready_but_reports_it_is_not_shared(tmp_path
     assert report.full_capability is False
 
 
-def _manifest_projections(graphiti_mode: str, zep_mode: str, status: str, *, healthy: bool):
-    compiled = compile_projection(
-        parse_projection_manifest_data(with_modes(graphiti_mode, zep_mode, status=status))
-    )
+def _manifest_projections(
+    graphiti_mode: str,
+    zep_mode: str,
+    status: str,
+    *,
+    healthy: bool,
+    graphiti_required: bool = False,
+):
+    data = with_modes(graphiti_mode, zep_mode, status=status)
+    data["spec"]["providers"][0]["required"] = graphiti_required
+    compiled = compile_projection(parse_projection_manifest_data(data))
     return ProjectionRuntime.from_compiled(
         compiled,
         {
@@ -525,12 +532,19 @@ def test_a_projection_with_an_active_target_is_selected_and_probed(tmp_path) -> 
     )
     assert report.family("projection").selected and report.family("projection").healthy
 
-    down = _manifest_projections("active", "shadow", "active", healthy=False)
-    report = asyncio.run(
-        _runtime(MemorySettings(), _binding(), tmp_path, projections=down).readiness()
-    )
-    assert report.family("projection").selected and not report.family("projection").healthy
-    assert report.ready is False and report.full_capability is False
+    # Readiness follows the active target's ``required`` flag (ADR-097, D3):
+    # an optional target that is down degrades the family but keeps ready; a
+    # required target that is down keeps the process not ready.
+    for required, expected_ready in ((False, True), (True, False)):
+        down = _manifest_projections(
+            "active", "shadow", "active", healthy=False, graphiti_required=required
+        )
+        report = asyncio.run(
+            _runtime(MemorySettings(), _binding(), tmp_path, projections=down).readiness()
+        )
+        assert report.family("projection").selected and not report.family("projection").healthy
+        assert report.family("projection").required is required
+        assert report.ready is expected_ready and report.full_capability is False
 
 
 class _ExpireDeniedRedis:

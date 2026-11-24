@@ -214,3 +214,13 @@ refused without a code change.
 ## Supersedes / Superseded By
 
 Supersedes: nothing. Superseded by: nothing.
+
+## Amendment — refusals stay JSON-RPC errors under D4 (2026-11-22)
+
+Operator decision D4 (campaign `layer3-memory-agent-interaction-repair-v1`,
+lane L3-MCP, MCP-02) turns input-value and non-authorization domain failures of
+a tool into `isError` tool results (ADR-014 amendment of this date). The
+refusals this ADR defines are all raised as `AuthorizationError`, so they keep
+the JSON-RPC error `-32010` with `data.type` `AuthorizationError`, unchanged;
+authentication refusals keep `-32001`. Nothing in this ADR's decision changes.
+Tests: `tests/regression/test_l3_mcp_02.py` (refusal codes).

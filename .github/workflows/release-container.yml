@@ -139,7 +139,7 @@ jobs:
     name: Canonical release analysis
     needs: admission
     # The same Core revision as the container-release action below.
-    uses: Quantum-L9/l9-ci-core/.github/workflows/analyze-semgrep.yml@89c9bc4e5ceafab932c92a2fdca2d3739fccf95f
+    uses: Quantum-L9/l9-ci-core/.github/workflows/analyze-semgrep.yml@ff4d6c9a11c28db306caf053463a1e8a705a0048 # v2
     permissions:
       actions: read
       checks: write
@@ -175,7 +175,7 @@ jobs:
         # Emits l9.deployment-request/v2 as l9.release.requested.v2, the only
         # event l9-deploy accepts, bound to the image digest and this run's
         # analysis artifact.
-        uses: Quantum-L9/l9-ci-core/.github/actions/container-release@89c9bc4e5ceafab932c92a2fdca2d3739fccf95f
+        uses: Quantum-L9/l9-ci-core/.github/actions/container-release@ff4d6c9a11c28db306caf053463a1e8a705a0048 # v2
         with:
           deployment-profile: .l9/deployment.yaml
           image-repository: ghcr.io/quantum-l9/l9-graphiti-memory

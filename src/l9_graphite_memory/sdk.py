@@ -59,8 +59,14 @@ class MemorySDK:
         graph: GraphIntelligenceService | None = None,
     ) -> None:
         self._service = service
-        self.principal = principal
+        self._principal = principal
         self._graph = graph
+
+    @property
+    def principal(self) -> MemoryPrincipal:
+        """The principal bound at construction; read-only, so it binds once."""
+
+        return self._principal
 
     def _graph_service(self) -> GraphIntelligenceService:
         if self._graph is None:

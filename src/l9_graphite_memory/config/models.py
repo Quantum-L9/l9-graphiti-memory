@@ -92,6 +92,11 @@ class MemorySettings(BaseModel):
     acknowledge_backend_transition: bool = False
     registry_path: Path | None = None
     workspace_namespace: str = "l9-workspace"
+    # The one folder ``memory.distill`` may read (ADR-048 amendment 2026-11-22, D4). Every MCP
+    # distill path is resolved, symlinks included, and refused unless it lies
+    # inside this folder. Unset disables ``memory.distill`` for remote (HTTP)
+    # principals; the local ``l9-memory distill`` CLI does not read it.
+    distill_ingest_root: Path | None = None
 
     memory_enabled: bool = True
     write_gates_enabled: bool = False
@@ -237,6 +242,7 @@ class MemorySettings(BaseModel):
         "state_dir",
         "database_path",
         "registry_path",
+        "distill_ingest_root",
         "projection_manifest",
         "active_redis_url_file",
         "active_redis_password_file",
