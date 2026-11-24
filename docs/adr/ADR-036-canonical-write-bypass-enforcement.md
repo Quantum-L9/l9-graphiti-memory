@@ -115,9 +115,12 @@ the deletion receipt without one, and the outbox worker called it directly.
   composer may hand the worker its existing `MemoryService`; otherwise the
   worker builds one over its own store. A service that wraps a different
   store is refused.
-- The bypass scanner guards `complete_deletion`: only `MemoryService` may
-  call it. The in-memory adapter's legacy-release commit completes deletions
-  through a private helper behind its own capability check.
+- The bypass scanner guards `complete_deletion`: outside the store adapters,
+  only `MemoryService` may call it. Inside an adapter, a capability-bound
+  composite commit may call it with the capability it was handed: the
+  in-memory legacy release completes the deletions it unblocks this way.
+  This is the same shape as the adapters' existing `transition_state`
+  exception.
 
 **Mutator classification.** Every `RecordStore` method that writes is one of
 these two classes. A conformance test

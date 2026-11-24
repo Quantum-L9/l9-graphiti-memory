@@ -135,6 +135,17 @@ def test_scanner_guards_every_canonical_mutator(tmp_path: Path) -> None:
     violations = scanner.scan_file(probe, tmp_path)
     assert [item.rule for item in violations] == ["direct-store-commit"]
 
+    # The adapter exception covers this one name inside the store adapters only.
+    adapter = tmp_path / "src" / "l9_graphite_memory" / "adapters" / "in_memory_store.py"
+    adapter.parent.mkdir(parents=True)
+    adapter.write_text(
+        "def f(self, capability):\n"
+        "    self.complete_deletion(capability, 1, 2)\n"
+        "    self.commit_write(capability, None, 3)\n",
+        encoding="utf-8",
+    )
+    assert [item.rule for item in scanner.scan_file(adapter, tmp_path)] == ["direct-store-commit"]
+
 
 @pytest.mark.parametrize("backend", STORE_BACKENDS)
 def test_complete_deletion_without_the_capability_is_rejected(backend: str, tmp_path: Path) -> None:
