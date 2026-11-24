@@ -186,7 +186,8 @@ class InMemoryActiveStore:
             deployment_id=self._deployment.deployment_id,
             started_at=now,
             heartbeat_at=now,
-            expires_at=now + timedelta(seconds=self._presence_ttl_seconds),
+            # Never outlives the lease (ADR-067 amendment, 2026-11-24).
+            expires_at=min(now + timedelta(seconds=self._presence_ttl_seconds), lease.expires_at),
             presence_version=previous.presence_version + 1 if previous else 1,
         )
         self._presences[key] = presence
@@ -225,10 +226,11 @@ class InMemoryActiveStore:
             existing = self._live_presence(lease, now)
             # A heartbeat extends the lease; a session that keeps renewing on
             # time is never forced to re-register.
-            self._leases[key] = replace(
+            renewed_lease = replace(
                 stored_lease,
                 expires_at=now + self._lease_ttl.get(key, stored_lease.expires_at - now),
             )
+            self._leases[key] = renewed_lease
             # ... and keeps the committed context alive with it.
             context = self._contexts.get(key)
             if context is not None and not context.is_expired(now):
@@ -238,7 +240,11 @@ class InMemoryActiveStore:
             renewed = replace(
                 existing,
                 heartbeat_at=now,
-                expires_at=now + timedelta(seconds=self._presence_ttl_seconds),
+                # Never outlives the lease it was renewed under.
+                expires_at=min(
+                    now + timedelta(seconds=self._presence_ttl_seconds),
+                    renewed_lease.expires_at,
+                ),
                 presence_version=existing.presence_version + 1,
             )
             self._presences[key] = renewed

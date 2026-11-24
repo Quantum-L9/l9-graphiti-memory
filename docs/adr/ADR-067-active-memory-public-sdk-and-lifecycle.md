@@ -443,3 +443,41 @@ Items 1 and 2 revert only together with the port amendments they consume (D2
 and D1′). The others are additive and revert with their tests. Revert item 7
 only if a consumer depends on a heartbeat that stops on the first untyped
 failure.
+
+## Amendment — presence is bounded by its lease (2026-11-24)
+
+**Decision date:** 2026-11-24 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WI ADP-27; replaces the remedy proposed in #166).
+
+### The gap
+
+Presence expiry was set from the presence TTL alone, independent of the lease.
+When the presence TTL exceeded the lease TTL, a lapsed incarnation stayed in
+`list_active` until its presence TTL ran out. Nothing could clear it sooner:
+`unregister` removes state only when the stored lease matches (ADP-05, earlier
+amendment), and once the lease lapsed there was no lease to match. Reproduced
+on main e84e825 with live Redis (presence TTL 5 s, lease TTL 2 s).
+
+### Decision
+
+1. A presence record never outlives its lease. On `register`,
+   `register_lease` and `renew`, in both adapters, the presence expiry is
+   `min(now + presence_ttl, lease expiry)`. In Redis that bound applies to the
+   presence key's EX and to its expiry-index score as well.
+2. ADP-05 stands unchanged: nothing is deleted without a matching stored lease.
+   Deleting presence without proof of ownership would reopen A-10. Bounding
+   presence by the lease reaches the same end state without that risk, and it
+   also covers agents that crash without unregistering.
+3. With the default TTLs (presence 30 s, lease 30 s), or any lease at least as
+   long as the presence TTL, behaviour is unchanged.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_27.py` covers register, register_lease and
+renew on both adapters. It is red on e84e825 and green with this amendment. A
+guard case keeps the presence TTL when the lease is longer.
+
+### Rollback condition
+
+Revert only together with another mechanism that removes a lapsed incarnation's
+presence without deleting state unproven by a lease.
