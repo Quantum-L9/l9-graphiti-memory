@@ -2023,12 +2023,14 @@ class PostgresRecordStore:
 
     def complete_deletion(
         self,
+        capability: ServiceWriteCapability,
         record_id: UUID,
         receipt_id: UUID,
         *,
         completed_at: datetime,
         actor: str = "memory.outbox-worker",
     ) -> None:
+        require_service_write_capability(capability)
         psycopg2 = _driver()
         try:
             with self._transaction() as tx:

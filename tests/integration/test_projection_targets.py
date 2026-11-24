@@ -542,10 +542,11 @@ def test_partial_erasure_keeps_the_deletion_pending_and_retryable(
     assert harness.links(written.record_id) == {ZEP: f"zep-{written.record_id}"}
     assert harness.store.get_record(written.record_id).state is MemoryState.DELETION_PENDING
     with pytest.raises(StoreError, match="remain unerased"):
-        harness.store.complete_deletion(
+        harness.service.complete_verified_deletion(
             written.record_id,
             UUID(harness.store.get_record(written.record_id).metadata["deletion_receipt_id"]),
             completed_at=harness.clock.now(),
+            actor="test",
         )
 
     zep.fail_erase = False
