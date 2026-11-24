@@ -75,7 +75,7 @@ jobs:
           # its merge-base against origin/main. A shallow tag checkout has no
           # origin/main, so the check would be UNKNOWN and block every release.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           python-version: "3.13"
