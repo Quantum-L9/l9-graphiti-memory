@@ -66,7 +66,7 @@ jobs:
       # created ("Cache path ... does not exist on disk"): on a skipped firing
       # nothing runs uv, so a cache miss (e.g. after a runner-image change
       # alters the cache key) would fail every skipped run.
-      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: steps.gate.outputs.should_run == 'true'
         with:
           enable-cache: true
