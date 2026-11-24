@@ -72,7 +72,9 @@ class AgentEventType(str, Enum):
 def _validate_id_field(value: str, field_name: str) -> str:
     if not isinstance(value, str) or not value:
         raise DeploymentIdentityError(f"{field_name} must be a non-empty string")
-    if not _ID_PATTERN.match(value):
+    # fullmatch, not match: ``$`` also matches before a trailing newline, so
+    # ``match`` accepted "agent\n" as a valid identifier.
+    if not _ID_PATTERN.fullmatch(value):
         raise DeploymentIdentityError(
             f"{field_name}={value!r} is invalid; must match {_ID_PATTERN.pattern}"
         )
@@ -217,6 +219,20 @@ class AgentPresence:
     def is_expired(self, now: datetime) -> bool:
         """Return True if `now` is at or after this presence's expiry."""
         return now >= self.expires_at
+
+
+@dataclass(frozen=True, slots=True)
+class LeaseGrant:
+    """Result of a store-minted registration (`ActiveStore.register_lease`).
+
+    Attributes:
+        presence: The presence record the registration stored.
+        lease: The lease the store minted. Its ``lease_id``, ``issued_at``
+            and ``expires_at`` come from the store, never from the caller.
+    """
+
+    presence: AgentPresence
+    lease: AgentLease
 
 
 @dataclass(frozen=True, slots=True)

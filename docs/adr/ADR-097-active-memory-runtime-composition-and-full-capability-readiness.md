@@ -226,3 +226,26 @@ nightly lane of `ci.yml`. It runs nightly when `main` changed, and on manual
 dispatch (ADR-093 amendment of the same date). Its services, its suites and its
 fail-on-skip rule are unchanged. The readiness verdict is still proven in CI,
 once per `main` change instead of once per PR.
+
+## Amendment — the projection family honours each target's `required` flag (2026-11-22)
+
+Operator decision D3 (2026-11-22). Until this amendment `readiness()` marked
+the projection family required whenever an active target existed, ignoring
+the `required` flag each target declares (`ProjectionTargetBinding.required`,
+`ProviderTarget.required`). The family is now required only when at least one
+active target is declared `required: true`, and it is ready only when every
+such target's probe verified it healthy. The detail adds `required_targets`
+and `unproven_required_targets`.
+
+With an active Graphiti target declared `required: false`, a Graphiti outage
+keeps `/readyz` ready. The family reports `healthy=false` and the outbox
+backlog, the status is `partial`, projection events queue in the outbox, and
+search runs canonical-only, listing the failed target strategy in
+`stores_failed` on its receipt. A target declared `required: true` keeps the
+previous not-ready behaviour. Legacy scalar mode follows
+`settings.projection_required` (`ProjectionRuntime.legacy(required=...)`).
+Graph and semantic systems remain optional, non-canonical projections.
+
+Validation: `tests/regression/test_l2_r_readiness_projection_required.py`.
+Rollback: restore `required=projection_selected` in `MemoryRuntime.readiness()`;
+no stored state or contract field changes.

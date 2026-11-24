@@ -6,7 +6,7 @@
 #   owner: memory-control-plane
 #   status: active
 #   version: 2.2.0
-#   updated: 2026-07-22
+#   updated: 2026-11-22
 
 """Pure planning for scheduled canonical-memory maintenance.
 
@@ -34,6 +34,25 @@ from l9_graphite_memory.contracts import (
     MemoryState,
 )
 from l9_graphite_memory.curation import RetentionEngine, RetentionPolicy
+from l9_graphite_memory.extraction.atomic import DeterministicAtomicExtractor
+
+#: ``Provenance.source`` of every record maintenance derives.
+MAINTENANCE_SOURCE = "memory-maintenance"
+
+#: Metadata a derived record carries so that lineage survives consolidation:
+#: the extraction methods and source-document digests of every record it was
+#: built from. Without them a dedupe of distilled sentences would launder
+#: their implicit valid time into an ordinary, auto-supersedable record.
+LINEAGE_EXTRACTION_METHODS = "source_extraction_methods"
+LINEAGE_DOCUMENT_DIGESTS = "source_document_digests"
+
+#: Outcome reported for a consolidation refused because its sources are held
+#: under different consent grants (M-03). The action is never applied.
+CONSENT_MISMATCH = "consent_mismatch"
+
+# The deterministic extractor family, by name prefix, so a version bump of
+# the extractor does not silently re-enable supersede for its older records.
+_DETERMINISTIC_FAMILY = DeterministicAtomicExtractor.name.split("/", 1)[0] + "/"
 
 
 def action_digest(
@@ -87,6 +106,65 @@ def _assertion_object(record: MemoryRecord) -> str:
     return (assertion.object or "").strip().casefold() if assertion else ""
 
 
+def _is_derived(record: MemoryRecord) -> bool:
+    return record.provenance.source == MAINTENANCE_SOURCE
+
+
+def _lineage(record: MemoryRecord, key: str) -> frozenset[str] | None:
+    """Lineage values a derived record carries, or None when it carries none."""
+
+    values = record.metadata.get(key)
+    if not isinstance(values, list):
+        return None
+    return frozenset(str(value) for value in values)
+
+
+def extraction_methods(record: MemoryRecord) -> frozenset[str] | None:
+    """Every extraction method behind a record; None when that is unknown.
+
+    A record maintenance derived reports its sources' methods, not its own
+    ``maintenance-*`` method. A derived record written before lineage was
+    recorded has no such list, and its methods are unknown.
+    """
+
+    if _is_derived(record):
+        return _lineage(record, LINEAGE_EXTRACTION_METHODS)
+    return frozenset({record.provenance.extraction_method})
+
+
+def document_digests(record: MemoryRecord) -> frozenset[str]:
+    """Digests of the source documents a record was read from."""
+
+    if _is_derived(record):
+        return _lineage(record, LINEAGE_DOCUMENT_DIGESTS) or frozenset()
+    digest = record.provenance.source_digest
+    return frozenset({digest}) if digest else frozenset()
+
+
+def has_stated_valid_time(record: MemoryRecord) -> bool:
+    """Whether a record's ``valid_from`` can order it against another record.
+
+    ADR-075 amendment (D2): an assertion from the deterministic extractor
+    carries the write-time default as its ``valid_from`` -- neither the
+    extractor nor the distiller can state one -- so its position in valid time
+    says when it was written, not when it became true. A derived record whose
+    lineage is unknown is treated the same way: unknown stays unknown.
+    """
+
+    methods = extraction_methods(record)
+    if methods is None:
+        return False
+    return not any(method.startswith(_DETERMINISTIC_FAMILY) for method in methods)
+
+
+def consent_key(record: MemoryRecord) -> str:
+    """Identity of the consent grant a record is held under ("" for none)."""
+
+    if record.consent is None:
+        return ""
+    return sha256_text(canonical_json(record.consent.model_dump(mode="json")))
+
+
 @dataclass(frozen=True)
 class MaintenancePlan:
     actions: tuple[MaintenanceAction, ...]
@@ -132,27 +210,98 @@ class MaintenancePlanner:
             for cluster in self._overlapping_clusters(group):
                 if len(cluster) < 2:
                     continue
-                ordered = sorted(cluster, key=lambda item: item.temporal.recorded_at)
-                source_ids = tuple(record.record_id for record in ordered)
-                actions.append(
-                    MaintenanceAction(
-                        operation=MaintenanceOperation.DEDUPE,
-                        source_record_ids=source_ids,
-                        superseded_record_ids=source_ids,
-                        reason=(
-                            f"{len(ordered)} records share normalized content and "
-                            "overlapping validity; consolidated into one derived memory"
-                        ),
-                        action_digest=action_digest(
+                partitions = self._consent_partitions(cluster)
+                if len(partitions) > 1:
+                    actions.append(
+                        self._consent_refusal(
                             MaintenanceOperation.DEDUPE,
-                            tenant_id,
-                            namespace,
-                            source_ids,
-                        ),
-                        details={"observation_count": len(ordered)},
+                            cluster,
+                            len(partitions),
+                            tenant_id=tenant_id,
+                            namespace=namespace,
+                        )
                     )
-                )
+                for partition in partitions:
+                    if len(partition) < 2:
+                        continue
+                    actions.append(
+                        self._dedupe_action(partition, tenant_id=tenant_id, namespace=namespace)
+                    )
         return actions
+
+    @staticmethod
+    def _dedupe_action(
+        cluster: Sequence[MemoryRecord], *, tenant_id: str, namespace: str
+    ) -> MaintenanceAction:
+        ordered = sorted(cluster, key=lambda item: item.temporal.recorded_at)
+        source_ids = tuple(record.record_id for record in ordered)
+        return MaintenanceAction(
+            operation=MaintenanceOperation.DEDUPE,
+            source_record_ids=source_ids,
+            superseded_record_ids=source_ids,
+            reason=(
+                f"{len(ordered)} records share normalized content and "
+                "overlapping validity; consolidated into one derived memory"
+            ),
+            action_digest=action_digest(
+                MaintenanceOperation.DEDUPE,
+                tenant_id,
+                namespace,
+                source_ids,
+            ),
+            details={"observation_count": len(ordered)},
+        )
+
+    @staticmethod
+    def _consent_partitions(
+        cluster: Sequence[MemoryRecord],
+    ) -> list[list[MemoryRecord]]:
+        """Split a consolidation cluster by the consent grant each record holds.
+
+        A consolidated record carries one consent grant, so merging records
+        held under different grants would either drop a grant or extend one to
+        content its subject never consented to (M-03). Records under the same
+        grant -- including the identical duplicates a re-distill produces --
+        still merge.
+        """
+
+        partitions: dict[str, list[MemoryRecord]] = {}
+        for record in cluster:
+            partitions.setdefault(consent_key(record), []).append(record)
+        return [partitions[key] for key in sorted(partitions)]
+
+    @staticmethod
+    def _consent_refusal(
+        operation: MaintenanceOperation,
+        cluster: Sequence[MemoryRecord],
+        partition_count: int,
+        *,
+        tenant_id: str,
+        namespace: str,
+    ) -> MaintenanceAction:
+        """Report, never apply, a consolidation that consent forbids.
+
+        The action supersedes nothing and is never marked applied, so its
+        digest is not recorded and it is reported on every run until a person
+        resolves the consent question.
+        """
+
+        ordered = sorted(cluster, key=lambda item: item.temporal.recorded_at)
+        source_ids = tuple(record.record_id for record in ordered)
+        return MaintenanceAction(
+            operation=operation,
+            source_record_ids=source_ids,
+            reason=(
+                f"{len(ordered)} records would consolidate but are held under "
+                f"{partition_count} different consent grants; refused, requires a person"
+            ),
+            action_digest=action_digest(operation, tenant_id, namespace, source_ids),
+            details={
+                "outcome": CONSENT_MISMATCH,
+                "consent_grant_count": partition_count,
+                "requires_human": True,
+            },
+        )
 
     @staticmethod
     def _overlapping_clusters(
@@ -180,6 +329,7 @@ class MaintenancePlanner:
         tenant_id: str,
         namespace: str,
         consumed: set[UUID],
+        refused: frozenset[frozenset[UUID]] = frozenset(),
     ) -> list[MaintenanceAction]:
         """Consolidate corroborating structured assertions.
 
@@ -212,32 +362,64 @@ class MaintenancePlanner:
             for cluster in self._overlapping_clusters(group):
                 if len(cluster) < 2:
                     continue
-                ordered = sorted(cluster, key=lambda item: item.temporal.recorded_at)
-                source_ids = tuple(record.record_id for record in ordered)
-                actions.append(
-                    MaintenanceAction(
-                        operation=MaintenanceOperation.REFINE,
-                        source_record_ids=source_ids,
-                        superseded_record_ids=source_ids,
-                        reason=(
-                            f"{len(ordered)} independently worded records assert "
-                            f"{key[0]} {key[1]} {key[2]}; consolidated with combined evidence"
-                        ),
-                        action_digest=action_digest(
-                            MaintenanceOperation.REFINE,
-                            tenant_id,
-                            namespace,
-                            source_ids,
-                        ),
-                        details={
-                            "subject": key[0],
-                            "predicate": key[1],
-                            "object": key[2],
-                            "corroboration_count": len(ordered),
-                        },
+                partitions = self._consent_partitions(cluster)
+                if len(partitions) > 1:
+                    refusal_set = frozenset(record.record_id for record in cluster)
+                    if refusal_set not in refused:
+                        actions.append(
+                            self._consent_refusal(
+                                MaintenanceOperation.REFINE,
+                                cluster,
+                                len(partitions),
+                                tenant_id=tenant_id,
+                                namespace=namespace,
+                            )
+                        )
+                for partition in partitions:
+                    # Distinct wording only, within one consent grant.
+                    if (
+                        len(partition) < 2
+                        or len({record.normalized_digest for record in partition}) < 2
+                    ):
+                        continue
+                    actions.append(
+                        self._refine_action(
+                            partition, key, tenant_id=tenant_id, namespace=namespace
+                        )
                     )
-                )
         return actions
+
+    @staticmethod
+    def _refine_action(
+        cluster: Sequence[MemoryRecord],
+        key: tuple[str, str, str],
+        *,
+        tenant_id: str,
+        namespace: str,
+    ) -> MaintenanceAction:
+        ordered = sorted(cluster, key=lambda item: item.temporal.recorded_at)
+        source_ids = tuple(record.record_id for record in ordered)
+        return MaintenanceAction(
+            operation=MaintenanceOperation.REFINE,
+            source_record_ids=source_ids,
+            superseded_record_ids=source_ids,
+            reason=(
+                f"{len(ordered)} independently worded records assert "
+                f"{key[0]} {key[1]} {key[2]}; consolidated with combined evidence"
+            ),
+            action_digest=action_digest(
+                MaintenanceOperation.REFINE,
+                tenant_id,
+                namespace,
+                source_ids,
+            ),
+            details={
+                "subject": key[0],
+                "predicate": key[1],
+                "object": key[2],
+                "corroboration_count": len(ordered),
+            },
+        )
 
     # -- supersede ------------------------------------------------------------
 
@@ -255,6 +437,13 @@ class MaintenancePlanner:
         that starts strictly later: that is the world changing, not a duplicate.
         The earlier record is superseded and keeps its content, so the history
         of what was true when stays intact.
+
+        ADR-075 amendment (D2) narrows that to records whose order in valid
+        time means something: never two records from the same source
+        document, and never a record without a stated valid time (a
+        deterministic-extractor assertion, or a derived record of unknown
+        lineage). Overlapping conflicts between such records stay visible
+        through reconciliation, which changes nothing.
         """
 
         groups: dict[tuple[str, str], list[MemoryRecord]] = {}
@@ -263,6 +452,10 @@ class MaintenancePlanner:
                 continue
             key = _assertion_key(record)
             if key is None or not _assertion_object(record):
+                continue
+            # D2(b): without a stated valid time there is no ordering to read
+            # "later" from, so the record neither retires nor is retired.
+            if not has_stated_valid_time(record):
                 continue
             groups.setdefault(key, []).append(record)
 
@@ -277,6 +470,10 @@ class MaintenancePlanner:
             latest = ordered[-1]
             for earlier in ordered[:-1]:
                 if _assertion_object(earlier) == _assertion_object(latest):
+                    continue
+                # D2(a): sentences of one document are parts of one account,
+                # not successive observations of a changing world.
+                if document_digests(earlier) & document_digests(latest):
                     continue
                 if earlier.temporal.valid_from >= latest.temporal.valid_from:
                     continue
@@ -502,12 +699,19 @@ class MaintenancePlanner:
         if MaintenanceOperation.DEDUPE in selected:
             absorb(self._plan_dedupe(eligible, tenant_id=tenant_id, namespace=namespace))
         if MaintenanceOperation.REFINE in selected:
+            # A set dedupe already refused on consent is not reported twice.
+            refused = frozenset(
+                frozenset(action.source_record_ids)
+                for action in planned
+                if action.details.get("outcome") == CONSENT_MISMATCH
+            )
             absorb(
                 self._plan_refine(
                     eligible,
                     tenant_id=tenant_id,
                     namespace=namespace,
                     consumed=consumed,
+                    refused=refused,
                 )
             )
         if MaintenanceOperation.SUPERSEDE in selected:
