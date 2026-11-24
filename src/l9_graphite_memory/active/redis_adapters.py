@@ -458,6 +458,18 @@ return #gone
     def _lease_ttl_seconds(lease: AgentLease) -> int:
         return max(1, int((lease.expires_at - lease.issued_at).total_seconds()))
 
+    def _presence_seconds(self, lease: AgentLease) -> int:
+        """Presence lifetime for this lease: never longer than the lease itself.
+
+        A presence that outlived its lease would keep a lapsed incarnation
+        listed, and with no stored lease nothing could remove it (unregister
+        deletes only on a matching lease). Bounding presence to the lease
+        expires it with the lease, crashed agents included (ADR-067 amendment,
+        2026-11-24). With the default TTLs (30/30) this is the presence TTL.
+        """
+
+        return min(self._pt, self._lease_ttl_seconds(lease))
+
     def _ctxver_ttl(self, lease: AgentLease) -> int:
         return max(self._lease_ttl_seconds(lease), self._pt, self._ct)
 
@@ -546,13 +558,14 @@ return #gone
         self, identity: AgentIdentity, lease: AgentLease, now: datetime
     ) -> AgentPresence:
         a, i = identity.agent_id, identity.instance_id
+        presence_seconds = self._presence_seconds(lease)
         draft = AgentPresence(
             identity=identity,
             status=AgentStatus.STARTING,
             deployment_id=self._d.deployment_id,
             started_at=now,
             heartbeat_at=now,
-            expires_at=now + timedelta(seconds=self._pt),
+            expires_at=now + timedelta(seconds=presence_seconds),
             presence_version=0,
         )
         # presence_version is documented as monotonic per instance, so the
@@ -579,7 +592,7 @@ return #gone
                 self._lease_value(lease, now),
                 str(self._lease_ttl_seconds(lease)),
                 "," + rest[1:],
-                str(self._pt),
+                str(presence_seconds),
                 self._member(a, i),
                 repr(draft.expires_at.timestamp()),
             ],
@@ -647,7 +660,9 @@ return #gone
         return await self._update_presence(
             lease,
             lambda old, now: replace(
-                old, heartbeat_at=now, expires_at=now + timedelta(seconds=self._pt)
+                old,
+                heartbeat_at=now,
+                expires_at=now + timedelta(seconds=self._presence_seconds(lease)),
             ),
             renew=True,
         )
