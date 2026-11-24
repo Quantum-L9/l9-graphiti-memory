@@ -473,6 +473,7 @@ class RecordStore(Protocol):
 
     def complete_deletion(
         self,
+        capability: ServiceWriteCapability,
         record_id: UUID,
         receipt_id: UUID,
         *,
@@ -483,6 +484,10 @@ class RecordStore(Protocol):
 
         Appends the DELETED lifecycle event attributed to ``actor`` and marks
         the deletion receipt COMPLETE. Idempotent for an already-DELETED record.
+        A canonical mutation (it moves lifecycle state and appends to the
+        lifecycle ledger), so it carries the service-issued capability like
+        every other one (ADR-036 amendment 2026-11-24). The outbox worker
+        reaches it through ``MemoryService.complete_verified_deletion``.
         Must raise ``StoreError`` while any projection link for the record
         remains: a deletion is complete only once every durable provider copy
         is erased (ADR-084).

@@ -626,7 +626,7 @@ class InMemoryRecordStore:
                 for key in link_removals:
                     self.projection_links.pop(key, None)
                 for record_id, receipt_id in deletion_completions:
-                    self.complete_deletion(
+                    self._complete_deletion_locked(
                         record_id,
                         receipt_id,
                         completed_at=receipt.created_at,
@@ -760,12 +760,28 @@ class InMemoryRecordStore:
 
     def complete_deletion(
         self,
+        capability: ServiceWriteCapability,
         record_id: UUID,
         receipt_id: UUID,
         *,
         completed_at: datetime,
         actor: str = "memory.outbox-worker",
     ) -> None:
+        require_service_write_capability(capability)
+        self._complete_deletion_locked(
+            record_id, receipt_id, completed_at=completed_at, actor=actor
+        )
+
+    def _complete_deletion_locked(
+        self,
+        record_id: UUID,
+        receipt_id: UUID,
+        *,
+        completed_at: datetime,
+        actor: str,
+    ) -> None:
+        """The completion itself, for this adapter's own capability-checked callers."""
+
         with self._write_lock:
             record = self.records.get(record_id)
             receipt = self.deletion_receipts.get(receipt_id)

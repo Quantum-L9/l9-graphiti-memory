@@ -83,6 +83,10 @@ _GUARDED_STORE_METHODS = {
     "commit_legacy_projection_release",
     # Appends a graph cutover receipt that gates legacy releases (ADR-093).
     "commit_graph_cutover",
+    # Moves DELETION_PENDING to DELETED and appends to the lifecycle ledger;
+    # the outbox worker reaches it only through
+    # MemoryService.complete_verified_deletion (ADR-036 amendment 2026-11-24).
+    "complete_deletion",
 }
 # Only these modules may reference the service write capability. Anything else
 # forwarding it would be minting proof-of-service for a bypass.
