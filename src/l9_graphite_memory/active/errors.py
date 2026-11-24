@@ -123,3 +123,15 @@ class ScopeAuthorizationError(ActiveMemoryError, PermissionError):
     Groups are an SDK-level authorization boundary inside one deployment
     (ADR-065 amendment, 2026-11-22, D1′), not a Redis-credential boundary.
     """
+
+
+class DeploymentMismatchError(ActiveMemoryError, ValueError):
+    """Raised when an event names a deployment other than the bound one."""
+
+
+class SubscriptionClosedError(ActiveMemoryUnavailableError):
+    """Raised inside a running subscription when its bus closes or goes down.
+
+    A subclass of `ActiveMemoryUnavailableError`, which the port already
+    requires a subscriber to treat as "resynchronize from the store".
+    """
