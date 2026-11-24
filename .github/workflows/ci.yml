@@ -243,12 +243,11 @@ jobs:
           # organization's locked interpreter.
           python-version: '3.12'
       - name: Sync the constellation group
-        # No --no-build here, unlike `validate`: the SDK is a git source
-        # distribution with no wheel, and --no-build refuses it outright with
-        # "can't be installed because it is marked as `--no-build` but has no
-        # binary distribution". uv.lock pins the exact commit behind the tag,
-        # so building it is not fetching arbitrary code.
-        run: uv sync --frozen --no-install-project --extra dev --group constellation
+        # --no-build refuses every source build. The Gate SDK is a git source
+        # pinned to a commit in uv.lock and has no wheel, so --no-binary-package
+        # builds that one package and no other. --no-build alone refuses it
+        # with "marked as `--no-build` but has no binary distribution".
+        run: uv sync --frozen --no-install-project --no-build --no-binary-package constellation-node-sdk --extra dev --group constellation
       - name: Prove the SDK is importable
         # The failure this job exists to catch is a SILENT skip. Import it
         # explicitly first so a missing or broken SDK fails a step that names

@@ -18,6 +18,7 @@ five backends open after the store was closed.
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 
 from tests.conftest import make_postgres_store, postgres_test_dsn
@@ -39,6 +40,23 @@ def _backends(application_name: str) -> int:
         return int(row[0]) if row else 0
     finally:
         connection.close()
+
+
+def _backends_after_close(application_name: str, *, deadline_s: float = 5.0) -> int:
+    """Backends left once the server has processed the closed connections.
+
+    ``connection.close()`` returns as soon as the client sends Terminate; the
+    server removes the backend from ``pg_stat_activity`` asynchronously. Poll
+    until it reads 0 or the wall-clock deadline passes, then return the last
+    count, so a connection close() really missed still fails the test.
+    """
+
+    deadline = time.monotonic() + deadline_s
+    count = _backends(application_name)
+    while count and time.monotonic() < deadline:
+        time.sleep(0.05)
+        count = _backends(application_name)
+    return count
 
 
 def test_close_releases_every_thread_connection() -> None:
@@ -71,14 +89,16 @@ def test_close_releases_every_thread_connection() -> None:
         # main thread holds one too.
         assert _backends(application_name) == _WORKERS + 1
         store.close()
-        assert _backends(application_name) == 0
+        leftover = _backends_after_close(application_name)
+        assert leftover == 0, f"{leftover} backend(s) still open 5s after close()"
         store.close()  # idempotent
         # A closed store reconnects on next use and initializes again.
         assert store.health()["healthy"] is False
         store.initialize()
         assert store.health()["healthy"] is True
         store.close()
-        assert _backends(application_name) == 0
+        leftover = _backends_after_close(application_name)
+        assert leftover == 0, f"{leftover} backend(s) still open 5s after close()"
     finally:
         release.set()
         for thread in threads:

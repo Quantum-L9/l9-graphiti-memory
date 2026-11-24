@@ -28,9 +28,10 @@ from l9_graphite_memory.ports import ProjectionEntityHit, ProjectionHit
 from l9_graphite_memory.projections.render import RenderedProjection
 from l9_graphite_memory.transport import MemoryTransport
 
-# Matches the legacy JSON payload (``"record_id": "<uuid>"``) and the compiled
-# rendering's ``record_id="<uuid>"`` line, so hits from either delivery resolve.
-_RECORD_ID_PATTERN = re.compile(r'"?record_id"?\s*[:=]\s*"([0-9a-fA-F-]{36})"')
+# Episode-body fields that hold the delivery itself: the legacy JSON payload or
+# the compiled rendering. A hit's record id is read from these only when the
+# whole body parses as that delivery, never from a substring (R-03).
+_EPISODE_BODY_FIELDS = ("content", "body")
 
 # The official Graphiti MCP server's add_memory success reply (v0.30.2,
 # mcp_server/src/graphiti_mcp_server.py:492-494):
@@ -438,6 +439,18 @@ class GraphitiProjection:
 
     @staticmethod
     def _extract_record_id(item: dict[str, Any]) -> UUID | None:
+        """The canonical record id an item is evidence for, from its own identity.
+
+        Identity comes, in order, from provider metadata (``record_id`` on the
+        item or its ``metadata``), from the canonical episode name
+        ``memory:<record_id>`` (ADR-091), or from the item's own episode body
+        when that body parses whole as the delivery this adapter wrote: the
+        legacy JSON payload or the compiled ``field=<json>`` rendering. A
+        record id that merely appears in free text (a fact, a summary, or
+        content quoting another record) names some other record, not this
+        item, and never creates a hit for it (R-03).
+        """
+
         metadata = item.get("metadata")
         containers: tuple[dict[str, Any], ...] = (
             item,
@@ -450,12 +463,19 @@ class GraphitiProjection:
                     return UUID(str(value))
                 except ValueError:
                     pass
-        for field in ("content", "body", "fact", "summary"):
-            text = item.get(field)
-            if isinstance(text, str):
-                match = _RECORD_ID_PATTERN.search(text)
-                if match:
-                    return UUID(match.group(1))
+        name = item.get("name")
+        labels = item.get("labels") or ()
+        # Entity names are extracted from content, so only a non-entity item
+        # (an episode) is identified by its canonical name.
+        if isinstance(name, str) and name.startswith("memory:") and "Entity" not in labels:
+            try:
+                return UUID(name.removeprefix("memory:"))
+            except ValueError:
+                pass
+        for field in _EPISODE_BODY_FIELDS:
+            record_id = _delivered_record_id(item.get(field))
+            if record_id is not None:
+                return record_id
         return None
 
     @staticmethod
@@ -491,19 +511,16 @@ class GraphitiProjection:
         if tool not in tools:
             raise ProjectionError(f"transport {self.transport.name} does not expose {tool}")
         hits: dict[UUID, ProjectionHit] = {}
-        per_namespace = max(1, limit // max(1, len(namespaces)))
-        for namespace in namespaces:
-            # Each authorized namespace maps to exactly one tenant-bound group;
-            # no request field can widen or replace it (ADR-085).
-            group_id = graph_group_id(tenant_id, namespace)
-            arguments: dict[str, Any] = {"query": query, limit_key: per_namespace}
-            if official_dialect:
-                arguments["group_ids"] = [group_id]
-            else:
-                arguments["group_id"] = group_id
+        groups = _namespace_groups(tenant_id, namespaces)
+        episode_records: dict[str, dict[str, UUID]] = {}
+        for call_groups, scope in _group_calls(groups, official_dialect=official_dialect):
+            arguments: dict[str, Any] = {"query": query, limit_key: max(1, limit), **scope}
             result = self.transport.call_tool(tool, arguments)
-            episode_records: dict[str, UUID] | None = None
             for rank, item in enumerate(self._result_items(result, strategy)):
+                group_id = _item_group(item, call_groups)
+                if group_id is None:
+                    continue
+                namespace = groups[group_id]
                 record_ids: list[UUID] = []
                 record_id = self._extract_record_id(item)
                 if record_id is not None:
@@ -511,12 +528,13 @@ class GraphitiProjection:
                 elif item.get("episodes") and "get_episodes" in tools:
                     # Graphiti facts cite provider episode uuids, not record
                     # ids; the episode name carries the mapping (ADR-091).
-                    if episode_records is None:
-                        episode_records = self._episode_records(group_id)
+                    if group_id not in episode_records:
+                        episode_records[group_id] = self._episode_records(group_id)
+                    mapping = episode_records[group_id]
                     record_ids.extend(
-                        episode_records[str(episode)]
+                        mapping[str(episode)]
                         for episode in item["episodes"]
-                        if str(episode) in episode_records
+                        if str(episode) in mapping
                     )
                 score = self._score(item, rank=rank)
                 for record_id in dict.fromkeys(record_ids):
@@ -585,16 +603,15 @@ class GraphitiProjection:
             raise ProjectionError(f"transport {self.transport.name} does not expose search_nodes")
         official_dialect = "search_memory_facts" in tools or "add_memory" in tools
         hits: dict[tuple[str, str], ProjectionEntityHit] = {}
-        per_namespace = max(1, limit // max(1, len(namespaces)))
-        for namespace in namespaces:
-            group_id = graph_group_id(tenant_id, namespace)
-            arguments: dict[str, Any] = {"query": query, "max_nodes": per_namespace}
-            arguments.update(
-                {"group_ids": [group_id]} if official_dialect else {"group_id": group_id}
-            )
+        groups = _namespace_groups(tenant_id, namespaces)
+        for call_groups, scope in _group_calls(groups, official_dialect=official_dialect):
+            arguments: dict[str, Any] = {"query": query, "max_nodes": max(1, limit), **scope}
             result = self.transport.call_tool("search_nodes", arguments)
             for rank, item in enumerate(self._result_items(result, "graph-search")):
-                _keep_best(hits, self._entity_hit(item, namespace, rank))
+                group_id = _item_group(item, call_groups)
+                if group_id is None:
+                    continue
+                _keep_best(hits, self._entity_hit(item, groups[group_id], rank))
         # Graphiti's node search carries no score; its order is the ranking.
         return sorted(hits.values(), key=lambda item: (-item.score, item.rank))[:limit]
 
@@ -655,3 +672,88 @@ def _keep_best(
     existing = hits.get(key)
     if existing is None or hit.score > existing.score:
         hits[key] = hit
+
+
+def _delivered_record_id(text: Any) -> UUID | None:
+    """Record id of a body that is, whole, a delivery this adapter wrote.
+
+    The legacy payload is one JSON object with a top-level ``record_id``. The
+    compiled rendering is one ``field=<canonical json>`` line per declared
+    field; canonical JSON escapes newlines, so no field value can forge a
+    line. Anything else is free text and identifies no record.
+    """
+
+    if not isinstance(text, str):
+        return None
+    body = text.strip()
+    if not body:
+        return None
+    value: Any = None
+    if body.startswith("{"):
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        value = payload.get("record_id")
+    else:
+        fields: dict[str, Any] = {}
+        for line in body.splitlines():
+            key, separator, raw = line.partition("=")
+            if not separator or not key:
+                return None
+            try:
+                fields[key] = json.loads(raw)
+            except ValueError:
+                return None
+        value = fields.get("record_id")
+    if not isinstance(value, str):
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def _namespace_groups(tenant_id: str, namespaces: tuple[str, ...]) -> dict[str, str]:
+    """Provider group -> namespace, one tenant-bound group per authorized namespace.
+
+    The groups are derived from the authorized namespaces alone; no request
+    field can widen or replace them (ADR-085).
+    """
+
+    return {graph_group_id(tenant_id, namespace): namespace for namespace in namespaces}
+
+
+def _group_calls(
+    groups: dict[str, str], *, official_dialect: bool
+) -> list[tuple[tuple[str, ...], dict[str, Any]]]:
+    """The provider calls that cover every authorized group with the whole budget.
+
+    The official Graphiti MCP dialect accepts a ``group_ids`` list, so every
+    group is searched in one call and the provider ranks across them under a
+    single global cap. A scalar ``group_id`` dialect needs one call per group;
+    each is given the whole budget and the merged hits are capped once, so
+    recall is not divided by the number of namespaces (R-02).
+    """
+
+    ordered = tuple(groups)
+    if official_dialect:
+        return [(ordered, {"group_ids": list(ordered)})] if ordered else []
+    return [((group_id,), {"group_id": group_id}) for group_id in ordered]
+
+
+def _item_group(item: dict[str, Any], call_groups: tuple[str, ...]) -> str | None:
+    """The authorized group a provider item belongs to, else ``None``.
+
+    An item reporting a group outside the call's authorized groups is
+    discarded outright. An item reporting none is attributable only when the
+    call covered exactly one group.
+    """
+
+    reported = item.get("group_id")
+    if reported is not None:
+        group_id = str(reported)
+        return group_id if group_id in call_groups else None
+    return call_groups[0] if len(call_groups) == 1 else None

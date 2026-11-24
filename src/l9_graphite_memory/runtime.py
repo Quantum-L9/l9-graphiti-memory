@@ -99,15 +99,35 @@ def _disabled_active_memory() -> ActiveMemoryBinding:
     return build_active_memory(MemorySettings())
 
 
+# Teardown tasks scheduled on a running loop. The loop holds tasks weakly, so
+# without this strong reference a pending teardown can be garbage-collected.
+_PENDING_TEARDOWNS: set[asyncio.Task[Any]] = set()
+
+
 def _run_sync(coroutine: Coroutine[Any, Any, Any]) -> None:
-    """Run adapter teardown from a synchronous close, inside or outside a loop."""
+    """Run adapter teardown from a synchronous close, inside or outside a loop.
+
+    Inside a running loop the teardown is scheduled as a task that is kept
+    strongly referenced until it completes; an exception it raises is logged.
+    """
 
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         asyncio.run(coroutine)
         return
-    loop.create_task(coroutine)
+    task = loop.create_task(coroutine)
+    _PENDING_TEARDOWNS.add(task)
+
+    def _finished(done: asyncio.Task[Any]) -> None:
+        _PENDING_TEARDOWNS.discard(done)
+        if done.cancelled():
+            return
+        error = done.exception()
+        if error is not None:
+            _log.error("adapter teardown failed", exc_info=error)
+
+    task.add_done_callback(_finished)
 
 
 @dataclass
@@ -150,21 +170,39 @@ class MemoryRuntime:
         # Only an active target is a retrievable projection. A shadow target
         # delivers but never feeds retrieval and never degrades health, so a
         # shadow-only projection must not read as a selected, healthy family.
-        projection_selected = bool(self.service.projections.active_targets())
+        active_targets = self.service.projections.active_targets()
+        projection_selected = bool(active_targets)
         projection_healthy = bool(health.projection.get("healthy", True))
         projection_detail = dict(health.projection)
         projection_detail["outbox_backlog"] = health.outbox_backlog
-        # A projection with an active target is a selected capability: its failure keeps
-        # the process from reporting ready, exactly as the health status
-        # ``partial`` already did for ``/readyz`` before families existed.
+        # Each active target carries its own ``required`` flag (manifest
+        # targets declare it; the legacy scalar target takes
+        # ``settings.projection_required``). Only a required target that is
+        # unproven keeps ``/readyz`` from reporting ready. An optional target
+        # that is down degrades the family (healthy=false, backlog in the
+        # detail) while events queue and search runs canonical-only (D3).
+        required_identities = sorted(
+            binding.identity for binding in active_targets if binding.required
+        )
+        verified = {
+            str(target.get("target_identity")): bool(target.get("verified"))
+            for target in health.projection.get("targets") or ()
+            if isinstance(target, dict)
+        }
+        unproven_required = [
+            identity for identity in required_identities if not verified.get(identity, False)
+        ]
+        projection_detail["required_targets"] = required_identities
+        projection_detail["unproven_required_targets"] = unproven_required
         families.append(
             _family(
                 "projection",
                 selected=projection_selected,
-                required=projection_selected,
+                required=bool(required_identities),
                 healthy=projection_selected and projection_healthy,
                 detail=projection_detail,
                 reasons=reasons,
+                ready=not unproven_required,
             )
         )
 

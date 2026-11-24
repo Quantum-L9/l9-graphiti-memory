@@ -1,0 +1,9 @@
+# Weekly bump pull requests for the GitHub Actions this repository pins by full
+# commit SHA (each `uses:` carries its version as a trailing comment, which
+# Dependabot keeps in step with the SHA it updates).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

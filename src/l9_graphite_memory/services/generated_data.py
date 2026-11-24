@@ -59,7 +59,7 @@ class GeneratedDataService:
             provenance=Provenance(
                 source="cursor-governance-generated-data",
                 source_id=candidate.candidate_id,
-                source_agent_id=candidate.provenance.source_agent_id or principal.agent_id,
+                source_agent_id=principal.agent_id,
                 tool="generated-data.ingest",
                 extraction_method="governed-candidate/v1",
             ),

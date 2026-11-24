@@ -144,7 +144,9 @@ def test_production_dispatch_maps_receipt_fields() -> None:
 
     assert stub.sent == [request.canonical_packet]
     assert receipt.accepted is True
-    assert receipt.packet_id == request.packet_id
+    # GATE-03: receipt evidence comes from Gate's response, not the request.
+    assert receipt.packet_id == str(response.header.packet_id)
+    assert receipt.dispatched_packet_id is None
     assert receipt.trace_id == "trace-rp-002"
     assert receipt.status == "accepted"
     assert receipt.authorization == "allow"

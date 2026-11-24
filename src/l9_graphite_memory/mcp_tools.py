@@ -853,14 +853,26 @@ def _evidence_from_args(
     return tuple(refs)
 
 
+#: Auth methods of a principal the stdio transport or the CLI serves locally.
+#: Only these may run ``memory.distill`` with no ingest root (ADR-048 amendment 2026-11-22).
+_LOCAL_DISTILL_AUTH_METHODS = frozenset(
+    {"local", "stdio-local", "stdio-human-door", "stdio-agent-assertion"}
+)
+
+
 class MCPToolApplication:
     """Convert tool payloads to typed requests and call MemoryService."""
 
     def __init__(
-        self, service: MemoryService, graph: GraphIntelligenceService | None = None
+        self,
+        service: MemoryService,
+        graph: GraphIntelligenceService | None = None,
+        *,
+        distill_ingest_root: Path | None = None,
     ) -> None:
         self.service = service
         self._graph = graph
+        self.distill_ingest_root = distill_ingest_root
 
     @property
     def graph(self) -> GraphIntelligenceService:
@@ -1133,9 +1145,26 @@ class MCPToolApplication:
     def _distill(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
         if not principal.is_admin:
             raise AuthorizationError("memory.distill requires administrator authority")
+        # D4, ADR-048 amendment 2026-11-22: the tool reads one configured folder, never any server
+        # path. Without a folder it serves only a local stdio principal, whose
+        # process already holds the filesystem; every other auth method is a
+        # remote caller and is refused rather than guessed local.
+        root = self.distill_ingest_root
+        requested = Path(str(args["path"])).expanduser()
+        if root is None:
+            if principal.auth_method not in _LOCAL_DISTILL_AUTH_METHODS:
+                raise AuthorizationError("memory.distill disabled: no ingest root configured")
+            source = requested.resolve()
+        else:
+            resolved_root = root.expanduser().resolve()
+            source = (requested if requested.is_absolute() else resolved_root / requested).resolve()
+            if not source.is_relative_to(resolved_root):
+                raise AuthorizationError(
+                    "memory.distill refused: path outside ingest root (resolved through symlinks)"
+                )
         return SourceDistiller(self.service).distill_path(
             principal,
-            Path(str(args["path"])),
+            source,
             namespace=str(args["namespace"]),
             repository=str(args["repository"]) if args.get("repository") else None,
             dry_run=bool(args.get("dry_run", False)),

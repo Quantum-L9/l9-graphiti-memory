@@ -532,3 +532,32 @@ Superseded for `5507d38` and later, in the preceding amendment:
 - "Auth-disabled loopback HTTP still serves the Tier-3 local principal": it
   now serves the signed agent door when that door is configured, refusing an
   administrator grant, and otherwise the Tier-3 local principal.
+
+## Amendment — human door is a local-stdio presence flag (2026-11-22)
+
+Operator decision D6 (campaign `layer3-memory-agent-interaction-repair-v1`,
+lane L3-MCP, MCP-06). Documentation only; no behaviour changes.
+
+`L9_MEMORY_HUMAN_DOOR_SECRET` is a **presence flag**, not a secret that is
+checked. When it is set and non-empty, the local stdio process serves the
+Tier 1 administrator principal (`_human_door_principal`,
+`src/l9_graphite_memory/server.py`). Its value is never compared with anything
+a caller sends, so it authenticates no caller: the trust boundary is whoever
+can start that stdio process with that environment, which is the same
+boundary as the local operator's shell.
+
+The HTTP transport never consults it. `_http_local_principal` (auth-disabled
+loopback HTTP) resolves the signed agent door or the Tier 3 local principal and
+never calls `_human_door_principal`; the signed-agent, bearer and OAuth modes
+derive the principal from request credentials only. The door is therefore
+unreachable over HTTP, as the earlier amendment already states for
+auth-disabled loopback.
+
+Text this supersedes: any wording in this ADR or its amendments that calls the
+variable a human door *secret* in the sense of a verified credential. The name
+of the variable is unchanged, so no deployment or consumer changes.
+
+Tests: `tests/regression/test_l3_mcp_06.py`.
+
+Rollback condition: none needed; a rollback would only restore inaccurate
+wording.
