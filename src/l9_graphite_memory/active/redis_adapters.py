@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
@@ -32,6 +33,7 @@ from l9_graphite_memory.active.errors import (
     ActiveMemoryUnavailableError,
     ContextVersionConflictError,
     LeaseExpiredError,
+    LeaseHeldError,
 )
 from l9_graphite_memory.active.models import (
     ActiveContext,
@@ -45,6 +47,7 @@ from l9_graphite_memory.active.models import (
     AgentScope,
     AgentStatus,
     AgentSubscription,
+    LeaseGrant,
 )
 
 Clock = Callable[[], datetime]
@@ -182,10 +185,123 @@ class RedisPage:
     next_cursor: str | None
 
 
-class RedisActiveStore:
-    """Redis ActiveStore using bounded keys, TTLs, indexes, and Lua CAS."""
+# Lua prelude shared by every lifecycle script. The lease value is JSON
+# {"lease_id", "expires_at" (ISO), "expires_epoch" (seconds)}; the script judges
+# expiry against ARGV "now" (the adapter's clock), never the key's TTL, so the
+# Redis adapter answers exactly as the in-memory reference adapter does.
+_LUA_LEASE = """
+local function lease_of(raw)
+  if not raw then return nil, nil end
+  local ok, d = pcall(cjson.decode, raw)
+  if ok and type(d) == 'table' then
+    return tostring(d.lease_id or ''), tonumber(d.expires_epoch)
+  end
+  return raw, nil
+end
+local function live(expires, now)
+  return expires == nil or expires > now
+end
+"""
 
-    _CAS = """local p=redis.call('GET',KEYS[1]); if not p then return {-2} end; local c=redis.call('GET',KEYS[2]); local v=0; if c then v=cjson.decode(c).version end; if ARGV[1]~='' and tonumber(ARGV[1])~=v then return {-1,v} end; local d=cjson.decode(ARGV[2]); d.version=v+1; local out=cjson.encode(d); redis.call('SET',KEYS[2],out,'EX',ARGV[3]); return {v+1,out}"""
+
+class RedisActiveStore:
+    """Redis ActiveStore using bounded keys, TTLs, indexes, and Lua CAS.
+
+    Every lifecycle operation (register, renew, unregister, put_context) is one
+    Lua script that verifies the lease id, its expiry and the record version
+    and performs every write in the same atomic step (ADR-067 amendment,
+    2026-11-22). No lease check happens outside the script that writes.
+    """
+
+    # KEYS: presence, lease, index.
+    # ARGV: lease_id, now, lease_value, lease_ttl, presence_tail, presence_ttl,
+    #       member, score.
+    # Returns {-3} for a live foreign lease, else {presence_version}.
+    _REGISTER = (
+        _LUA_LEASE
+        + """
+local held_id, held_exp = lease_of(redis.call('GET', KEYS[2]))
+local now = tonumber(ARGV[2])
+if held_id and held_id ~= ARGV[1] and live(held_exp, now) then return {-3} end
+local v = 1
+local prev = redis.call('GET', KEYS[1])
+if prev then
+  local ok, d = pcall(cjson.decode, prev)
+  if ok and type(d) == 'table' and tonumber(d.presence_version) then
+    v = tonumber(d.presence_version) + 1
+  end
+end
+redis.call('SET', KEYS[1], '{"presence_version":' .. v .. ARGV[5], 'EX', ARGV[6])
+redis.call('SET', KEYS[2], ARGV[3], 'EX', ARGV[4])
+redis.call('ZADD', KEYS[3], ARGV[8], ARGV[7])
+return {v}
+"""
+    )
+
+    # KEYS: presence, lease, index.
+    # ARGV: lease_id, now, lease_value, lease_ttl, expected_presence_version,
+    #       presence_json, presence_ttl, member, score.
+    # Returns {-2} lease missing/foreign/lapsed or presence gone, {-5} presence
+    # changed since it was read, else {1}.
+    _RENEW = (
+        _LUA_LEASE
+        + """
+local held_id, held_exp = lease_of(redis.call('GET', KEYS[2]))
+if not held_id or held_id ~= ARGV[1] or not live(held_exp, tonumber(ARGV[2])) then
+  return {-2}
+end
+local cur = redis.call('GET', KEYS[1])
+if not cur then return {-2} end
+local ok, d = pcall(cjson.decode, cur)
+if not ok or type(d) ~= 'table' or tonumber(d.presence_version) ~= tonumber(ARGV[5]) then
+  return {-5}
+end
+redis.call('SET', KEYS[2], ARGV[3], 'EX', ARGV[4])
+redis.call('SET', KEYS[1], ARGV[6], 'EX', ARGV[7])
+redis.call('ZADD', KEYS[3], ARGV[9], ARGV[8])
+return {1}
+"""
+    )
+
+    # KEYS: presence, context, lease, index.  ARGV: lease_id, member.
+    # Deletes only when the stored lease carries this lease id; idempotent.
+    _UNREGISTER = (
+        _LUA_LEASE
+        + """
+local held_id = lease_of(redis.call('GET', KEYS[3]))
+if not held_id or held_id ~= ARGV[1] then return 0 end
+redis.call('UNLINK', KEYS[1], KEYS[2], KEYS[3])
+redis.call('ZREM', KEYS[4], ARGV[2])
+return 1
+"""
+    )
+
+    # KEYS: presence, context, lease.
+    # ARGV: expected_version, context_json, context_ttl, lease_id, now.
+    # Returns {-2} lease missing/foreign/lapsed or presence gone, {-1, v} on a
+    # version conflict, else {v, context_json}.
+    _CAS = (
+        _LUA_LEASE
+        + """
+local held_id, held_exp = lease_of(redis.call('GET', KEYS[3]))
+if not held_id or held_id ~= ARGV[4] or not live(held_exp, tonumber(ARGV[5])) then
+  return {-2}
+end
+local p = redis.call('GET', KEYS[1])
+if not p then return {-2} end
+local c = redis.call('GET', KEYS[2])
+local v = 0
+if c then v = cjson.decode(c).version end
+if ARGV[1] ~= '' and tonumber(ARGV[1]) ~= v then return {-1, v} end
+local d = cjson.decode(ARGV[2])
+d.version = v + 1
+local out = cjson.encode(d)
+redis.call('SET', KEYS[2], out, 'EX', ARGV[3])
+return {v + 1, out}
+"""
+    )
+
+    _RENEW_ATTEMPTS = 5
 
     def __init__(
         self,
@@ -204,20 +320,38 @@ class RedisActiveStore:
         self._prefix = f"{key_prefix}:v1:{derive_deployment_hash(deployment)}"
         self._ct = context_ttl_seconds
         self._pt = presence_ttl_seconds
-        self._sha: str | None = None
+        self._shas: dict[str, str] = {}
         self._clock: Clock = clock or (lambda: datetime.now(timezone.utc))
 
+    def _agent_key(self, a: str, i: str, suffix: str) -> str:
+        """Build an instance key with injective, length-prefixed segments.
+
+        Identifiers may contain ':', so joining them with ':' let
+        ``("a:b", "c")`` and ``("a", "b:c")`` share a key. Each segment is
+        written as ``<len>:<value>``; the encoding is decodable left to right,
+        hence injective, and stays under the ACL pattern ``{prefix}:agent:*``
+        (ADR-068 amendment, 2026-11-22). The index key ``agent:index`` cannot
+        collide: an encoded key always continues ``agent:<digit>``.
+        """
+
+        return f"{self._prefix}:agent:{len(a)}:{a}:{len(i)}:{i}:{suffix}"
+
     def _presence_key(self, a: str, i: str) -> str:
-        return f"{self._prefix}:agent:{a}:{i}:presence"
+        return self._agent_key(a, i, "presence")
 
     def _context_key(self, a: str, i: str) -> str:
-        return f"{self._prefix}:agent:{a}:{i}:context"
+        return self._agent_key(a, i, "context")
 
     def _lease_key(self, a: str, i: str) -> str:
-        return f"{self._prefix}:agent:{a}:{i}:lease"
+        return self._agent_key(a, i, "lease")
 
     def _index_key(self) -> str:
         return f"{self._prefix}:agent:index"
+
+    @staticmethod
+    def _member(a: str, i: str) -> str:
+        # '|' is outside the identifier alphabet, so this join is injective.
+        return f"{a}|{i}"
 
     @staticmethod
     def _lease_ttl_seconds(lease: AgentLease) -> int:
@@ -227,44 +361,21 @@ class RedisActiveStore:
         """Serialise the lease as held: its id and the instant it lapses.
 
         The expiry is recorded explicitly rather than left to the key's TTL so
-        every read judges it against the adapter's own clock, exactly as the
-        in-memory reference adapter does. The TTL stays on the key as garbage
-        collection, not as the source of truth.
+        every check, inside the lifecycle scripts, judges it against the
+        adapter's own clock, exactly as the in-memory reference adapter does.
+        The TTL stays on the key as garbage collection, not as the source of
+        truth.
         """
 
         expires_at = now + timedelta(seconds=self._lease_ttl_seconds(lease))
         return json.dumps(
-            {"lease_id": lease.lease_id, "expires_at": expires_at.isoformat()},
+            {
+                "lease_id": lease.lease_id,
+                "expires_at": expires_at.isoformat(),
+                "expires_epoch": expires_at.timestamp(),
+            },
             separators=(",", ":"),
         )
-
-    @staticmethod
-    def _parse_lease(stored: str) -> tuple[str, datetime | None]:
-        try:
-            data = json.loads(stored)
-        except ValueError:
-            # A value written before the expiry was recorded alongside the id.
-            return stored, None
-        if not isinstance(data, dict):
-            return stored, None
-        expires_raw = data.get("expires_at")
-        return str(data.get("lease_id", "")), _dt(expires_raw) if expires_raw else None
-
-    async def _require_lease(self, lease: AgentLease) -> None:
-        """Refuse a lease Redis does not hold, holds for a different id, or that lapsed.
-
-        A session that stops heartbeating loses its lease on its own interval
-        even while its presence key is still alive, and a caller who knows
-        only the agent and instance ids cannot act on the registration without
-        the issued lease id.
-        """
-
-        stored = await self._call(self._r.get, self._lease_key(lease.agent_id, lease.instance_id))
-        if not stored:
-            raise LeaseExpiredError(lease.agent_id, lease.instance_id)
-        lease_id, expires_at = self._parse_lease(stored)
-        if lease_id != lease.lease_id or (expires_at is not None and expires_at <= self._clock()):
-            raise LeaseExpiredError(lease.agent_id, lease.instance_id)
 
     async def _call(self, method: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         try:
@@ -275,94 +386,147 @@ class RedisActiveStore:
                 raise ActiveMemoryUnavailableError(str(exc)) from exc
             raise
 
-    async def register(self, identity: AgentIdentity, lease: AgentLease) -> AgentPresence:
+    async def _eval(self, script: str, keys: list[str], args: list[str]) -> Any:
+        """Run a lifecycle script by SHA, loading it once and again on NOSCRIPT.
+
+        The ACL grants EVALSHA and SCRIPT LOAD, never EVAL
+        (``resources/active_memory_redis_capabilities.yaml``).
+        """
+
+        sha = self._shas.get(script)
+        if sha is None:
+            sha = await self._call(self._r.script_load, script)
+            self._shas[script] = sha
+        try:
+            return await self._r.evalsha(sha, len(keys), *keys, *args)
+        except Exception as exc:
+            _, no_script_error_cls, redis_error_cls = _redis_modules()
+            if isinstance(exc, no_script_error_cls):
+                sha = await self._call(self._r.script_load, script)
+                self._shas[script] = sha
+                return await self._call(self._r.evalsha, sha, len(keys), *keys, *args)
+            if isinstance(exc, redis_error_cls):
+                raise ActiveMemoryUnavailableError(str(exc)) from exc
+            raise
+
+    async def register_lease(
+        self,
+        identity: AgentIdentity,
+        *,
+        lease_ttl_seconds: int,
+        heartbeat_interval_seconds: int,
+    ) -> LeaseGrant:
         now = self._clock()
-        # presence_version is documented as monotonic per instance, so a
-        # re-registration of the same instance continues from the version it
-        # left rather than restarting at 1 and reading as older than before.
-        previous = await self._call(
-            self._r.get, self._presence_key(identity.agent_id, identity.instance_id)
+        lease = AgentLease(
+            lease_id=uuid.uuid4().hex,
+            agent_id=identity.agent_id,
+            instance_id=identity.instance_id,
+            issued_at=now,
+            expires_at=now + timedelta(seconds=lease_ttl_seconds),
+            heartbeat_interval_seconds=heartbeat_interval_seconds,
         )
-        version = _presence(json.loads(previous)).presence_version + 1 if previous else 1
-        presence = AgentPresence(
+        presence = await self._register_at(identity, lease, now)
+        return LeaseGrant(presence=presence, lease=lease)
+
+    async def register(self, identity: AgentIdentity, lease: AgentLease) -> AgentPresence:
+        return await self._register_at(identity, lease, self._clock())
+
+    async def _register_at(
+        self, identity: AgentIdentity, lease: AgentLease, now: datetime
+    ) -> AgentPresence:
+        a, i = identity.agent_id, identity.instance_id
+        draft = AgentPresence(
             identity=identity,
             status=AgentStatus.STARTING,
             deployment_id=self._d.deployment_id,
             started_at=now,
             heartbeat_at=now,
             expires_at=now + timedelta(seconds=self._pt),
-            presence_version=version,
+            presence_version=0,
         )
-        await self._call(
-            self._r.set,
-            self._presence_key(identity.agent_id, identity.instance_id),
-            _dump(presence),
-            ex=self._pt,
+        # presence_version is documented as monotonic per instance, so the
+        # script continues from the stored version rather than restarting at
+        # 1. It splices the number in front of the rest of the record instead
+        # of decoding and re-encoding it: cjson would turn empty arrays into
+        # objects and round floats in the identity metadata.
+        body = asdict(draft)
+        body.pop("presence_version")
+        rest = json.dumps(body, default=_default, separators=(",", ":"), sort_keys=True)
+        result = await self._eval(
+            self._REGISTER,
+            [self._presence_key(a, i), self._lease_key(a, i), self._index_key()],
+            [
+                lease.lease_id,
+                repr(now.timestamp()),
+                self._lease_value(lease, now),
+                str(self._lease_ttl_seconds(lease)),
+                "," + rest[1:],
+                str(self._pt),
+                self._member(a, i),
+                repr(draft.expires_at.timestamp()),
+            ],
         )
-        # The lease is its own key on its own interval, matching the in-memory
-        # reference adapter: renewal extends it, silence lets it lapse.
-        await self._call(
-            self._r.set,
-            self._lease_key(identity.agent_id, identity.instance_id),
-            self._lease_value(lease, now),
-            ex=self._lease_ttl_seconds(lease),
-        )
-        await self._call(
-            self._r.zadd,
-            self._index_key(),
-            {f"{identity.agent_id}|{identity.instance_id}": presence.expires_at.timestamp()},
-        )
-        return presence
+        if int(result[0]) == -3:
+            raise LeaseHeldError(a, i)
+        return replace(draft, presence_version=int(result[0]))
 
     async def renew(self, lease: AgentLease) -> AgentPresence:
-        await self._require_lease(lease)
-        now = self._clock()
-        raw = await self._call(self._r.get, self._presence_key(lease.agent_id, lease.instance_id))
-        if not raw:
-            raise LeaseExpiredError(lease.agent_id, lease.instance_id)
-        old = _presence(json.loads(raw))
-        if old.is_expired(now):
-            raise LeaseExpiredError(lease.agent_id, lease.instance_id)
-        await self._call(
-            self._r.set,
-            self._lease_key(lease.agent_id, lease.instance_id),
-            self._lease_value(lease, now),
-            ex=self._lease_ttl_seconds(lease),
+        a, i = lease.agent_id, lease.instance_id
+        for _ in range(self._RENEW_ATTEMPTS):
+            now = self._clock()
+            raw = await self._call(self._r.get, self._presence_key(a, i))
+            if not raw:
+                raise LeaseExpiredError(a, i)
+            old = _presence(json.loads(raw))
+            if old.is_expired(now):
+                raise LeaseExpiredError(a, i)
+            presence = replace(
+                old,
+                heartbeat_at=now,
+                expires_at=now + timedelta(seconds=self._pt),
+                presence_version=old.presence_version + 1,
+            )
+            result = await self._eval(
+                self._RENEW,
+                [self._presence_key(a, i), self._lease_key(a, i), self._index_key()],
+                [
+                    lease.lease_id,
+                    repr(now.timestamp()),
+                    self._lease_value(lease, now),
+                    str(self._lease_ttl_seconds(lease)),
+                    str(old.presence_version),
+                    _dump(presence),
+                    str(self._pt),
+                    self._member(a, i),
+                    repr(presence.expires_at.timestamp()),
+                ],
+            )
+            code = int(result[0])
+            if code == -2:
+                raise LeaseExpiredError(a, i)
+            if code == 1:
+                return presence
+            # -5: the presence record moved between the read and the script
+            # (a concurrent heartbeat of the same holder). Re-read and retry.
+        raise ActiveMemoryUnavailableError(
+            f"renew for agent_id={a!r} instance_id={i!r} lost {self._RENEW_ATTEMPTS} "
+            "consecutive races on its presence record"
         )
-        presence = AgentPresence(
-            identity=old.identity,
-            status=old.status,
-            deployment_id=old.deployment_id,
-            started_at=old.started_at,
-            heartbeat_at=now,
-            expires_at=now + timedelta(seconds=self._pt),
-            presence_version=old.presence_version + 1,
-        )
-        await self._call(
-            self._r.set,
-            self._presence_key(lease.agent_id, lease.instance_id),
-            _dump(presence),
-            ex=self._pt,
-        )
-        await self._call(
-            self._r.zadd,
-            self._index_key(),
-            {f"{lease.agent_id}|{lease.instance_id}": presence.expires_at.timestamp()},
-        )
-        return presence
 
     async def unregister(self, lease: AgentLease) -> None:
-        stored = await self._call(self._r.get, self._lease_key(lease.agent_id, lease.instance_id))
-        if stored and self._parse_lease(stored)[0] != lease.lease_id:
-            # Idempotent for the holder, inert for anyone else.
-            return
-        await self._call(
-            self._r.unlink,
-            self._presence_key(lease.agent_id, lease.instance_id),
-            self._context_key(lease.agent_id, lease.instance_id),
-            self._lease_key(lease.agent_id, lease.instance_id),
+        a, i = lease.agent_id, lease.instance_id
+        # Idempotent for the holder, inert for anyone else, and a no-op when
+        # no lease is stored: without one there is no proof of ownership.
+        await self._eval(
+            self._UNREGISTER,
+            [
+                self._presence_key(a, i),
+                self._context_key(a, i),
+                self._lease_key(a, i),
+                self._index_key(),
+            ],
+            [lease.lease_id, self._member(a, i)],
         )
-        await self._call(self._r.zrem, self._index_key(), f"{lease.agent_id}|{lease.instance_id}")
 
     async def put_context(
         self,
@@ -370,7 +534,6 @@ class RedisActiveStore:
         expected_version: int | None,
         draft: ActiveContextDraft,
     ) -> ActiveContext:
-        await self._require_lease(lease)
         presence = await self.get_presence(lease.agent_id, lease.instance_id)
         if presence is None:
             raise LeaseExpiredError(lease.agent_id, lease.instance_id)
@@ -392,28 +555,21 @@ class RedisActiveStore:
             "expires_at": (now + timedelta(seconds=self._ct)).isoformat(),
             "schema_version": 1,
         }
-        keys = [
-            self._presence_key(lease.agent_id, lease.instance_id),
-            self._context_key(lease.agent_id, lease.instance_id),
-        ]
-        args = [
-            "" if expected_version is None else str(expected_version),
-            json.dumps(data, separators=(",", ":")),
-            str(self._ct),
-        ]
-        if not self._sha:
-            self._sha = await self._call(self._r.script_load, self._CAS)
-        try:
-            result = await self._r.evalsha(self._sha, len(keys), *keys, *args)
-        except Exception as exc:
-            _, no_script_error_cls, redis_error_cls = _redis_modules()
-            if isinstance(exc, no_script_error_cls):
-                self._sha = await self._call(self._r.script_load, self._CAS)
-                result = await self._call(self._r.evalsha, self._sha, len(keys), *keys, *args)
-            elif isinstance(exc, redis_error_cls):
-                raise ActiveMemoryUnavailableError(str(exc)) from exc
-            else:
-                raise
+        result = await self._eval(
+            self._CAS,
+            [
+                self._presence_key(lease.agent_id, lease.instance_id),
+                self._context_key(lease.agent_id, lease.instance_id),
+                self._lease_key(lease.agent_id, lease.instance_id),
+            ],
+            [
+                "" if expected_version is None else str(expected_version),
+                json.dumps(data, separators=(",", ":")),
+                str(self._ct),
+                lease.lease_id,
+                repr(now.timestamp()),
+            ],
+        )
         if int(result[0]) == -2:
             raise LeaseExpiredError(lease.agent_id, lease.instance_id)
         if int(result[0]) == -1:

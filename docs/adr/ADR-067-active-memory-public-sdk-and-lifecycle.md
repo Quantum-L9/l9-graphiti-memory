@@ -171,3 +171,66 @@ every consumer that has adopted the public SDK surface.
 ## Supersedes / Superseded By
 
 Supersedes no prior ADR. Not superseded.
+
+## Amendment — store-minted leases and atomic lifecycle operations (2026-11-22)
+
+**Decision date:** 2026-11-22 (campaign layer3-memory-agent-interaction-repair-v1,
+lane L3-ADP, WIs ADP-01, ADP-02, ADP-05; operator decision D2).
+
+### The gap
+
+`ActiveStore.register()` stored whatever `AgentLease` the caller passed and
+overwrote any lease already held for the same `(agent_id, instance_id)`, so
+anyone who knew an instance's ids could take over its live registration. In
+the Redis adapter the lease check of `renew()` and `put_context()` ran as a
+separate round trip before the writes, and register, renew and unregister were
+three to five independent commands: an unregister landing between renew's
+check and its writes was undone (the agent was resurrected), and a context
+write could land under a lease that no longer held the instance. `unregister()`
+with no stored lease still deleted presence and context.
+
+### Decision
+
+1. **The store mints and verifies leases (D2).** A new port operation,
+   `ActiveStore.register_lease(identity, *, lease_ttl_seconds,
+   heartbeat_interval_seconds) -> LeaseGrant`, generates the `lease_id` and
+   stamps `issued_at`/`expires_at` from the store's clock, and returns the
+   presence and the minted lease together.
+2. **Registration never overwrites a live foreign lease.** Both
+   `register_lease()` and `register()` raise the new typed
+   `LeaseHeldError(ActiveMemoryError)` while a different, unexpired lease
+   holds the instance. A lapsed lease may be replaced; re-registering under the
+   lease id already held is allowed.
+3. **Compatibility path.** `register(identity, lease)` keeps its signature and
+   return type and accepts a caller-proposed lease id under rule 2, so the
+   current `ActiveAgentSession` keeps working unchanged until the session lane
+   (SES-01) switches to `register_lease()`. New callers use `register_lease()`.
+4. **One atomic step per lifecycle operation.** In the Redis adapter, register,
+   renew, unregister and put_context are each one Lua script that verifies the
+   lease id, its expiry (judged against the adapter's clock, passed in) and the
+   record version inside the script, and performs every write in that same
+   step. The in-memory reference adapter already serializes them under its
+   lock.
+5. **Unregister proves ownership.** It removes presence and context only when
+   the stored lease carries the caller's `lease_id`; with no stored lease, or a
+   different one, it is a no-op. It stays idempotent and never raises for a
+   missing or lapsed lease.
+
+### Consequences
+
+`NullActiveStore.register_lease()` raises `ActiveMemoryUnavailableError`, as
+its other lifecycle operations do. No MCP tool, CLI, hook or HTTP surface
+changes. The scripts use only EVALSHA and SCRIPT LOAD and commands the
+ADR-068 manifest already grants.
+
+### Validation
+
+`tests/conformance/active/test_l3_adp_01.py`, `test_l3_adp_02.py` and
+`test_l3_adp_05.py`, on the in-memory and Redis adapters, red on 16491ab and
+green with this amendment.
+
+### Rollback condition
+
+Revert if a consumer is found that relies on `register()` replacing a live
+lease held under a different id; that consumer is then performing the takeover
+this amendment closes, and the fix is on its side.

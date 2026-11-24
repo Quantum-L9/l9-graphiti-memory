@@ -119,13 +119,17 @@ grep -q "works against the pinned stateless canonical HTTP server" "$ROOT/repos/
 grep -q "group.length < 2" "$ROOT/repos/SEO-Bot/files/src/services/memory.ts"
 grep -q "supportingRecordIds: support.map" "$ROOT/repos/SEO-Bot/files/src/services/memory.ts"
 grep -q "client.hydrate" "$ROOT/repos/LLM-Router/files/src/memory.ts"
+if find "$ROOT" -name 'package.json' -print -quit | grep -q .; then
+  echo 'ERROR: pack carries package.json; store dependency manifests as package.overlay.json' >&2
+  exit 1
+fi
 python3 - "$ROOT" <<'PY'
 import json, pathlib, sys
 root=pathlib.Path(sys.argv[1])
 expected='^2.0.0'
-client=json.loads((root/'repos/l9-graphiti-memory/files/clients/typescript/package.json').read_text())
+client=json.loads((root/'repos/l9-graphiti-memory/files/clients/typescript/package.overlay.json').read_text())
 if client['version'] != '2.0.0': raise SystemExit('client package version must be 2.0.0')
-for rel in ['repos/LLM-Router/files/package.json','repos/Website-Bot/files/package.json','repos/SEO-Bot/files/package.json']:
+for rel in ['repos/LLM-Router/files/package.overlay.json','repos/Website-Bot/files/package.overlay.json','repos/SEO-Bot/files/package.overlay.json']:
     data=json.loads((root/rel).read_text())
     got=data.get('dependencies',{}).get('@quantum-l9/graphiti-memory-client')
     if got != expected: raise SystemExit(f'{rel}: graphiti client dependency {got!r} != {expected!r}')
