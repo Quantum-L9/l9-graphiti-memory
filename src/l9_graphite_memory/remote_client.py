@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, TypeVar
 from urllib.parse import urlsplit, urlunsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ValidationError
 
@@ -145,6 +145,11 @@ class RemoteFailureKind(str, Enum):
     INVALID_REQUEST = "invalid_request"
     TOOL_FAILURE = "tool_failure"
     UNSUPPORTED_REMOTELY = "unsupported_remotely"
+    #: A write was sent and then timed out, or the server answered 5xx: it may
+    #: or may not have been admitted. Retry with the same ``idempotency_key``
+    #: (carried on the error), which collapses onto the first record if one
+    #: exists.
+    OUTCOME_UNKNOWN = "outcome_unknown"
 
 
 #: The exception type a local runtime raises for the same outcome, so a
@@ -162,6 +167,24 @@ _PARITY_TYPES: dict[RemoteFailureKind, str] = {
     RemoteFailureKind.INVALID_REQUEST: "ValueError",
     RemoteFailureKind.TOOL_FAILURE: "RemoteToolError",
     RemoteFailureKind.UNSUPPORTED_REMOTELY: "RemoteOperationUnsupported",
+    RemoteFailureKind.OUTCOME_UNKNOWN: "RemoteOutcomeUnknown",
+}
+
+#: Operations that write and whose tool accepts an ``idempotency_key``. A call
+#: without one is given a client-generated key before it is sent, so an
+#: :attr:`RemoteFailureKind.OUTCOME_UNKNOWN` failure can be retried safely. The
+#: server mints a fresh operation identity for a keyless write anyway
+#: (ADR-071), so a generated key changes no admission outcome.
+REMOTE_WRITE_OPERATIONS: frozenset[str] = frozenset(
+    {"write_agent", "write_governed", "ingest", "close"}
+)
+
+#: Legacy JSON-RPC codes of the failures a server now reports as ``isError``
+#: tool results (D4), so the error a caller receives carries the same
+#: ``rpc_code`` it carried when they were JSON-RPC errors.
+_IS_ERROR_FAILURES: dict[str, tuple[RemoteFailureKind, int]] = {
+    "invalid_request": (RemoteFailureKind.INVALID_REQUEST, -32602),
+    "tool_failure": (RemoteFailureKind.TOOL_FAILURE, -32010),
 }
 
 
@@ -181,12 +204,16 @@ class RemoteMemoryError(L9MemoryError):
         http_status: int | None = None,
         rpc_code: int | None = None,
         remote_type: str | None = None,
+        idempotency_key: str | None = None,
     ) -> None:
         super().__init__(message)
         self.kind = kind
         self.http_status = http_status
         self.rpc_code = rpc_code
         self.remote_type = remote_type
+        #: The key the write was sent under, set on an ``OUTCOME_UNKNOWN``
+        #: failure so the caller can retry the same operation.
+        self.idempotency_key = idempotency_key
 
     @property
     def error_type(self) -> str:
@@ -195,16 +222,19 @@ class RemoteMemoryError(L9MemoryError):
         return _PARITY_TYPES[self.kind]
 
     def as_dict(self) -> dict[str, Any]:
-        return {
-            "error": self.error_type,
-            "message": str(self),
-            "remote": {
-                "failure_kind": self.kind.value,
-                "http_status": self.http_status,
-                "rpc_code": self.rpc_code,
-                "remote_type": self.remote_type,
-            },
+        remote: dict[str, Any] = {
+            "failure_kind": self.kind.value,
+            "http_status": self.http_status,
+            "rpc_code": self.rpc_code,
+            "remote_type": self.remote_type,
         }
+        if self.idempotency_key is not None:
+            remote["idempotency_key"] = self.idempotency_key
+        return {"error": self.error_type, "message": str(self), "remote": remote}
+
+
+class _SentTimeout(RemoteMemoryError):
+    """A ``TIMEOUT`` after the request was sent; a write's outcome is unknown."""
 
 
 def _configuration(message: str) -> RemoteMemoryError:
@@ -298,7 +328,34 @@ class AgentCredentials:
         }
 
 
-CredentialSource = AgentCredentials | Callable[[], AgentCredentials]
+@dataclass(frozen=True)
+class BearerTokenCredentials:
+    """An OAuth access token, read from a provider on every request (ADR-100).
+
+    Since ADR-100 OAuth is the only hosted door, so a consumer of a hosted
+    server holds an access token rather than a signed agent assertion.
+    ``token_provider`` returns the current access token; it is called once
+    per request and owns acquisition and refresh, which this client never
+    performs. No identity assertion is sent: the server derives the principal
+    from the verified token. ``repr`` omits the provider.
+    """
+
+    token_provider: Callable[[], str] = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if not callable(self.token_provider):
+            raise _configuration("token_provider must be a callable returning an access token")
+
+    def headers(self, *, now: float) -> dict[str, str]:
+        # A provider failure propagates as raised: acquiring the token is the
+        # provider's contract, not this client's.
+        token = self.token_provider()
+        if not isinstance(token, str):
+            raise _configuration("token_provider must return the access token as a string")
+        return {"Authorization": f"Bearer {_header_safe(token.strip(), 'access token')}"}
+
+
+CredentialSource = AgentCredentials | BearerTokenCredentials | Callable[[], AgentCredentials]
 
 
 def _is_loopback(host: str) -> bool:
@@ -417,12 +474,19 @@ class RemoteMemoryClient:
 
     # -- transport ---------------------------------------------------------
 
-    def _current_credentials(self) -> AgentCredentials:
+    def _current_credentials(self) -> AgentCredentials | BearerTokenCredentials:
         source = self._credentials
+        if isinstance(source, BearerTokenCredentials):
+            return source
         credentials = source() if callable(source) else source
         if not isinstance(credentials, AgentCredentials):
             raise _configuration("credential provider must return AgentCredentials")
         return credentials
+
+    def _refreshes_credentials(self) -> bool:
+        """Whether a second attempt can carry different credentials."""
+
+        return callable(self._credentials) or isinstance(self._credentials, BearerTokenCredentials)
 
     def _send(self, message: dict[str, Any]) -> tuple[int, str, bytes]:
         credentials = self._current_credentials()
@@ -451,7 +515,10 @@ class RemoteMemoryClient:
                 exc.close()
             raise self._http_refusal(exc.code, payload) from None
         except TimeoutError:
-            raise RemoteMemoryError(
+            # urllib wraps a failure to connect or to send the request in
+            # URLError; a bare timeout is raised while awaiting or reading the
+            # response, so the request was sent.
+            raise _SentTimeout(
                 RemoteFailureKind.TIMEOUT,
                 f"remote memory server did not answer within {self._timeout:g}s",
             ) from None
@@ -510,7 +577,7 @@ class RemoteMemoryClient:
             # A provider may have minted fresh credentials since this request
             # was built; an authentication refusal means nothing was served,
             # so one retry with the new evidence is safe.
-            if exc.kind is RemoteFailureKind.AUTHENTICATION and callable(self._credentials):
+            if exc.kind is RemoteFailureKind.AUTHENTICATION and self._refreshes_credentials():
                 return self._send(message)
             raise
 
@@ -670,10 +737,7 @@ class RemoteMemoryClient:
     def _tool_payload(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         result = self._request("tools/call", {"name": tool_name, "arguments": arguments})
         if isinstance(result, dict) and result.get("isError") is True:
-            raise RemoteMemoryError(
-                RemoteFailureKind.TOOL_FAILURE,
-                f"{tool_name} reported isError",
-            )
+            raise self._is_error_failure(tool_name, result)
         try:
             content = result["content"]
             text = next(
@@ -687,6 +751,47 @@ class RemoteMemoryClient:
                 RemoteFailureKind.PROTOCOL,
                 f"{tool_name} returned no JSON text content",
             ) from None
+
+    @staticmethod
+    def _is_error_failure(tool_name: str, result: dict[str, Any]) -> RemoteMemoryError:
+        """The error a tool's ``isError`` result stands for (D4).
+
+        A server reports an input-value or domain failure of the tool as a
+        result whose text item is ``{"error", "message", "failure"}``. It maps
+        to the same failure kind, ``error_type`` and ``rpc_code`` the JSON-RPC
+        error it replaced produced (-32602 → ``INVALID_REQUEST``, -32010 →
+        ``TOOL_FAILURE`` with the server's type), so a caller sees no
+        difference. Any other ``isError`` result is a tool failure.
+        """
+
+        content = result.get("content")
+        texts = (
+            [item.get("text") for item in content if isinstance(item, dict)]
+            if isinstance(content, list)
+            else []
+        )
+        for text in texts:
+            if not isinstance(text, str):
+                continue
+            try:
+                body = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(body, dict):
+                continue
+            mapped = _IS_ERROR_FAILURES.get(str(body.get("failure")))
+            if mapped is None or not isinstance(body.get("message"), str):
+                continue
+            kind, code = mapped
+            remote_type = str(body["error"]) if body.get("error") else None
+            return RemoteMemoryError(
+                kind,
+                body["message"],
+                rpc_code=code,
+                # -32602 carried no type; INVALID_REQUEST reports ValueError.
+                remote_type=None if kind is RemoteFailureKind.INVALID_REQUEST else remote_type,
+            )
+        return RemoteMemoryError(RemoteFailureKind.TOOL_FAILURE, f"{tool_name} reported isError")
 
     @staticmethod
     def _typed(model: type[_Model], payload: Any) -> _Model:
@@ -713,7 +818,26 @@ class RemoteMemoryClient:
                 f"{operation!r} is not a remote control-plane operation",
             )
         self.connect()
-        return self._tool_payload(tool_name, arguments)
+        if operation not in REMOTE_WRITE_OPERATIONS:
+            return self._tool_payload(tool_name, arguments)
+        key = arguments.get("idempotency_key")
+        if not key:
+            key = f"remote-client:{uuid4()}"
+            arguments = {**arguments, "idempotency_key": key}
+        try:
+            return self._tool_payload(tool_name, arguments)
+        except RemoteMemoryError as exc:
+            sent_timeout = isinstance(exc, _SentTimeout)
+            server_error = exc.http_status is not None and exc.http_status >= 500
+            if not (sent_timeout or server_error):
+                raise
+            raise RemoteMemoryError(
+                RemoteFailureKind.OUTCOME_UNKNOWN,
+                f"{tool_name} was sent but its outcome is unknown ({exc}); retry with "
+                f"idempotency_key={key!r}",
+                http_status=exc.http_status,
+                idempotency_key=str(key),
+            ) from None
 
     # -- typed lifecycle operations ---------------------------------------
 
@@ -829,7 +953,9 @@ __all__ = [
     "REMOTE_OPERATION_TOOLS",
     "REMOTE_TIMEOUT_ENV",
     "REMOTE_URL_ENV",
+    "REMOTE_WRITE_OPERATIONS",
     "AgentCredentials",
+    "BearerTokenCredentials",
     "RemoteFailureKind",
     "RemoteMemoryClient",
     "RemoteMemoryError",
