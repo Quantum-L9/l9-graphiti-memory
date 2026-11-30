@@ -354,4 +354,3 @@ interchangeable without code change.
 - Contract impact: none; qualification configuration only.
 - Rollback: set the repository variables back to the previous values; no code
   change.
-
