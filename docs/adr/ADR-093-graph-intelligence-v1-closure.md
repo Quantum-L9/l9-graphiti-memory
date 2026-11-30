@@ -326,3 +326,32 @@ it (`400 unsupported_value`; it accepts `none`, `low`, `medium`, `high`,
 default (`L9_QUAL_REASONING_EFFORT`, a repository variable in the workflow),
 which is what `gpt-5.5` already received. The logprobs risk recorded above is
 still open until a run reaches the reranker.
+
+## Amendment 2026-11-30: the model stack is a port; DeepSeek by default
+
+Operator decision (2026-11-30): DeepSeek replaces OpenAI where deep reasoning
+is needed and its flash model where it is not, and models must be
+interchangeable without code change.
+
+- The qualification harness (`tests/qualification/graphiti_harness.py`) names
+  no provider, model, endpoint or credential. Three roles (LLM, embedder,
+  reranker) are each bound from environment / repository variables, and the
+  LLM wire protocol picks the graphiti-core client class as data (`responses`
+  → `OpenAIClient`, `chat_completions` → `OpenAIGenericClient`). The
+  `L9_QUAL_MODEL_ROUTE` table is removed. A missing value fails the run.
+- Workflow defaults: LLM `https://api.deepseek.com`, `responses`,
+  `deepseek-v4-pro` (deep), `deepseek-flash` (small), `DEEPSEEK_API_KEY`.
+  The embedder stays on the manifest's `text-embedding-3-large` / 3072 over
+  OpenAI, since DeepSeek documents no embeddings API. The reranker stays on
+  `gpt-5.6-luna` over OpenAI (see QUALIFICATION.md "Reranker role").
+- "Flash for memory maintenance": the memory service (`src/**`) makes no
+  model call, so maintenance has no call site to move. Flash fills the small
+  role of the qualified Graphiti stack.
+- Supersedes the 2026-11-30 reasoning-effort default: `L9_QUAL_REASONING_EFFORT`
+  is now unset by default (not sent). graphiti-core 0.30.2 sends an effort only
+  to model ids starting `gpt-5`, `o1` or `o3`, so DeepSeek runs its documented
+  default (thinking on, effort `high`).
+- Contract impact: none; qualification configuration only.
+- Rollback: set the repository variables back to the previous values; no code
+  change.
+

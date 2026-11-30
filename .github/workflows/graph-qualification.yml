@@ -6,7 +6,7 @@
 #   owner: memory-control-plane
 #   status: active
 #   version: 2.5.1
-#   updated: 2026-11-20
+#   updated: 2026-11-30
 
 # Real-model live qualification (GI-080, ADR-093): graphiti-core 0.30.2 with
 # real LLM extraction, embeddings and reranking against Neo4j 5.26 + GDS 2.13.
@@ -21,11 +21,6 @@ on:
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
-    inputs:
-      route:
-        description: 'Model route: openai (OPENAI_API_KEY) or openrouter (OPENROUTER_API_KEY)'
-        required: false
-        default: ''
 permissions:
   contents: read
 jobs:
@@ -53,15 +48,36 @@ jobs:
       L9_MEMORY_TEST_NEO4J_URI: bolt://localhost:7687
       L9_MEMORY_TEST_NEO4J_USER: neo4j
       L9_MEMORY_TEST_NEO4J_PASSWORD: l9-qual-${{ github.run_id }}
-      # Route and models: explicit, recorded in the qualification receipt.
-      L9_QUAL_MODEL_ROUTE: ${{ inputs.route || vars.L9_QUAL_MODEL_ROUTE || 'openai' }}
-      MODEL_NAME: ${{ vars.L9_QUAL_MODEL_NAME || 'gpt-5.5' }}
-      SMALL_MODEL_NAME: ${{ vars.L9_QUAL_SMALL_MODEL_NAME || 'gpt-5.6-luna' }}
-      L9_QUAL_REASONING_EFFORT: ${{ vars.L9_QUAL_REASONING_EFFORT || 'none' }}
-      # Imported from the repository's Actions secrets (mirrors of the Infisical
-      # names). Never echoed, never written to a file.
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      # Model port (ADR-093, amendment 2026-11-30). Every role is configuration:
+      # switching provider means setting repository variables, never editing code
+      # (tests/qualification/graphiti_harness.py names no provider). The values
+      # after `||` are the defaults; each is recorded in the run's receipt.
+      # LLM: DeepSeek over its Responses API. Deep role deepseek-v4-pro, small
+      # role deepseek-flash (api-docs.deepseek.com, read 2026-11-30).
+      L9_QUAL_LLM_BASE_URL: ${{ vars.L9_QUAL_LLM_BASE_URL || 'https://api.deepseek.com' }}
+      L9_QUAL_LLM_CREDENTIAL: ${{ vars.L9_QUAL_LLM_CREDENTIAL || 'DEEPSEEK_API_KEY' }}
+      L9_QUAL_LLM_PROTOCOL: ${{ vars.L9_QUAL_LLM_PROTOCOL || 'responses' }}
+      L9_QUAL_STRUCTURED_OUTPUT: ${{ vars.L9_QUAL_STRUCTURED_OUTPUT }}
+      MODEL_NAME: ${{ vars.L9_QUAL_MODEL_NAME || 'deepseek-v4-pro' }}
+      SMALL_MODEL_NAME: ${{ vars.L9_QUAL_SMALL_MODEL_NAME || 'deepseek-flash' }}
+      # Unset: not sent. graphiti-core 0.30.2 OpenAIClient sends an effort only
+      # to model ids starting gpt-5/o1/o3, so DeepSeek runs its default (high).
+      L9_QUAL_REASONING_EFFORT: ${{ vars.L9_QUAL_REASONING_EFFORT }}
+      # Embedder: the manifest's text-embedding-3-large / 3072 (DeepSeek
+      # documents no embeddings API).
+      L9_QUAL_EMBEDDER_BASE_URL: ${{ vars.L9_QUAL_EMBEDDER_BASE_URL || 'https://api.openai.com/v1' }}
+      L9_QUAL_EMBEDDER_CREDENTIAL: ${{ vars.L9_QUAL_EMBEDDER_CREDENTIAL || 'OPENAI_API_KEY' }}
+      # Reranker: one-token log-probability ranking over Chat Completions; kept
+      # on the settled endpoint and model (see QUALIFICATION.md, reranker role).
+      L9_QUAL_RERANKER_BASE_URL: ${{ vars.L9_QUAL_RERANKER_BASE_URL || 'https://api.openai.com/v1' }}
+      L9_QUAL_RERANKER_CREDENTIAL: ${{ vars.L9_QUAL_RERANKER_CREDENTIAL || 'OPENAI_API_KEY' }}
+      L9_QUAL_RERANKER_MODEL: ${{ vars.L9_QUAL_RERANKER_MODEL || 'gpt-5.6-luna' }}
+      # Each role's credential is the repository Actions secret its credential
+      # name selects (a mirror of the Infisical name), carried in a fixed
+      # variable. Never echoed, never written to a file.
+      L9_QUAL_LLM_API_KEY: ${{ secrets[vars.L9_QUAL_LLM_CREDENTIAL || 'DEEPSEEK_API_KEY'] }}
+      L9_QUAL_EMBEDDER_API_KEY: ${{ secrets[vars.L9_QUAL_EMBEDDER_CREDENTIAL || 'OPENAI_API_KEY'] }}
+      L9_QUAL_RERANKER_API_KEY: ${{ secrets[vars.L9_QUAL_RERANKER_CREDENTIAL || 'OPENAI_API_KEY'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

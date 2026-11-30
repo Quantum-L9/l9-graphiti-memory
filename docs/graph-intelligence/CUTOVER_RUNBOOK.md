@@ -6,7 +6,7 @@ layer: documentation
 owner: memory-control-plane
 status: active
 version: 2.5.0
-updated: 2026-07-22
+updated: 2026-11-30
 /L9_META -->
 
 # Graph Intelligence Cutover Runbook (GI-090)
@@ -83,7 +83,7 @@ deployment's secret owner):
 | `GRAPHITI_MCP_TOKEN` | l9-memory → Graphiti MCP server |
 | Graphiti's Neo4j **writer** credential | the Graphiti deployment only |
 | `L9_MEMORY_GRAPH_NEO4J_PASSWORD` (a separate **reader** credential) | l9-memory graph intelligence |
-| `OPENAI_API_KEY` | Graphiti extraction, embeddings and reranking |
+| the credential each model role names (`L9_QUAL_LLM_CREDENTIAL`, `L9_QUAL_EMBEDDER_CREDENTIAL`, `L9_QUAL_RERANKER_CREDENTIAL`; defaults `DEEPSEEK_API_KEY` and `OPENAI_API_KEY`) | Graphiti extraction, embeddings and reranking |
 
 Operator CLI context for every `l9-memory` command below:
 
@@ -115,12 +115,16 @@ Ask the operator for approval, showing the exact change. Then:
    `dbms.security.procedures.unrestricted=gds.*` and
    `dbms.security.procedures.allowlist=gds.*`.
 2. A Graphiti **0.30.2** MCP server bound to that database, with Graphiti's
-   writer credential and its model configuration:
-   - `MODEL_NAME=gpt-5.5`
-   - `SMALL_MODEL_NAME=gpt-5.6-luna`
+   writer credential and the model configuration the latest green `Graph
+   qualification` run recorded in its model-stack receipt. Copy each role from
+   that receipt, not from this page (the roles are configuration;
+   [QUALIFICATION.md](QUALIFICATION.md), "Model port"):
+   - LLM endpoint, wire protocol, `MODEL_NAME` (deep role) and
+     `SMALL_MODEL_NAME` (small role)
    - embedder `text-embedding-3-large` at **3072** dimensions (the projection
-     manifest `config/projections/facts-v8.yaml`)
-   - `OPENAI_API_KEY` from the vault
+     manifest `config/projections/facts-v8.yaml`) and its endpoint
+   - reranker endpoint and model
+   - each role's credential from the vault, by the name the receipt records
 3. Create the graph-intelligence **reader** user:
    - **Enterprise:** use the grants in [NEO4J_BINDING.md](NEO4J_BINDING.md)
      (MATCH plus GDS procedures; no write).

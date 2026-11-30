@@ -132,6 +132,7 @@ It also carries:
 - `infisical-python` constrained to `!=2.3.6`, which ships no linux x86_64 wheel or sdist and failed the org CI pip-audit;
 - a dry-run write receipt that names itself with the warning `dry_run: evaluated only; nothing was committed`. `status` stays the admission verdict and `record_id` the would-be id;
 - the graph-qualification small model `gpt-5.6-luna`, replacing `gpt-4.1-nano`, which OpenAI shut down on 2026-10-23 (ADR-093 amendment).
+- the graph-qualification model stack as a port: every model role is repository-variable configuration (no provider in code), defaulting to DeepSeek `deepseek-v4-pro` (deep) and `deepseek-flash` (small) (ADR-093 amendment 2026-11-30).
 - the open SonarCloud vulnerabilities fixed (31 in code). Every operator and agent CLI path in `tools/phase6/scripts`, `tools/assurance` and `scripts` is resolved and confined to the directory the tool was started from, following SonarSource's S8707 and S2083 guidance. The pack's own tests run from the temp root. Other fixes:
   - sdist member names and symlink targets cannot escape the archive root (S6096);
   - SSH arguments from the host-evidence config and the `--repo` value are allow-listed (S6350, S8705);
