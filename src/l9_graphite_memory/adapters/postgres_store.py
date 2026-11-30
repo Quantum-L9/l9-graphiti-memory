@@ -1373,18 +1373,30 @@ class PostgresRecordStore:
         with self._transaction() as tx:
             # SKIP LOCKED makes two concurrent claim cycles disjoint: a row
             # another transaction is already claiming is passed over rather
-            # than waited on, so no event can be owned twice.
+            # than waited on, so no event can be owned twice. An aggregate
+            # with an event PROCESSING under an unexpired lease is not
+            # claimed at all, so a record's project and retire/erase events
+            # never run on two workers at once (P-02).
             tx.execute(
                 """
-                SELECT event_id, event_json FROM outbox_events
-                WHERE (status IN (%s, %s) AND next_attempt_at <= %s)
-                   OR (status = %s AND (lease_expires_at IS NULL OR lease_expires_at <= %s))
-                ORDER BY created_at ASC LIMIT %s
-                FOR UPDATE SKIP LOCKED
+                SELECT e.event_id, e.aggregate_id, e.event_json FROM outbox_events AS e
+                WHERE ((e.status IN (%s, %s) AND e.next_attempt_at <= %s)
+                   OR (e.status = %s AND (e.lease_expires_at IS NULL OR e.lease_expires_at <= %s)))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM outbox_events AS busy
+                      WHERE busy.aggregate_id = e.aggregate_id
+                        AND busy.status = %s
+                        AND busy.lease_expires_at IS NOT NULL
+                        AND busy.lease_expires_at > %s
+                  )
+                ORDER BY e.created_at ASC LIMIT %s
+                FOR UPDATE OF e SKIP LOCKED
                 """,
                 (
                     OutboxStatus.PENDING.value,
                     OutboxStatus.RETRY.value,
+                    now,
+                    OutboxStatus.PROCESSING.value,
                     now,
                     OutboxStatus.PROCESSING.value,
                     now,
@@ -1393,7 +1405,34 @@ class PostgresRecordStore:
             )
             rows = tx.fetchall()
             events: list[OutboxEvent] = []
+            mine: set[str] = set()
             for row in rows:
+                aggregate = str(row["aggregate_id"])
+                if aggregate not in mine:
+                    # The NOT EXISTS above read a snapshot: a concurrent
+                    # claimer may hold this aggregate in a transaction that
+                    # has not committed. The transaction-scoped advisory lock
+                    # serializes claimers per aggregate, and the re-check runs
+                    # in a fresh READ COMMITTED snapshot, so it sees any claim
+                    # committed before the lock was granted.
+                    tx.execute(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS locked",
+                        (f"l9-outbox-aggregate:{aggregate}",),
+                    )
+                    if not tx.fetchone()["locked"]:
+                        continue
+                    tx.execute(
+                        """
+                        SELECT 1 FROM outbox_events
+                        WHERE aggregate_id = %s AND status = %s
+                          AND lease_expires_at IS NOT NULL AND lease_expires_at > %s
+                        LIMIT 1
+                        """,
+                        (aggregate, OutboxStatus.PROCESSING.value, now),
+                    )
+                    if tx.fetchone() is not None:
+                        continue
+                    mine.add(aggregate)
                 event = OutboxEvent.model_validate_json(str(row["event_json"]))
                 leased = event.model_copy(
                     update={

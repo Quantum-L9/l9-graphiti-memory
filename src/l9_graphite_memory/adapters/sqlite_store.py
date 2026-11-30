@@ -1201,16 +1201,29 @@ class SQLiteRecordStore:
     ) -> list[OutboxEvent]:
         expires_at = now + timedelta(seconds=lease_seconds)
         with self._transaction() as tx:
+            # BEGIN IMMEDIATE serializes claimers, so the busy check and the
+            # claim are one step: no aggregate with an event PROCESSING under
+            # an unexpired lease is claimed again (P-02, same semantics as the
+            # in-memory and PostgreSQL stores).
             rows = tx.execute(
                 """
-                SELECT event_id, event_json FROM outbox_events
-                WHERE (status IN (?, ?) AND next_attempt_at <= ?)
-                   OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))
-                ORDER BY created_at ASC LIMIT ?
+                SELECT e.event_id, e.event_json FROM outbox_events AS e
+                WHERE ((e.status IN (?, ?) AND e.next_attempt_at <= ?)
+                   OR (e.status = ? AND (e.lease_expires_at IS NULL OR e.lease_expires_at <= ?)))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM outbox_events AS busy
+                      WHERE busy.aggregate_id = e.aggregate_id
+                        AND busy.status = ?
+                        AND busy.lease_expires_at IS NOT NULL
+                        AND busy.lease_expires_at > ?
+                  )
+                ORDER BY e.created_at ASC LIMIT ?
                 """,
                 (
                     OutboxStatus.PENDING.value,
                     OutboxStatus.RETRY.value,
+                    _dt(now),
+                    OutboxStatus.PROCESSING.value,
                     _dt(now),
                     OutboxStatus.PROCESSING.value,
                     _dt(now),

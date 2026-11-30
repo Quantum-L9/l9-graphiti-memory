@@ -104,6 +104,20 @@ def inventory_phantom_links(links: list[ProjectionLink]) -> dict[str, Any]:
     }
 
 
+class EpisodePendingIngest(ProjectionError):
+    """A name-located episode is not listed yet: removal is pending, not refused.
+
+    Graphiti ingests ``add_memory`` asynchronously, so an accepted write may
+    not be listed for a while. That is not a confirmed provider rejection and
+    must not spend the retry budget that dead-letters one: the outbox worker
+    keeps a removal carrying this classification in RETRY (``pending_ingest``)
+    and the link, so the erasure set still names the copy (ADR-074 amendment
+    2026-11-24). It never proves the copy absent.
+    """
+
+    pending_ingest = True
+
+
 class GraphitiProjection:
     name = "graphiti"
     capabilities: tuple[str, ...] = ("graph-search", "semantic-search")
@@ -360,8 +374,11 @@ class GraphitiProjection:
         if not matches:
             # Not yet ingested (Graphiti ingests asynchronously), never
             # ingested, or outside the lookup window: none of these proves the
-            # episode is absent, so the operation fails closed and is retried.
-            raise ProjectionError(
+            # episode is absent, so the operation fails closed and is retried
+            # as pending, never dead-lettered as a rejection. The listing was
+            # complete (not truncated, checked above), so "not listed yet" is
+            # the only reading left.
+            raise EpisodePendingIngest(
                 f"projected episode {name} not found in its graph scope within "
                 f"{self.episode_lookup_limit} episodes; projection {action} cannot be verified"
             )

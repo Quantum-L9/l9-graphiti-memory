@@ -434,20 +434,38 @@ class InMemoryRecordStore:
         lease_seconds: int = 300,
         lease_owner: str = "outbox-worker",
     ) -> list[OutboxEvent]:
-        candidates = [event for event in self.outbox.values() if self._is_claimable(event, now)]
-        claimed: list[OutboxEvent] = []
-        for event in sorted(candidates, key=lambda item: item.created_at)[:limit]:
-            updated = event.model_copy(
-                update={
-                    "status": OutboxStatus.PROCESSING,
-                    "lease_id": uuid4(),
-                    "lease_owner": lease_owner,
-                    "lease_expires_at": now + timedelta(seconds=lease_seconds),
-                }
-            )
-            self.outbox[event.event_id] = updated
-            claimed.append(updated)
-        return claimed
+        # One claim at a time, and never an aggregate another claimer holds:
+        # a record's project and retire/erase events must not be delivered
+        # concurrently by two workers (P-02). An aggregate is busy while one
+        # of its events is PROCESSING under an unexpired lease; a batch may
+        # still carry several events of one aggregate, which its single
+        # worker delivers in created_at order.
+        with self._write_lock:
+            busy = {
+                event.aggregate_id
+                for event in self.outbox.values()
+                if event.status is OutboxStatus.PROCESSING
+                and event.lease_expires_at is not None
+                and event.lease_expires_at > now
+            }
+            candidates = [
+                event
+                for event in self.outbox.values()
+                if self._is_claimable(event, now) and event.aggregate_id not in busy
+            ]
+            claimed: list[OutboxEvent] = []
+            for event in sorted(candidates, key=lambda item: item.created_at)[:limit]:
+                updated = event.model_copy(
+                    update={
+                        "status": OutboxStatus.PROCESSING,
+                        "lease_id": uuid4(),
+                        "lease_owner": lease_owner,
+                        "lease_expires_at": now + timedelta(seconds=lease_seconds),
+                    }
+                )
+                self.outbox[event.event_id] = updated
+                claimed.append(updated)
+            return claimed
 
     def update_outbox(
         self,
