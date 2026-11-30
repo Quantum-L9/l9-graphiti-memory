@@ -681,6 +681,19 @@ class OutboxWorker:
                     retried += 1
                     delay = self.settings.outbox_base_delay_seconds * (2 ** min(attempts - 1, 10))
                     next_attempt = now + timedelta(seconds=delay)
+                if pending and attempts >= self.settings.outbox_max_attempts:
+                    # Fail closed, but never silently: a copy that is never
+                    # ingested would hold its deletion pending forever, so every
+                    # retry past the budget is an operator-visible warning.
+                    log.warning(
+                        "projection_pending_ingest_overdue",
+                        extra={
+                            "event_id": str(event.event_id),
+                            "record_id": str(event.aggregate_id),
+                            "target_identity": event.payload.get("target_identity"),
+                            "attempts": attempts,
+                        },
+                    )
                 if not self._settle(
                     event,
                     status=status,

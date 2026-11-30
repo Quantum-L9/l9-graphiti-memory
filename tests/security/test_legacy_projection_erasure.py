@@ -558,7 +558,11 @@ def test_projection_losing_the_race_to_deletion_withdraws_its_fresh_copy(tmp_pat
                 racer.service.release_legacy_projection_copies(
                     ADMIN, NAMESPACE, store_destruction_reference="CHG-10", apply=True
                 )
-                assert real_get(record).state is MemoryState.DELETED
+                # The erase event is held back while this project event is in
+                # flight: one aggregate is never claimed by two workers at once
+                # (P-02, ADR-074 amendment 2026-11-24), so the deletion cannot
+                # complete under the worker's feet. It completes below.
+                assert real_get(record).state is MemoryState.DELETION_PENDING
         return current
 
     store.get_record = get_record_then_race

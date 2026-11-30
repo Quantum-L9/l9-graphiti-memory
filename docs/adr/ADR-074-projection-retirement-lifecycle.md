@@ -218,7 +218,12 @@ as before.
 episode is not listed (and the listing was not truncated), the Graphiti adapter
 raises `EpisodePendingIngest` (`pending_ingest = True`, a `ProjectionError`).
 The worker keeps such an event in RETRY with its usual backoff and never
-dead-letters it: a dead erase would strand a copy that is ingested later. A
+dead-letters it: a dead erase would strand a copy that is ingested later.
+Fail-closed is not silent: once its attempts reach `outbox_max_attempts`, every
+further pending retry logs the warning `projection_pending_ingest_overdue`
+(`event_id`, `record_id`, `target_identity`, `attempts`) and keeps the capped
+backoff, so an operator sees a copy that never appears holding a deletion
+pending. A
 truncated listing and a provider error remain ordinary failures under the retry
 budget. Neither one, and no DEAD event, removes the link or completes a deletion,
 so DEAD is never reported as erased.

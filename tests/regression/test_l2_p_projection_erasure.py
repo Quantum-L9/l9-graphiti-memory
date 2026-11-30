@@ -19,6 +19,7 @@ stores; each fails at 12effc6 and passes at the fix.
 
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -411,3 +412,28 @@ def test_l2_p03_provider_error_never_marks_delivered(store: RecordStore) -> None
     stack.transport.listing_error = None
     stack.run()
     assert stack.state(record_id) is MemoryState.DELETION_PENDING, "a dead erase is not erased"
+
+
+def test_l2_p03_overdue_pending_ingest_warns_past_max_attempts(
+    store: RecordStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    stack, record_id = _deleted_with_link(store, hidden_listings=10**6)
+    with caplog.at_level(logging.WARNING, logger="l9.memory.outbox"):
+        warned_at: list[int] = []
+        for attempt in range(1, 6):
+            caplog.clear()
+            result = stack.run()
+            assert result["dead"] == 0
+            overdue = [
+                r for r in caplog.records if r.getMessage() == "projection_pending_ingest_overdue"
+            ]
+            if overdue:
+                warned_at.append(attempt)
+                fields = overdue[0].__dict__
+                assert fields["record_id"] == str(record_id)
+                assert fields["target_identity"] == "graphiti"
+                assert fields["attempts"] == attempt
+    # outbox_max_attempts is 3: no warning before it, one on every retry from it.
+    assert warned_at == [3, 4, 5]
+    assert stack.state(record_id) is MemoryState.DELETION_PENDING
+    assert stack.store.get_projection_link(record_id, "graphiti") is not None
