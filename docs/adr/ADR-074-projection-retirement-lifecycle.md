@@ -204,6 +204,16 @@ skip still withdraws a link that event wrote), and any retire or erase event
 finds the link. Verified deletion therefore never completes over a copy the
 provider still holds.
 
+The obligation is written only while the worker still holds the event's lease.
+The claim excludes an aggregate only until that lease expires, after which
+another worker may redeliver the event and complete the deletion. A link written
+after that point would outlive every event able to remove it. A worker whose
+lease has expired therefore removes the copy directly and logs
+`projection_post_race_lease_expired`. It never writes the link. One residual
+remains: a provider call that outlives its lease *and* a copy that is not yet
+ingested leaves that copy unremoved. The error log names it, with the locator,
+for an operator.
+
 **One aggregate is never delivered by two claimers at once (P-02).**
 `claim_outbox` does not claim an event whose aggregate has another event
 PROCESSING under an unexpired lease. One claim may still carry several events of

@@ -362,16 +362,62 @@ class OutboxWorker:
             amendment 2026-11-24).
             """
 
+            remove_copy(link.record_id, link.namespace, link.locator, adapter, state)
+            self._drop_live_copy(link, now)
+
+        def remove_copy(
+            record_id: UUID,
+            namespace: str,
+            locator: str,
+            adapter: ProjectionAdapter,
+            state: MemoryState | None,
+        ) -> None:
             if state is None or state in {MemoryState.DELETION_PENDING, MemoryState.DELETED}:
-                adapter.erase(link.record_id, link.namespace, locator=link.locator)
+                adapter.erase(record_id, namespace, locator=locator)
             else:
                 adapter.retire(
-                    link.record_id,
-                    link.namespace,
-                    locator=link.locator,
-                    reason="post-project-race-stale",
+                    record_id, namespace, locator=locator, reason="post-project-race-stale"
                 )
-            self._drop_live_copy(link, now)
+
+        def withdraw_after_race(
+            event: OutboxEvent,
+            record: MemoryRecord,
+            target: ProjectionTargetBinding,
+            adapter: ProjectionAdapter,
+            locator: str,
+            link_metadata: dict[str, object],
+            render_digest: str | None,
+            state: MemoryState | None,
+        ) -> None:
+            """Withdraw a post-race copy, persisting its obligation only under a live lease.
+
+            The link may be written only while this worker still owns the
+            event: the claim excludes the aggregate from every other claimer
+            only until the lease expires. Once it has expired, another worker
+            may have redelivered this event and completed the deletion, and a
+            link written now would outlive every event that could remove it.
+            The copy is then removed directly; a failure is raised (and, with
+            the lease lost, logged) rather than recorded as an unowned link.
+            """
+
+            expires_at = event.lease_expires_at
+            if expires_at is not None and self.clock.now() >= expires_at:
+                log.error(
+                    "projection_post_race_lease_expired",
+                    extra={
+                        "event_id": str(event.event_id),
+                        "record_id": str(record.record_id),
+                        "target_identity": target.identity,
+                        "locator": locator,
+                    },
+                )
+                remove_copy(record.record_id, record.namespace, locator, adapter, state)
+                return
+            withdraw_obligation(
+                persist_obligation(record, target, locator, link_metadata, render_digest),
+                adapter,
+                state,
+            )
 
         for event in events:
             attempts = event.attempts + 1
@@ -479,11 +525,14 @@ class OutboxWorker:
                                     "target_identity": target.identity,
                                 },
                             )
-                            withdraw_obligation(
-                                persist_obligation(
-                                    record, target, locator, link_metadata, render_digest
-                                ),
+                            withdraw_after_race(
+                                event,
+                                record,
+                                target,
                                 adapter,
+                                locator,
+                                link_metadata,
+                                render_digest,
                                 fresh.state if fresh is not None else None,
                             )
                         else:
@@ -506,11 +555,14 @@ class OutboxWorker:
                                     },
                                 )
                                 after = self.store.get_record(record.record_id)
-                                withdraw_obligation(
-                                    persist_obligation(
-                                        record, target, locator, link_metadata, render_digest
-                                    ),
+                                withdraw_after_race(
+                                    event,
+                                    record,
+                                    target,
                                     adapter,
+                                    locator,
+                                    link_metadata,
+                                    render_digest,
                                     after.state if after is not None else None,
                                 )
                 elif event.event_type == "memory.record.retire":

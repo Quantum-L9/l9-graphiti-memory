@@ -437,3 +437,47 @@ def test_l2_p03_overdue_pending_ingest_warns_past_max_attempts(
     assert warned_at == [3, 4, 5]
     assert stack.state(record_id) is MemoryState.DELETION_PENDING
     assert stack.store.get_projection_link(record_id, "graphiti") is not None
+
+
+# --- P-01 under lease expiry (review finding on #193) -----------------------
+
+
+def _expire_and_redeliver(stack: Stack, record_id: UUID) -> None:
+    """While worker A is inside the provider call, its lease lapses and B finishes."""
+
+    def race() -> None:
+        stack.clock.advance(400)  # past the 300 s default lease
+        stack.delete(record_id)
+        other = OutboxWorker(
+            stack.store,
+            stack.worker.projections,
+            MemorySettings(outbox_max_attempts=3),
+            clock=stack.clock,
+            worker_id="l2-p-b",
+            service=stack.service,
+        )
+        for _ in range(3):
+            other.run_once()
+        # B redelivered the project event and completed the deletion: no
+        # link was ever recorded, so B's erase had nothing to wait for.
+        assert stack.state(record_id) is MemoryState.DELETED
+
+    stack.transport.on_write = race
+
+
+@pytest.mark.parametrize("hidden", [0, 10**6])
+def test_l2_p01_expired_claimant_never_resurrects_a_link(
+    store: RecordStore, caplog: pytest.LogCaptureFixture, hidden: int
+) -> None:
+    stack = Stack(store, QueuedGraphiti(hidden_listings=hidden))
+    record_id = stack.write()
+    _expire_and_redeliver(stack, record_id)
+    with caplog.at_level(logging.ERROR, logger="l9.memory.outbox"):
+        result = stack.worker.run_once()
+    assert result["lease_lost"] == 1
+    assert stack.state(record_id) is MemoryState.DELETED
+    assert stack.store.get_projection_link(record_id, "graphiti") is None
+    assert any(r.getMessage() == "projection_post_race_lease_expired" for r in caplog.records)
+    if hidden == 0:
+        # The expired claimant still removes the copy it delivered.
+        assert stack.transport.held(record_id) == []
