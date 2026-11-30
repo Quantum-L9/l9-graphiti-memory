@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("graphiti_core", reason="the model port builds graphiti-core 0.30.2 clients")
+pytest.importorskip("graphiti_core", reason="qualification needs graphiti-core==0.30.2")
 
 from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
 from graphiti_core.embedder.openai import OpenAIEmbedder
