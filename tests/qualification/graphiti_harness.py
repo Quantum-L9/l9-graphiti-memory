@@ -23,7 +23,8 @@ change, never a code change:
 - ``llm``: endpoint ``L9_QUAL_LLM_BASE_URL``, credential name
   ``L9_QUAL_LLM_CREDENTIAL``, wire protocol ``L9_QUAL_LLM_PROTOCOL``, deep
   model ``MODEL_NAME``, small model ``SMALL_MODEL_NAME`` and optional
-  ``L9_QUAL_REASONING_EFFORT`` (unset or empty: not sent).
+  ``L9_QUAL_REASONING_EFFORT`` (unset or empty: not sent; refused on
+  ``chat_completions``, whose client cannot send it).
 - ``embedder``: endpoint ``L9_QUAL_EMBEDDER_BASE_URL`` and credential name
   ``L9_QUAL_EMBEDDER_CREDENTIAL``; model and dimension are the ones this
   repository's projection manifest pins (``config/projections/facts-v8.yaml``),
@@ -162,13 +163,21 @@ def model_config(env: Mapping[str, str] | None = None) -> ModelConfig:
             raise QualificationConfigMissing(
                 f"L9_QUAL_STRUCTURED_OUTPUT={structured!r} is not one of {STRUCTURED_OUTPUT_MODES}"
             )
+    effort = _env("L9_QUAL_REASONING_EFFORT", env) or None
+    if effort is not None and protocol != "responses":
+        # graphiti-core 0.30.2's OpenAIGenericClient sends no effort field, so
+        # accepting one would record a reasoning tier that never ran.
+        raise QualificationConfigMissing(
+            f"L9_QUAL_REASONING_EFFORT is set but L9_QUAL_LLM_PROTOCOL={protocol!r} cannot "
+            "send it; unset it or use the responses protocol"
+        )
     embedding_model, dimensions = manifest_embedding()
     return ModelConfig(
         llm=_endpoint("llm", env),
         protocol=protocol,
         model=_required("MODEL_NAME", env),
         small_model=_required("SMALL_MODEL_NAME", env),
-        reasoning_effort=_env("L9_QUAL_REASONING_EFFORT", env) or None,
+        reasoning_effort=effort,
         structured_output=structured if protocol == "chat_completions" else None,
         embedder=_endpoint("embedder", env),
         embedding_model=embedding_model,
@@ -214,7 +223,9 @@ def model_stack(config: ModelConfig | None = None) -> dict[str, Any]:
         "llm_credential": config.llm.credential,
         "llm": config.model,
         "small_llm": config.small_model,
-        "reasoning_effort": config.reasoning_effort,
+        # Requested, not proven sent: graphiti-core 0.30.2's OpenAIClient forwards
+        # an effort only to model ids starting gpt-5, o1 or o3.
+        "reasoning_effort_requested": config.reasoning_effort,
         "structured_output": config.structured_output,
         "embedder_endpoint": config.embedder.base_url,
         "embedder_credential": config.embedder.credential,

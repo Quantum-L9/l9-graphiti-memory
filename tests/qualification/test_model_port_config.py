@@ -51,13 +51,12 @@ RESPONSES_PROVIDER = {
 }
 
 #: A Chat-Completions-only endpoint (e.g. a Mistral-shaped API), all roles
-#: but the embedder on it, with a reasoning effort.
+#: but the embedder on it.
 CHAT_PROVIDER = {
     "L9_QUAL_LLM_BASE_URL": "https://llm-two.example/v1",
     "L9_QUAL_LLM_CREDENTIAL": "PROVIDER_TWO_KEY",
     "L9_QUAL_LLM_PROTOCOL": "chat_completions",
     "L9_QUAL_STRUCTURED_OUTPUT": "json_object",
-    "L9_QUAL_REASONING_EFFORT": "low",
     "MODEL_NAME": "two-large",
     "SMALL_MODEL_NAME": "two-small",
     "L9_QUAL_EMBEDDER_BASE_URL": "https://embed.example/v1",
@@ -160,6 +159,18 @@ def test_chat_completions_requires_an_explicit_structured_output_mode() -> None:
     env.pop("L9_QUAL_STRUCTURED_OUTPUT")
     with pytest.raises(harness.QualificationConfigMissing, match="L9_QUAL_STRUCTURED_OUTPUT"):
         harness.model_config(env)
+
+
+def test_an_effort_the_protocol_cannot_send_is_refused() -> None:
+    env = dict(CHAT_PROVIDER, L9_QUAL_REASONING_EFFORT="low")
+    with pytest.raises(harness.QualificationConfigMissing, match="L9_QUAL_REASONING_EFFORT"):
+        harness.model_config(env)
+
+
+def test_a_responses_effort_is_passed_to_the_client() -> None:
+    env = dict(RESPONSES_PROVIDER, L9_QUAL_REASONING_EFFORT="low")
+    assert harness.real_clients(env=env)["llm_client"].reasoning == "low"
+    assert harness.model_stack(harness.model_config(env))["reasoning_effort_requested"] == "low"
 
 
 def test_an_unknown_protocol_is_refused() -> None:

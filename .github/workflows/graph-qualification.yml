@@ -107,6 +107,18 @@ jobs:
                       raise SystemExit(f"Neo4j/GDS not ready: {type(exc).__name__}")
                   time.sleep(3)
           PY
+      - name: Record the model-stack receipt
+        # The configured roles this run qualifies (names, endpoints, credential
+        # names; never a credential value). Fails here if a role is unset. The
+        # cutover runbook copies the production model configuration from it.
+        run: |
+          PYTHONPATH=src:. .venv/bin/python -c "import json; from tests.qualification.graphiti_harness import model_stack; print(json.dumps(model_stack(), indent=2, sort_keys=True))" > graph-qualification-model-stack.json
+          {
+            echo '### Model-stack receipt'
+            echo '```json'
+            cat graph-qualification-model-stack.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Run real-model qualification
         run: |
           PYTHONPATH=src:. .venv/bin/python -m pytest -rs -p no:cacheprovider \
@@ -123,3 +135,10 @@ jobs:
               raise SystemExit(f"{skipped} qualification test(s) skipped")
           print("no qualification test skipped")
           PY
+      - name: Keep the model-stack receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: graph-qualification-model-stack
+          path: graph-qualification-model-stack.json
+          if-no-files-found: error

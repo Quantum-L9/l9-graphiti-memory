@@ -61,8 +61,13 @@ OpenAI-compatible API) is `L9_QUAL_LLM_BASE_URL`, `L9_QUAL_LLM_CREDENTIAL`,
 `L9_QUAL_LLM_PROTOCOL=chat_completions`, `L9_QUAL_STRUCTURED_OUTPUT`, and the
 two model ids, plus the Actions secret that credential name selects.
 
-Every value is explicit, and the run's model-stack receipt records all of
-them except credential values. A missing value fails the run, and nothing
+Every value is explicit. The run's model-stack receipt records all of them
+except credential values: the job summary and the
+`graph-qualification-model-stack` artifact, written before the tests run.
+`L9_QUAL_REASONING_EFFORT` is recorded as requested. graphiti-core 0.30.2
+forwards it only on `responses`, and only for model ids starting `gpt-5`,
+`o1` or `o3`. It is refused on `chat_completions`, whose client cannot send
+it. A missing value fails the run, and nothing
 falls back. A credential is a vault name. Its value is bound in-process
 (`graphiti_harness.KEY_PROVIDER`), or read from the role's carrier
 `L9_QUAL_<ROLE>_API_KEY` (CI maps `secrets[<credential name>]` into it), or

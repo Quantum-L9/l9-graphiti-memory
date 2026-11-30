@@ -116,8 +116,10 @@ Ask the operator for approval, showing the exact change. Then:
    `dbms.security.procedures.allowlist=gds.*`.
 2. A Graphiti **0.30.2** MCP server bound to that database, with Graphiti's
    writer credential and the model configuration the latest green `Graph
-   qualification` run recorded in its model-stack receipt. Copy each role from
-   that receipt, not from this page (the roles are configuration;
+   qualification` run recorded in its model-stack receipt: the run's job
+   summary ("Model-stack receipt") and its `graph-qualification-model-stack`
+   artifact (`graph-qualification-model-stack.json`). Save that file to
+   `$EVIDENCE_DIR`. Copy each role from the receipt, not from this page (the roles are configuration;
    [QUALIFICATION.md](QUALIFICATION.md), "Model port"):
    - LLM endpoint, wire protocol, `MODEL_NAME` (deep role) and
      `SMALL_MODEL_NAME` (small role)
