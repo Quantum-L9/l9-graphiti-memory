@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 
@@ -28,7 +29,7 @@ from l9_graphite_memory.authz.signed_assertion import (
 )
 from l9_graphite_memory.contracts.identity import (
     AGENT_BINDINGS_REF,
-    GLOBAL_IDENTITY_AUTHORITY_REVISION,
+    IDENTITY_AUTHORITY_RECEIPT_ENV,
     IDENTITY_BINDING_REF,
     IDENTITY_PROJECTION_REF,
     IDENTITY_RESOLVER_REF,
@@ -270,6 +271,55 @@ GOLDEN_HMAC = "baa8f87e6f973e5aa5cc0d62b6f4e828506e127a42e7acd2e2bdd19892e01df0"
 _ACTOR = "l9.actor-registry/global@1#claude-code"
 _SURFACE = "l9.surface-registry/global@1#claude-code-cli"
 
+#: The operator-pinned projection receipt the golden vector's coordinates are
+#: bound to (ADR-083, 2026-12-01). Test configuration, not a live projection.
+CANONICAL_AUTHORITY_REVISION = "d0d292721046cc5e6e5083ee798aa652728d9af1"
+CANONICAL_ACTOR_REGISTRY_DIGEST = (
+    "sha256:34fbe4abc246e21c28401941025317be52c109c88335577616a2648cc93c6f6f"
+)
+CANONICAL_PROJECTION_DIGEST = (
+    "sha256:9d7491d507b7204caeaa9892019ab39a5e459cf507c59fa192fa238e3a953c5c"
+)
+CANONICAL_SURFACE_REGISTRY_DIGEST = (
+    "sha256:d7200409ff02141a274ff8c9221d31429f6a6fae27539e6d9c8d20f1a6eba988"
+)
+
+
+def canonical_authority_receipt() -> dict:
+    """An ``l9.projection-receipt/v1`` matching :func:`canonical_provenance`."""
+
+    return {
+        "schema": "l9.projection-receipt/v1",
+        "projection": {
+            "artifact_ref": IDENTITY_PROJECTION_REF,
+            "source_repository": "Quantum-L9/.github",
+            "source_revision": CANONICAL_AUTHORITY_REVISION,
+            "sources": {
+                "actor_registry": {
+                    "artifact_ref": "l9.actor-registry/global@1",
+                    "digest": CANONICAL_ACTOR_REGISTRY_DIGEST,
+                },
+                "surface_registry": {
+                    "artifact_ref": "l9.surface-registry/global@1",
+                    "digest": CANONICAL_SURFACE_REGISTRY_DIGEST,
+                },
+            },
+        },
+        "output": {"digest": CANONICAL_PROJECTION_DIGEST},
+    }
+
+
+def canonical_authority_receipt_env() -> dict[str, str]:
+    """Server environment pinning :func:`canonical_authority_receipt`."""
+
+    return {IDENTITY_AUTHORITY_RECEIPT_ENV: json.dumps(canonical_authority_receipt())}
+
+
+@pytest.fixture(autouse=True)
+def _pinned_authority_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in canonical_authority_receipt_env().items():
+        monkeypatch.setenv(name, value)
+
 
 def canonical_provenance(agent_id: str) -> dict:
     """The provenance a resolved assertion must carry for ``agent_id``.
@@ -288,19 +338,13 @@ def canonical_provenance(agent_id: str) -> dict:
         ],
         "resolver_ref": IDENTITY_RESOLVER_REF,
         "governing_coordinates": {
-            "actor_registry_digest": (
-                "sha256:34fbe4abc246e21c28401941025317be52c109c88335577616a2648cc93c6f6f"
-            ),
+            "actor_registry_digest": CANONICAL_ACTOR_REGISTRY_DIGEST,
             "agent_bindings_ref": AGENT_BINDINGS_REF,
-            "global_identity_authority_revision": GLOBAL_IDENTITY_AUTHORITY_REVISION,
+            "global_identity_authority_revision": CANONICAL_AUTHORITY_REVISION,
             "identity_binding_ref": IDENTITY_BINDING_REF,
-            "identity_projection_digest": (
-                "sha256:9d7491d507b7204caeaa9892019ab39a5e459cf507c59fa192fa238e3a953c5c"
-            ),
+            "identity_projection_digest": CANONICAL_PROJECTION_DIGEST,
             "identity_projection_ref": IDENTITY_PROJECTION_REF,
-            "surface_registry_digest": (
-                "sha256:d7200409ff02141a274ff8c9221d31429f6a6fae27539e6d9c8d20f1a6eba988"
-            ),
+            "surface_registry_digest": CANONICAL_SURFACE_REGISTRY_DIGEST,
         },
     }
 
