@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 1.2.0
-#   updated: 2026-11-17
+#   version: 1.3.0
+#   updated: 2026-12-01
 #
 # Two jobs with different questions:
 #
@@ -20,7 +20,9 @@
 # (default main), regenerates the corpus, its receipt and both generated
 # group_registry.yaml mirrors (ADR-107: the mirror header records the corpus
 # source_revision), and opens a refresh pull request when any of them
-# materially differs. It never merges. User-controlled refs reach
+# materially differs. The pull request is opened with a governance GitHub App
+# installation token, because GITHUB_TOKEN may not create pull requests here.
+# It never merges. User-controlled refs reach
 # the shell only through `env:` so they are data, not script source.
 name: L9 Repository Corpus Projection
 on:
@@ -157,9 +159,10 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
+    # GITHUB_TOKEN only pushes the update branch; the governance App token
+    # opens the pull request.
     permissions:
       contents: write
-      pull-requests: write
     steps:
       - name: Checkout memory repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,11 +254,39 @@ jobs:
           git push --force-with-lease origin "$branch"
           printf 'branch=%s\n' "$branch" >> "$GITHUB_OUTPUT"
           printf 'authority_sha=%s\n' "$authority_sha" >> "$GITHUB_OUTPUT"
+      # GITHUB_TOKEN may not open pull requests here, and the repository and
+      # organization settings that would allow it are locked by enterprise
+      # policy. The projection pull request is opened as the organization's
+      # governance GitHub App (its l9-governance-seeder installation). The
+      # installation token is minted for this repository only, carries only
+      # contents and pull-requests write, and is revoked when the job ends.
+      # Variable GOVERNANCE_APP_ID and secret GOVERNANCE_APP_PRIVATE_KEY must
+      # be available to this repository.
+      - name: Require the governance App credentials
+        if: steps.diff.outputs.changed == 'true'
+        shell: bash
+        env:
+          APP_ID: ${{ vars.GOVERNANCE_APP_ID }}
+          APP_KEY_PRESENT: ${{ secrets.GOVERNANCE_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [[ -z "$APP_ID" || "$APP_KEY_PRESENT" != "true" ]]; then
+            echo "::error::variable GOVERNANCE_APP_ID and secret GOVERNANCE_APP_PRIVATE_KEY must be available to this repository; GITHUB_TOKEN may not open the projection pull request" >&2
+            exit 1
+          fi
+      - name: Mint governance App installation token
+        if: steps.diff.outputs.changed == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.GOVERNANCE_APP_ID }}
+          private-key: ${{ secrets.GOVERNANCE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Open projection pull request
         if: steps.diff.outputs.changed == 'true'
         working-directory: memory
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BRANCH: ${{ steps.branch.outputs.branch }}
           AUTHORITY_SHA: ${{ steps.branch.outputs.authority_sha }}
         shell: bash

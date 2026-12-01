@@ -151,3 +151,37 @@ def test_the_refresh_job_regenerates_detects_and_stages_both_mirrors() -> None:
         relative = mirror.relative_to(REPO_ROOT).as_posix()
         assert relative in runs[detect], f"refresh change detection ignores {relative}"
         assert relative in runs[stage], f"refresh does not stage {relative}"
+
+
+def test_the_refresh_pull_request_is_opened_with_a_scoped_app_token() -> None:
+    """GITHUB_TOKEN may not create pull requests here (enterprise policy), so the
+    projection PR is opened with the governance App's installation token: the
+    action is pinned by full commit SHA, the token carries only contents and
+    pull-requests write, and missing App credentials fail with a named error."""
+
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "l9-repository-corpus-projection.yml").read_text()
+    )
+    job = workflow["jobs"]["refresh"]
+    steps = job["steps"]
+    ids = [step.get("id") for step in steps]
+    mint = steps[ids.index("app-token")]
+    action, _, ref = mint["uses"].partition("@")
+    assert action == "actions/create-github-app-token"
+    assert len(ref) == 40 and all(char in "0123456789abcdef" for char in ref)
+    inputs = mint["with"]
+    assert inputs["app-id"] == "${{ vars.GOVERNANCE_APP_ID }}"
+    assert inputs["private-key"] == "${{ secrets.GOVERNANCE_APP_PRIVATE_KEY }}"
+    permissions = {key: value for key, value in inputs.items() if key.startswith("permission-")}
+    assert permissions == {"permission-contents": "write", "permission-pull-requests": "write"}
+    assert "owner" not in inputs and "repositories" not in inputs  # this repository only
+    assert inputs.get("skip-token-revoke") in (None, False, "false")
+
+    names = [step.get("name") for step in steps]
+    guard = names.index("Require the governance App credentials")
+    opener = names.index("Open projection pull request")
+    assert guard < ids.index("app-token") < opener
+    assert "GOVERNANCE_APP_PRIVATE_KEY" in str(steps[guard]["env"])
+    assert steps[opener]["env"]["GH_TOKEN"] == "${{ steps.app-token.outputs.token }}"
+    assert "github.token" not in yaml.safe_dump(steps[opener])
+    assert job["permissions"] == {"contents": "write"}
