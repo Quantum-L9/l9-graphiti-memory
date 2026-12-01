@@ -72,6 +72,11 @@ from l9_graphite_memory.contracts.capabilities import (
     ControlPlaneCapabilities,
 )
 from l9_graphite_memory.contracts.generated_data import MemoryCandidateIngestionResult
+from l9_graphite_memory.contracts.listing import (
+    LIST_CANONICALIZATION,
+    MemoryListReceipt,
+    MemoryListRequest,
+)
 from l9_graphite_memory.contracts.requests import SEARCH_SELECTOR_CANONICALIZATION
 from l9_graphite_memory.errors import L9MemoryError
 from l9_graphite_memory.version import (
@@ -126,6 +131,13 @@ CLIENT_INFO = {"name": "l9-graphite-memory-remote-client", "version": PACKAGE_VE
 REMOTE_OPERATION_TOOLS: dict[str, str] = {
     operation: MCP_OPERATION_TOOLS[operation]
     for operation in (*LIFECYCLE_OPERATIONS, "write_agent", "write_governed")
+}
+
+#: Operations a server may or may not offer. They are absent from the binding
+#: in ``connect`` so a newer client never refuses an older server; each call
+#: checks the bound receipt first and refuses locally when it is not offered.
+REMOTE_OPTIONAL_OPERATION_TOOLS: dict[str, str] = {
+    "list": MCP_OPERATION_TOOLS["list"],
 }
 
 #: Capability-receipt fields the client binds to. Each must be present in the
@@ -1145,6 +1157,49 @@ class RemoteMemoryClient:
         }
         return self._typed(HydrationResult, self.call("hydrate", arguments))
 
+    def list_page(self, request: MemoryListRequest) -> MemoryListReceipt:
+        """One page of ``memory.list`` (M-C2), if the server offers it.
+
+        ``list`` is optional: a server that predates it is refused locally,
+        before anything is sent, as an unsupported operation.
+        """
+
+        capabilities = self.connect()
+        tool_name = REMOTE_OPTIONAL_OPERATION_TOOLS["list"]
+        mcp = next((t for t in capabilities.transports if t.transport == "mcp"), None)
+        if mcp is None or mcp.operations.get("list") != tool_name:
+            raise RemoteMemoryError(
+                RemoteFailureKind.UNSUPPORTED_REMOTELY,
+                f"the remote memory server does not offer {tool_name}; it predates M-C2",
+            )
+        arguments: dict[str, Any] = {
+            "namespaces": list(request.namespaces),
+            "memory_classes": [item.value for item in request.memory_classes],
+            "tags": list(request.tags),
+            "include_superseded": request.include_superseded,
+            "include_archived": request.include_archived,
+            "include_quarantined": request.include_quarantined,
+            "limit": request.limit,
+        }
+        if request.cursor is not None:
+            arguments["cursor"] = request.cursor
+        if request.author is not None:
+            arguments["author"] = request.author
+        if request.recorded_after is not None:
+            arguments["recorded_after"] = request.recorded_after.isoformat()
+        if request.idempotency_key is not None:
+            arguments["idempotency_key"] = request.idempotency_key
+        receipt = self._typed(MemoryListReceipt, self._tool_payload(tool_name, arguments))
+        # A cursor and its filters mean what this client's canonicalization
+        # says; a server under another one is refused, never reinterpreted.
+        if receipt.list_canonicalization != LIST_CANONICALIZATION:
+            raise RemoteMemoryError(
+                RemoteFailureKind.CONTRACT_MISMATCH,
+                "memory.list answered with list canonicalization "
+                f"{receipt.list_canonicalization!r}; this client sends {LIST_CANONICALIZATION!r}",
+            )
+        return receipt
+
     def get(self, record_id: UUID) -> MemoryRecord | None:
         payload = self.call("get", {"record_id": str(record_id)})
         if not isinstance(payload, dict) or "found" not in payload:
@@ -1214,6 +1269,7 @@ __all__ = [
     "IDENTITY_ASSERTION_JSON_ENV",
     "REMOTE_BLOCKED_OPERATIONS",
     "REMOTE_OPERATION_TOOLS",
+    "REMOTE_OPTIONAL_OPERATION_TOOLS",
     "REMOTE_TIMEOUT_ENV",
     "REMOTE_URL_ENV",
     "REMOTE_WRITE_OPERATIONS",

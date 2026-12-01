@@ -51,12 +51,16 @@ LIFECYCLE_OPERATIONS: tuple[str, ...] = (
 
 #: Operation name -> CLI subcommand. ``resolve`` is CLI-only: an MCP principal
 #: already carries its authorized namespaces, so there is nothing to resolve.
+#: ``list`` (M-C2) is offered by both transports but is deliberately not a
+#: lifecycle operation: a newer client must not refuse an older server that
+#: lacks it, and a client checks the receipt before calling it.
 CLI_OPERATION_COMMANDS: dict[str, str] = {
     "resolve": "resolve",
     "health": "health",
     "capabilities": "capabilities",
     "hydrate": "hydrate",
     "search": "search",
+    "list": "list",
     "get": "get",
     "ingest": "write",
     "ingest_governed_candidate": "ingest-governed-candidate",
@@ -82,6 +86,7 @@ MCP_OPERATION_TOOLS: dict[str, str] = {
     "capabilities": "memory.capabilities",
     "hydrate": "memory.hydrate",
     "search": "memory.search",
+    "list": "memory.list",
     "get": "memory.get",
     "ingest": "memory.ingest",
     "ingest_governed_candidate": "memory.ingest_governed_candidate",
