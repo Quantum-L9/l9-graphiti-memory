@@ -17,6 +17,7 @@ The payload signed is the ASCII string ``<agent_id>|<exp_unix>|<nonce>``.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import json
@@ -32,8 +33,8 @@ from l9_graphite_memory.authz.derived_grants import expand_grant_field
 from l9_graphite_memory.contracts.identity import (
     ACTOR_REGISTRY_PREFIX,
     AGENT_BINDINGS_REF,
-    GLOBAL_IDENTITY_AUTHORITY_REVISION,
     IDENTITY_ASSERTION_SCHEMA,
+    IDENTITY_AUTHORITY_RECEIPT_ENV,
     IDENTITY_BINDING_REF,
     IDENTITY_PROJECTION_REF,
     IDENTITY_RESOLVER_REF,
@@ -42,6 +43,7 @@ from l9_graphite_memory.contracts.identity import (
     SEMANTIC_DIGEST_COORDINATES,
     SURFACE_REGISTRY_PREFIX,
     IdentityAssertion,
+    IdentityAuthorityReceipt,
     MemoryPrincipal,
 )
 from l9_graphite_memory.errors import AuthenticationError
@@ -293,19 +295,57 @@ def _coordinate_fragment(value: object, prefix: str) -> str | None:
     return fragment
 
 
+@functools.lru_cache(maxsize=4)
+def _parse_identity_authority_receipt(text: str) -> IdentityAuthorityReceipt:
+    try:
+        data = json.loads(text)
+        return IdentityAuthorityReceipt.from_receipt(data)
+    except (ValueError, TypeError) as exc:
+        raise AuthenticationError(
+            f"{IDENTITY_AUTHORITY_RECEIPT_ENV} is not a valid identity authority receipt: {exc}"
+        ) from exc
+
+
+def load_identity_authority_receipt(
+    environ: Mapping[str, str] | None = None,
+) -> IdentityAuthorityReceipt:
+    """Read the operator-pinned identity projection receipt.
+
+    The receipt is server-side configuration (``IDENTITY_AUTHORITY_RECEIPT_ENV``),
+    never request data. Unset, empty or malformed configuration refuses every
+    canonical identity assertion: there is no built-in revision to fall back to
+    (ADR-083, 2026-12-01).
+    """
+
+    source = os.environ if environ is None else environ
+    text = source.get(IDENTITY_AUTHORITY_RECEIPT_ENV, "").strip()
+    if not text:
+        raise AuthenticationError(
+            f"{IDENTITY_AUTHORITY_RECEIPT_ENV} is not configured; "
+            "canonical identity assertions are refused"
+        )
+    return _parse_identity_authority_receipt(text)
+
+
 def verify_canonical_identity_assertion(
     raw: Mapping[str, Any],
     *,
     supplied_hmac: str,
     agent_id: str,
     signing_key: str | bytes,
+    authority_receipt: IdentityAuthorityReceipt | None = None,
 ) -> IdentityAssertion:
     """Verify canonical identity evidence against the already-authenticated agent.
 
     Authentication of the signed-agent token has already proved key possession
     for ``agent_id``. This checks that the supplied identity assertion was
-    resolved, was not altered in transport, and names that same actor. It does
-    not read roles or namespaces from the assertion.
+    resolved, was not altered in transport, names that same actor, and was
+    produced from the identity projection the operator pinned. It does not read
+    roles or namespaces from the assertion.
+
+    ``authority_receipt`` defaults to the operator-pinned receipt
+    (:func:`load_identity_authority_receipt`); it is never taken from the
+    assertion.
     """
 
     if not isinstance(raw, Mapping):
@@ -343,14 +383,22 @@ def verify_canonical_identity_assertion(
     )
     if not surface_ok:
         raise AuthenticationError("malformed surface coordinate")
-    _verify_assertion_provenance(parsed, agent_id=agent_id)
+    receipt = authority_receipt if authority_receipt is not None else (
+        load_identity_authority_receipt()
+    )
+    _verify_assertion_provenance(parsed, agent_id=agent_id, authority_receipt=receipt)
     return parsed
 
 
 _SEMANTIC_DIGEST_RE = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 
 
-def _verify_assertion_provenance(parsed: IdentityAssertion, *, agent_id: str) -> None:
+def _verify_assertion_provenance(
+    parsed: IdentityAssertion,
+    *,
+    agent_id: str,
+    authority_receipt: IdentityAuthorityReceipt,
+) -> None:
     """Require the provenance the global contract makes mandatory on a resolved assertion.
 
     An assertion that resolves an actor without saying which resolver produced
@@ -358,7 +406,8 @@ def _verify_assertion_provenance(parsed: IdentityAssertion, *, agent_id: str) ->
     projection was generated from, and which bindings tied the runtime to the
     actor is not evidence memory may consume. This is assertion consumption,
     not identity re-derivation: memory compares coordinates to pinned
-    constants and never fetches the authority it names.
+    constants and to the operator-pinned projection receipt, and never fetches
+    the authority it names.
     """
 
     if not parsed.evidence_refs:
@@ -378,7 +427,7 @@ def _verify_assertion_provenance(parsed: IdentityAssertion, *, agent_id: str) ->
                 f"identity assertion governing coordinate {key} is not a semantic digest"
             )
     expected = {
-        "global_identity_authority_revision": GLOBAL_IDENTITY_AUTHORITY_REVISION,
+        **authority_receipt.model_dump(),
         "identity_projection_ref": IDENTITY_PROJECTION_REF,
         "identity_binding_ref": IDENTITY_BINDING_REF,
         "agent_bindings_ref": AGENT_BINDINGS_REF,
