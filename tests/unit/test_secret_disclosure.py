@@ -41,6 +41,7 @@ from l9_graphite_memory.redaction import (
 )
 from l9_graphite_memory.runtime import MemoryRuntime
 from l9_graphite_memory.services.memory_service import MemoryService
+from tests.secret_fixtures import credentialed_url
 
 # A host that cannot resolve (RFC 6761 .invalid), so a real driver fails fast
 # without a server and without touching the network beyond the resolver.
@@ -63,14 +64,21 @@ HOSTILE_DSNS: dict[str, tuple[str, tuple[str, ...]]] = {
         ("Hunter2Bare", HOST, USER, DB),
     ),
     "uri, password with : and encoded @, query secret": (
-        (
-            f"postgresql://{USER}:S3cr%40t:Uri@{HOST}:6543/{DB}"
-            "?connect_timeout=1&sslpassword=QuerySecret9"
+        credentialed_url(
+            "postgresql",
+            USER,
+            "S3cr%40t:Uri",
+            f"{HOST}:6543/{DB}?connect_timeout=1&sslpassword=QuerySecret9",
         ),
         ("S3cr%40t:Uri", "S3cr@t:Uri", "QuerySecret9", HOST, USER, DB),
     ),
     "uri, percent-encoded host and database": (
-        f"postgresql://{USER}:EncodedPw7@l9%2Du011%2Dnowhere.invalid/memdb%5Fu011%2Dprod",
+        credentialed_url(
+            "postgresql",
+            USER,
+            "EncodedPw7",
+            "l9%2Du011%2Dnowhere.invalid/memdb%5Fu011%2Dprod",
+        ),
         (
             "EncodedPw7",
             "l9%2Du011%2Dnowhere.invalid",
@@ -81,7 +89,7 @@ HOSTILE_DSNS: dict[str, tuple[str, tuple[str, ...]]] = {
         ),
     ),
     "uri, broken (unterminated IPv6 host)": (
-        f"postgresql://{USER}:BrokenUriPw@[{HOST}",
+        credentialed_url("postgresql", USER, "BrokenUriPw", f"[{HOST}"),
         ("BrokenUriPw", HOST, USER),
     ),
     "keyword, broken (missing '=')": (
@@ -193,7 +201,7 @@ class _LeakyStore(InMemoryRecordStore):
             "healthy": self._healthy and self.initialized,
             "records": RECORD_COUNT,
             "path": "/var/lib/secret-path",
-            "error": f"postgresql://{USER}:LeakPw@{HOST}:6543/{DB}",
+            "error": credentialed_url("postgresql", USER, "LeakPw", f"{HOST}:6543/{DB}"),
             "reason": "Not A Code: password=LeakPw",
         }
 
@@ -322,8 +330,8 @@ def test_no_secret_shaped_settings_field_is_repr_visible() -> None:
 
 def test_settings_repr_prints_no_configured_secret() -> None:
     settings = MemorySettings(
-        postgres_dsn=f"postgresql://{USER}:ReprPw@{HOST}/{DB}",
-        graphiti_mcp_url="https://u:UrlPw@graphiti.example/mcp",
+        postgres_dsn=credentialed_url("postgresql", USER, "ReprPw", f"{HOST}/{DB}"),
+        graphiti_mcp_url=credentialed_url("https", "u", "UrlPw", "graphiti.example/mcp"),
         graphiti_mcp_token="ReprToken",
         zep_api_key="ReprZepKey",
         graph_neo4j_password="ReprNeo",

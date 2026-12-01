@@ -259,9 +259,36 @@ def test_a_request_over_the_byte_bound_is_refused(service, principal) -> None:
         _write(service, principal, content="x" * 5000)
 
 
-def test_a_caller_cannot_forge_hook_provenance(service, principal) -> None:
-    with pytest.raises(AuthorizationError, match="the server stamps it"):
-        _write(service, principal, tags=["hook-surface:cursor"])
+def test_a_mismatched_hook_surface_tag_cannot_become_hook_provenance(service, principal) -> None:
+    """D25: a hook's caller hook-surface: tag other than its envelope stamp is
+    stored as claimed-hook-surface:, with a warning, never as provenance."""
+
+    receipt = _write(service, principal, tags=["hook-surface:cursor"])
+    assert receipt.status is WriteStatus.ADMITTED, receipt.admission.reasons
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert "claimed-hook-surface:cursor" in record.tags
+    assert "hook-surface:cursor" not in record.tags
+    assert [tag for tag in record.tags if tag.startswith("hook-surface:")] == [
+        "hook-surface:claude-code"
+    ]
+    assert any(w.startswith(SURFACE_CLAIM_WARNING) for w in receipt.warnings)
+
+
+def test_the_governance_carrier_tag_shape_is_accepted_with_one_stamp(service, principal) -> None:
+    """D25: Cursor-Governance's hosted carrier sends memory.ingest as the hook
+    principal with its own envelope stamp; that tag is the server stamp, stored
+    once, with no claim warning."""
+
+    receipt = _write(
+        service, principal, tags=["decision", "carrier:hosted", "hook-surface:claude-code"]
+    )
+    assert receipt.status is WriteStatus.ADMITTED, receipt.admission.reasons
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert {"decision", "carrier:hosted"} <= set(record.tags)
+    assert [tag for tag in record.tags if "hook-surface:" in tag] == ["hook-surface:claude-code"]
+    assert not any(w.startswith(SURFACE_CLAIM_WARNING) for w in receipt.warnings)
 
 
 def test_a_close_class_outside_the_envelope_is_refused(service) -> None:
