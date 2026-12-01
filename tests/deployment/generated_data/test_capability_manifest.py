@@ -87,6 +87,15 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertIn("session_continuation", ingress["supported_classes"])
         self.assertEqual(ingress["stored_memory_class"]["session_continuation"], "semantic")
 
+    def test_other_producer_classes_are_declared_and_supported(self) -> None:
+        ingress = self.manifest["candidate_ingress"]
+        declared = ingress["other_producer_classes"]
+        self.assertEqual(
+            declared,
+            {"session_continuation": "cursor-governance/ops/memory/session_contracts.py"},
+        )
+        self.assertLessEqual(set(declared), set(ingress["supported_classes"]))
+
     def test_supported_and_rejected_classes_do_not_overlap(
         self,
     ) -> None:

@@ -35,6 +35,12 @@ candidate_ingress:
     artifact_lineage: meta
     session_continuation: semantic
   unsupported_class_policy: refuse
+  # Supported types produced by a Cursor-Governance component other than the
+  # generated-data agent (D20). The cross-repo verifier exempts exactly these
+  # from the generated-data producer check, and instead requires the declared
+  # producer file to name the type; any other undeclared type still fails.
+  other_producer_classes:
+    session_continuation: cursor-governance/ops/memory/session_contracts.py
   rejected_classes:
     - architecture_boundary
     - ownership_finding
