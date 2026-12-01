@@ -103,8 +103,19 @@ class MemorySearchRequest(BaseModel):
     # (a ``session_continuation`` capsule, ADR-082) without guessing at query
     # text that happens to match their content.
     tags: tuple[str, ...] = ()
+    # M-C1 read selectors (MEM-STATE-01). Each one belongs to the store
+    # predicate, before the candidate window is cut, exactly as tags do.
+    # ``author`` is ``provenance.source_agent_id`` matched exactly: the agent
+    # that wrote the record, never ``created_by`` (the door's subject, shared
+    # by every agent of one person on the OAuth door).
+    author: str | None = Field(default=None, min_length=1, max_length=200)
+    # Exclusive lower bound on transaction time: records recorded strictly
+    # after this instant.
+    recorded_after: datetime | None = None
+    # The write's operation identity, matched exactly.
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
 
-    @field_validator("valid_at", "recorded_before")
+    @field_validator("valid_at", "recorded_before", "recorded_after")
     @classmethod
     def require_utc_coordinates(cls, value: datetime | None) -> datetime | None:
         return require_utc(value)
@@ -118,6 +129,35 @@ class MemorySearchRequest(BaseModel):
     @classmethod
     def normalize_tags(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         return normalize_tag_selector(value)
+
+    @property
+    def selector_canonicalization(self) -> str:
+        """The canonicalization this request's selectors need (D27, F1 option c).
+
+        A request that uses only the selectors 3.1.0 knew is identified, and
+        answered, under v1 exactly as before, so a pinned 3.1.0 client keeps
+        working unchanged. A request using any M-C1 selector is v2.
+        """
+
+        if (
+            self.author is not None
+            or self.recorded_after is not None
+            or self.idempotency_key is not None
+        ):
+            return SEARCH_SELECTOR_CANONICALIZATION_V2
+        return SEARCH_SELECTOR_CANONICALIZATION_V1
+
+    @property
+    def has_identity_selector(self) -> bool:
+        """True when the caller named records by an explicit selector.
+
+        Tags, author and idempotency key select records by what they are, so a
+        record they match is returned even when the query text shares no token
+        with it. ``recorded_after`` is a time window, like ``recorded_before``,
+        and does not exempt a record from relevance.
+        """
+
+        return bool(self.tags) or self.author is not None or self.idempotency_key is not None
 
     def selector_identity(self) -> dict[str, Any]:
         """Every selector that changes *which records come back* (MEM-P2-01).
@@ -140,8 +180,8 @@ class MemorySearchRequest(BaseModel):
         part of what was asked for.
         """
 
-        return {
-            "canonicalization": SEARCH_SELECTOR_CANONICALIZATION,
+        identity: dict[str, Any] = {
+            "canonicalization": self.selector_canonicalization,
             "query": self.query,
             "namespaces": list(self.namespaces),
             "tags": sorted(set(self.tags)),
@@ -155,11 +195,31 @@ class MemorySearchRequest(BaseModel):
             "include_archived": self.include_archived,
             "min_confidence": round(self.min_confidence, 8),
         }
+        if self.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1:
+            # Exactly the 3.1.0 identity, so its digest is unchanged (D27).
+            return identity
+        # v2 (M-C1) carries all three keys, ``None`` when unset, so every v2
+        # identity has one shape.
+        identity.update(
+            {
+                "author": self.author,
+                "recorded_after": (
+                    None if self.recorded_after is None else self.recorded_after.isoformat()
+                ),
+                "idempotency_key": self.idempotency_key,
+            }
+        )
+        return identity
 
 
 #: Stamped into every selector identity so a change to *this* normalization can
-#: never be read as a change to the request itself.
-SEARCH_SELECTOR_CANONICALIZATION = "memory.search-selectors/v1"
+#: never be read as a change to the request itself. v1 is the 3.1.0 selector
+#: set; v2 adds the M-C1 selectors. A request is identified and answered under
+#: the lowest canonicalization its selectors need (D27).
+SEARCH_SELECTOR_CANONICALIZATION_V1 = "memory.search-selectors/v1"
+SEARCH_SELECTOR_CANONICALIZATION_V2 = "memory.search-selectors/v2"
+#: The highest canonicalization this package serves.
+SEARCH_SELECTOR_CANONICALIZATION = SEARCH_SELECTOR_CANONICALIZATION_V2
 
 
 def normalize_tag_selector(value: tuple[str, ...]) -> tuple[str, ...]:
@@ -181,6 +241,15 @@ class HydrationRequest(BaseModel):
     token_budget: int = Field(default=1_200, ge=128, le=64_000)
     max_records: int = Field(default=40, ge=1, le=200)
     tags: tuple[str, ...] = ()
+    # M-C1 selectors, passed unchanged to the search hydrate runs.
+    author: str | None = Field(default=None, min_length=1, max_length=200)
+    recorded_after: datetime | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
+
+    @field_validator("recorded_after")
+    @classmethod
+    def require_utc_recorded_after(cls, value: datetime | None) -> datetime | None:
+        return require_utc(value)
 
     @field_validator("namespaces")
     @classmethod

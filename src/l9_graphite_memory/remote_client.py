@@ -72,7 +72,6 @@ from l9_graphite_memory.contracts.capabilities import (
     ControlPlaneCapabilities,
 )
 from l9_graphite_memory.contracts.generated_data import MemoryCandidateIngestionResult
-from l9_graphite_memory.contracts.requests import SEARCH_SELECTOR_CANONICALIZATION
 from l9_graphite_memory.errors import L9MemoryError
 from l9_graphite_memory.version import (
     CONTROL_PLANE_CONTRACT_VERSION,
@@ -152,6 +151,19 @@ REMOTE_BLOCKED_OPERATIONS: dict[str, str] = {
         "server's filesystem; neither is available to a signed agent over HTTP (ADR-098)"
     ),
 }
+
+
+def _read_selector_arguments(request: MemorySearchRequest | HydrationRequest) -> dict[str, Any]:
+    """The M-C1 read selectors a request sets, in wire form (unset ones omitted)."""
+
+    arguments: dict[str, Any] = {}
+    if request.author is not None:
+        arguments["author"] = request.author
+    if request.recorded_after is not None:
+        arguments["recorded_after"] = request.recorded_after.isoformat()
+    if request.idempotency_key is not None:
+        arguments["idempotency_key"] = request.idempotency_key
+    return arguments
 
 
 class RemoteFailureKind(str, Enum):
@@ -1097,16 +1109,19 @@ class RemoteMemoryClient:
         }
         if request.recorded_before is not None:
             arguments["recorded_before"] = request.recorded_before.isoformat()
+        arguments.update(_read_selector_arguments(request))
         receipt = self._typed(SearchReceipt, self.call("search", arguments))
-        # The selectors this client sent mean what its canonicalization says.
-        # A server applying another one (or reporting none) may have ignored a
-        # selector, so its hits could be unfiltered: refuse them (M-0).
-        if receipt.selector_canonicalization != SEARCH_SELECTOR_CANONICALIZATION:
+        # The selectors this client sent mean what their canonicalization
+        # says: v1 for the 3.1.0 selector set, v2 once an M-C1 selector is
+        # used (D27). A server applying another one (or reporting none) may
+        # have ignored a selector, so its hits could be unfiltered: refuse them
+        # (M-0).
+        expected = request.selector_canonicalization
+        if receipt.selector_canonicalization != expected:
             raise RemoteMemoryError(
                 RemoteFailureKind.CONTRACT_MISMATCH,
                 "memory.search answered with selector canonicalization "
-                f"{receipt.selector_canonicalization!r}; this client sends "
-                f"{SEARCH_SELECTOR_CANONICALIZATION!r}",
+                f"{receipt.selector_canonicalization!r}; this request needs {expected!r}",
             )
         return receipt
 
@@ -1125,6 +1140,9 @@ class RemoteMemoryClient:
             "token_budget": request.token_budget,
             "max_records": request.max_records,
             "tags": list(request.tags),
+            # M-C1 selectors are sent only when set: a server that does not
+            # know one refuses the argument (M-0) rather than ignoring it.
+            **_read_selector_arguments(request),
         }
         return self._typed(HydrationResult, self.call("hydrate", arguments))
 

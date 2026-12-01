@@ -167,7 +167,11 @@ class RecordStore(Protocol):
         The tag selector is applied inside the store's own predicate, before
         the window is cut: every requested tag must be on the record. A tag
         match therefore can never be displaced by newer untagged records. The
-        window is ``search_candidate_window(request.limit)`` on every store.
+        M-C1 selectors are predicate terms in the same way: ``author`` equals
+        ``provenance.source_agent_id``, ``recorded_after`` is an exclusive
+        lower bound on ``recorded_at``, and ``idempotency_key`` equals the
+        record's key. The window is ``search_candidate_window(request.limit)``
+        on every store.
         """
 
     def list_records(
