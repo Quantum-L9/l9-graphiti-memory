@@ -212,20 +212,79 @@ def test_cli_capabilities_names_contract_and_every_operation(
     assert receipt.exit_codes["dry_run_not_committed"] == 3
 
 
-def test_capabilities_report_the_search_selector_canonicalization(
+#: The capability receipt fields a pre-M-0 (3.0.x) client binds with
+#: ``extra="forbid"``. A field added here breaks every pinned client at
+#: ``connect()``, so none ships before M-0 itself is released (D22).
+_PRE_M0_CAPABILITY_FIELDS = frozenset(
+    {
+        "package",
+        "package_version",
+        "schema_version",
+        "contract_version",
+        "mcp_protocol_version",
+        "http_mcp_protocol_versions",
+        "remote_mcp_contract_version",
+        "lifecycle_operations",
+        "transports",
+        "exit_codes",
+        "generated_data_classes",
+        "candidate_visibilities",
+    }
+)
+_PRE_M0_TRANSPORT_FIELDS = frozenset({"transport", "operations"})
+
+
+def _pre_m0_capabilities_model() -> type[Any]:
+    """The strict main-branch receipt model, as a 3.0.x client validates it."""
+
+    from pydantic import ConfigDict, create_model
+
+    strict = ConfigDict(extra="forbid")
+    transport = create_model(
+        "PreM0TransportSurface",
+        __config__=strict,
+        **{name: (Any, ...) for name in _PRE_M0_TRANSPORT_FIELDS},
+    )
+    fields: dict[str, Any] = {name: (Any, ...) for name in _PRE_M0_CAPABILITY_FIELDS}
+    fields["transports"] = (list[transport], ...)  # type: ignore[valid-type]
+    return create_model("PreM0ControlPlaneCapabilities", __config__=strict, **fields)
+
+
+def test_a_strict_pre_m0_client_validates_this_capability_receipt(
     cli_env: Path, capsys: pytest.CaptureFixture[str], memory_service, principal
 ) -> None:
-    """Consumers bind selectors, not only operation names (M-0)."""
+    """Regression (auditor F1 on #208): M-0 adds no capability field.
 
-    from l9_graphite_memory.contracts import SEARCH_SELECTOR_CANONICALIZATION
+    Every pre-M-0 client validates the receipt with ``extra="forbid"`` in
+    ``connect()``, so a new field would break it on the 3.1.0 deploy.
+    """
 
-    code, payload = _run(capsys, ["capabilities"])
+    model = _pre_m0_capabilities_model()
+    code, cli_payload = _run(capsys, ["capabilities"])
     assert code == 0
-    assert payload["search_selector_canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
-    mcp = MCPToolApplication(memory_service).call(principal, "memory.capabilities", {})
-    assert mcp.search_selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
-    # Absent from an older server's receipt: unknown, never this client's own value.
-    assert ControlPlaneCapabilities().search_selector_canonicalization is None
+    mcp_payload = (
+        MCPToolApplication(memory_service)
+        .call(principal, "memory.capabilities", {})
+        .model_dump(mode="json")
+    )
+    for payload in (cli_payload, mcp_payload):
+        assert set(payload) == _PRE_M0_CAPABILITY_FIELDS
+        model.model_validate(payload)
+    assert set(ControlPlaneCapabilities.model_fields) == _PRE_M0_CAPABILITY_FIELDS
+
+
+def test_search_canonicalization_is_already_on_the_pre_m0_search_receipt(
+    memory_service, principal
+) -> None:
+    """The client's canonicalization check reads only what a 3.1.0 server sends."""
+
+    from l9_graphite_memory.contracts import SEARCH_SELECTOR_CANONICALIZATION, SearchReceipt
+
+    receipt = MCPToolApplication(memory_service).call(
+        principal, "memory.search", {"query": "x", "namespaces": ["repo-a"]}
+    )
+    assert isinstance(receipt, SearchReceipt)
+    assert receipt.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
 
 
 def test_the_remote_client_sends_only_advertised_arguments() -> None:
