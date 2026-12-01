@@ -11,9 +11,10 @@ updated: 2026-12-01
 
 # Five-actor Memory proof kit (campaign DONE item 4)
 
-The operator runs this kit **after** v3.1.0 is deployed to C1. It is not run
-before then: the release hold (D10) is in force. Building the kit ran nothing
-against production.
+The operator runs this kit **once**, after the single C1 deploy of the final
+release (D29), in the same sitting as the 3.2.0 live proof (`PROOF_KIT_3_2_0.md`).
+It is not run once per release, and nothing runs before that deploy. Building the
+kit ran nothing against production.
 
 **What the kit proves.** Five actors each perform one `memory.write_agent`
 into namespace `l9-graphiti-memory` on `https://memory.quantumaipartners.com/mcp`:
@@ -377,7 +378,8 @@ Save each call as `reads/<reader>-get-<author>.json` or
 **Validate.**
 
 ```bash
-python tools/assurance/memory_five_actor_proof.py validate --plan "$RUN/plan.json" --evidence "$RUN"
+python tools/assurance/memory_five_actor_proof.py validate --plan "$RUN/plan.json" --evidence "$RUN" \
+  --expected-version <version of the deployed final release>
 ```
 
 It prints PASS or FAIL for each of 22 checks: plan, healthz, 5 writes,
@@ -388,7 +390,7 @@ It prints PASS or FAIL for each of 22 checks: plan, healthz, 5 writes,
 
 | Evidence | Field | Expected |
 |---|---|---|
-| `healthz.json` | `package_version` | `3.1.0` (`--expected-version` overrides) |
+| `healthz.json` | `package_version` | the deployed final release (`--expected-version`; default `3.1.0`) |
 | | `status` | `complete` |
 | write `result` (WriteReceipt) | `status` | `admitted` (not a dry run: no `dry_run` warning) |
 | | `namespace` | `l9-graphiti-memory` |
