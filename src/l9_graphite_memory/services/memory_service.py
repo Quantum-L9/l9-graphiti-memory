@@ -101,6 +101,7 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.lineage import LineageReplay, LineageReplayer
+from l9_graphite_memory.observability.access_log import log_read
 from l9_graphite_memory.ports import (
     SERVICE_WRITE_CAPABILITY,
     Clock,
@@ -1271,6 +1272,24 @@ class MemoryService:
         return record
 
     def get(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
+        try:
+            record = self._get(principal, record_id)
+        except AuthorizationError:
+            log_read(principal, operation="get", outcome="denied")
+            raise
+        if record is None:
+            log_read(principal, operation="get", outcome="not_found")
+        else:
+            log_read(
+                principal,
+                operation="get",
+                outcome="served",
+                namespaces=(record.namespace,),
+                record_ids=(record.record_id,),
+            )
+        return record
+
+    def _get(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
         record = self._read_for(
             principal, record_id, foreign="record belongs to a different tenant"
         )
@@ -1309,6 +1328,22 @@ class MemoryService:
         return tuple(dict.fromkeys(namespaces))
 
     def search(self, principal: MemoryPrincipal, request: MemorySearchRequest) -> SearchReceipt:
+        try:
+            receipt = self._search(principal, request)
+        except AuthorizationError:
+            log_read(principal, operation="search", outcome="denied", namespaces=request.namespaces)
+            raise
+        log_read(
+            principal,
+            operation="search",
+            outcome="served",
+            namespaces=receipt.namespaces_authorized,
+            record_ids=(hit.record.record_id for hit in receipt.hits),
+            receipt_id=receipt.receipt_id,
+        )
+        return receipt
+
+    def _search(self, principal: MemoryPrincipal, request: MemorySearchRequest) -> SearchReceipt:
         namespaces = self._authorized_search_namespaces(principal, request.namespaces)
         now = self.clock.now()
         effective_request = (
@@ -1334,10 +1369,28 @@ class MemoryService:
             token_budget=request.token_budget,
             tags=request.tags,
         )
-        search = self.search(principal, search_request)
-        return self.budget_allocator.allocate(
+        try:
+            search = self._search(principal, search_request)
+        except AuthorizationError:
+            log_read(
+                principal, operation="hydrate", outcome="denied", namespaces=request.namespaces
+            )
+            raise
+        result = self.budget_allocator.allocate(
             search, task=request.task, token_budget=request.token_budget
         )
+        # One line per read: the inner search is this hydrate, not a second read.
+        log_read(
+            principal,
+            operation="hydrate",
+            outcome="served",
+            namespaces=search.namespaces_authorized,
+            record_ids=dict.fromkeys(
+                record_id for section in result.sections for record_id in section.record_ids
+            ),
+            receipt_id=result.receipt_id,
+        )
+        return result
 
     @staticmethod
     def _overlaps(left: MemoryRecord, right: MemoryRecord) -> bool:
@@ -1528,7 +1581,7 @@ class MemoryService:
         return self.lineage_replayer.replay(principal.tenant_id, namespace, record_id)
 
     def promote(self, principal: MemoryPrincipal, request: PromotionRequest) -> WriteReceipt:
-        record = self.get(principal, request.record_id)
+        record = self._get(principal, request.record_id)
         if record is None:
             raise StoreError(f"record not found: {request.record_id}")
         self.namespace_policy.require(principal, AuthorizationAction.PROMOTE, record.namespace)
