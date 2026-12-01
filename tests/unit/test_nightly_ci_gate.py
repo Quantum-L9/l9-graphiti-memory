@@ -202,7 +202,7 @@ def test_main_records_the_reason_in_outputs_and_summary(gate, tmp_path, monkeypa
 
 def test_ci_has_a_pr_lane_and_a_nightly_lane(ci) -> None:
     triggers = ci[True]
-    assert set(triggers) == {"push", "pull_request", "schedule", "workflow_dispatch"}
+    assert set(triggers) == {"push", "pull_request", "merge_group", "schedule", "workflow_dispatch"}
     assert triggers["push"] == {"branches": ["main"]}
 
 
@@ -217,6 +217,7 @@ def test_validate_runs_in_the_pr_lane_on_the_locked_python(ci) -> None:
     job = ci["jobs"]["validate"]
     assert job["strategy"]["matrix"]["python-version"] == [LOCKED_PYTHON]
     assert "pull_request" in job["if"] and "push" in job["if"]
+    assert "merge_group" in job["if"]
     assert "schedule" not in job["if"]
     sonar = [s for s in job["steps"] if s.get("id") == "sonar_mode"]
     assert sonar and f"matrix.python-version == '{LOCKED_PYTHON}'" in sonar[0]["if"]
@@ -246,6 +247,7 @@ def test_live_service_jobs_run_only_in_the_gated_nightly_lane(ci, name) -> None:
 def test_constellation_contract_stays_in_the_pr_lane(ci) -> None:
     condition = ci["jobs"]["constellation-contract"]["if"]
     assert "pull_request" in condition and "push" in condition
+    assert "merge_group" in condition
 
 
 def test_constellation_sync_builds_only_the_pinned_sdk(ci) -> None:
@@ -254,3 +256,80 @@ def test_constellation_sync_builds_only_the_pinned_sdk(ci) -> None:
     command = sync["run"]
     assert "--no-build" in command
     assert "--no-binary-package constellation-node-sdk" in command
+
+
+# -- merge-queue readiness ------------------------------------------------------
+# GitHub: "You must use the `merge_group` event to trigger your GitHub Actions
+# workflow when a pull request is added to a merge queue" (docs.github.com,
+# "Managing a merge queue"). The default-branch ruleset requires the status
+# check "Analyze (central Core)", which the organization's required workflow
+# org-ci.yml provides from another repository, and every check of the PR lane
+# below must also run on the merge group.
+
+WORKFLOWS = CI_PATH.parent
+#: Workflow file -> the jobs that run on pull requests and must also run on
+#: the merge group commit.
+MERGE_QUEUE_LANE = {"ci.yml": ("validate", "constellation-contract")}
+REQUIRED_CHECKS = {"Analyze (central Core)"}
+
+
+def test_the_pr_lane_runs_on_the_merge_group(ci) -> None:
+    assert ci[True]["merge_group"] == {"types": ["checks_requested"]}
+    for name in MERGE_QUEUE_LANE["ci.yml"]:
+        condition = ci["jobs"][name]["if"]
+        assert "github.event_name == 'merge_group'" in condition, name
+
+
+#: Pull-request workflows that provide no required check. A merge queue waits
+#: only on required checks, so these keep pull_request-only triggers: two of
+#: them are path-filtered, and merge_group has no path filter, so declaring it
+#: would run them on every queued merge.
+NOT_QUEUE_GATING = {"codeql.yml", "l9-repository-corpus-projection.yml", "typescript-client.yml"}
+
+
+def test_every_pull_request_workflow_is_either_queue_ready_or_declared_non_gating() -> None:
+    """A pull_request workflow without merge_group would stall a queue if it were required.
+
+    Each one is either in the merge-queue lane (declares merge_group) or named
+    as non-gating above. A new pull_request workflow must choose one.
+    """
+
+    import yaml
+
+    gating = {}
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        triggers = yaml.safe_load(path.read_text(encoding="utf-8")).get(True) or {}
+        if isinstance(triggers, dict) and "pull_request" in triggers:
+            gating[path.name] = "merge_group" in triggers
+    assert set(MERGE_QUEUE_LANE) <= set(gating)
+    assert set(gating) == set(MERGE_QUEUE_LANE) | NOT_QUEUE_GATING
+    for name in MERGE_QUEUE_LANE:
+        assert gating[name], f"{name} must declare merge_group"
+    for name in NOT_QUEUE_GATING:
+        assert not gating[name], f"{name} declares merge_group; move it to MERGE_QUEUE_LANE"
+
+
+def test_no_job_here_reads_pull_request_only_context() -> None:
+    """github.event.pull_request, HEAD^2 and the PR number do not exist on a merge group."""
+
+    for name in MERGE_QUEUE_LANE:
+        text = (WORKFLOWS / name).read_text(encoding="utf-8")
+        for token in (
+            "github.event.pull_request",
+            "HEAD^2",
+            "github.event.number",
+            "github.head_ref",
+        ):
+            assert token not in text, f"{name} reads {token}"
+
+
+def test_the_required_check_is_not_defined_in_this_repository() -> None:
+    """The required check comes from the organization's org-ci.yml, not from here."""
+
+    import yaml
+
+    names = set()
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).values():
+            names.add(str(job.get("name", "")))
+    assert not REQUIRED_CHECKS & names
