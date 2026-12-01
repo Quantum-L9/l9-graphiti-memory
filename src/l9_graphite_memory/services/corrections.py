@@ -17,21 +17,25 @@ or supersede the corrected record; retirement stays with deterministic
 maintenance under MAINTAIN (ADR-007 unchanged, F06 holds). Readers rank an
 active correction above the record it names (``superseded-pending``).
 
-This module only checks that the correction is well formed at admission. It
-runs after authorization allows the write, so a denied principal never causes
-a store lookup (F12).
+At admission this module checks that a correction is well formed; it runs
+after authorization allows the write, so a denied principal never causes a
+store lookup (F12). At read time it decides which corrections are active and
+how far each corrected record sits from the head of its chain.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime
 from uuid import UUID
 
-from l9_graphite_memory.contracts import MemoryRecord
+from l9_graphite_memory.contracts import MemoryRecord, MemoryState
 from l9_graphite_memory.errors import AdmissionError
 
 #: Tag prefix that marks a record as a correction of the named record id.
 CORRECTS_TAG_PREFIX = "corrects:"
+#: Tag prefixes of a stable key whose chain has a current view (``<prefix>:<id>``).
+STABLE_KEY_PREFIXES = frozenset({"decision", "constraint"})
 
 
 def corrected_record_ids(tags: Iterable[str]) -> tuple[str, ...]:
@@ -98,9 +102,57 @@ def validate_correction(
     return tuple(corrected)
 
 
+def is_active_correction(record: MemoryRecord, corrected: UUID, *, recorded_by: datetime) -> bool:
+    """True when ``record`` is an active correction of ``corrected`` as read at ``recorded_by``.
+
+    Active means: the record is ``ACTIVE``, it carries ``corrects:<corrected>``
+    and lists ``corrected`` in ``references``, and it was recorded no later than
+    the read's transaction-time bound, so a read bounded before the correction
+    existed does not see it.
+    """
+
+    return (
+        record.state is MemoryState.ACTIVE
+        and corrected in record.references
+        and corrects_tag(corrected) in record.tags
+        and record.temporal.recorded_at <= recorded_by
+    )
+
+
+def correction_distances(pending: Mapping[UUID, tuple[UUID, ...]]) -> dict[UUID, int]:
+    """Steps from each corrected record to the head of its correction chain.
+
+    ``pending`` maps a record to the corrections naming it. A record no active
+    correction names is at distance 0; otherwise its distance is one more than
+    the nearest of its corrections. Corrections always name an older, existing
+    record, so the graph has no cycles; a guard keeps a malformed store from
+    looping regardless.
+    """
+
+    distances: dict[UUID, int] = {}
+
+    def distance(record_id: UUID, trail: frozenset[UUID]) -> int:
+        if record_id in distances:
+            return distances[record_id]
+        correctors = pending.get(record_id, ())
+        if not correctors or record_id in trail:
+            value = 0
+        else:
+            value = 1 + min(distance(item, trail | {record_id}) for item in correctors)
+        distances[record_id] = value
+        return value
+
+    for record_id in pending:
+        distance(record_id, frozenset())
+    return distances
+
+
 __all__ = [
     "CORRECTS_TAG_PREFIX",
+    "STABLE_KEY_PREFIXES",
     "corrected_record_ids",
+    "correction_distances",
     "corrects_tag",
+    "is_active_correction",
     "validate_correction",
 ]

@@ -110,6 +110,7 @@ from l9_graphite_memory.ports import (
     SystemClock,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
+from l9_graphite_memory.ports.record_store import REFERENCE_LOOKUP_MAX_IDS
 from l9_graphite_memory.projections.runtime import (
     ProjectionRuntime,
     ProjectionTargetBinding,
@@ -117,7 +118,12 @@ from l9_graphite_memory.projections.runtime import (
 )
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
 from l9_graphite_memory.retrieval import ContextBudgetAllocator, RetrievalPlanner
-from l9_graphite_memory.services.corrections import validate_correction
+from l9_graphite_memory.services.corrections import (
+    STABLE_KEY_PREFIXES,
+    correction_distances,
+    is_active_correction,
+    validate_correction,
+)
 from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION, PACKAGE_VERSION
 
 #: Lifecycle states a new record may supersede. A record in review, or one a
@@ -1372,12 +1378,96 @@ class MemoryService:
             if request.recorded_before is not None
             else request.model_copy(update={"recorded_before": now})
         )
-        return self.retrieval.search(
+        receipt = self.retrieval.search(
             principal.tenant_id,
             effective_request,
             namespaces,
             now=now,
         )
+        return self._rank_corrections(
+            principal.tenant_id,
+            receipt,
+            recorded_by=effective_request.recorded_before or now,
+        )
+
+    def _rank_corrections(
+        self, tenant_id: str, receipt: SearchReceipt, *, recorded_by: datetime
+    ) -> SearchReceipt:
+        """Mark superseded-pending hits and rank each correction above what it corrects (M-E).
+
+        One reverse lookup per namespace finds the active corrections naming
+        the hits. A hit named by one is marked with their ids; hits are then
+        stably ordered by their distance from the head of their correction
+        chain, so a correction precedes the record it corrects and scores are
+        unchanged. Nothing is retired here: that stays with maintenance.
+        """
+
+        if not receipt.hits:
+            return receipt
+        by_namespace: dict[str, list[UUID]] = {}
+        for hit in receipt.hits:
+            by_namespace.setdefault(hit.record.namespace, []).append(hit.record.record_id)
+        pending: dict[UUID, list[UUID]] = {}
+        for namespace, record_ids in by_namespace.items():
+            for start in range(0, len(record_ids), REFERENCE_LOOKUP_MAX_IDS):
+                chunk = tuple(record_ids[start : start + REFERENCE_LOOKUP_MAX_IDS])
+                wanted = set(chunk)
+                for candidate in self.store.list_referencing_records(tenant_id, namespace, chunk):
+                    for corrected in wanted.intersection(candidate.references):
+                        if is_active_correction(candidate, corrected, recorded_by=recorded_by):
+                            pending.setdefault(corrected, []).append(candidate.record_id)
+        if not pending:
+            return receipt
+        marks = {record_id: tuple(ids) for record_id, ids in pending.items()}
+        distances = correction_distances(marks)
+        marked = [
+            hit.model_copy(update={"superseded_pending_by": marks[hit.record.record_id]})
+            if hit.record.record_id in marks
+            else hit
+            for hit in receipt.hits
+        ]
+        ranked = sorted(
+            enumerate(marked),
+            key=lambda item: (distances.get(item[1].record.record_id, 0), item[0]),
+        )
+        return receipt.model_copy(update={"hits": tuple(hit for _, hit in ranked)})
+
+    def current_view(
+        self,
+        principal: MemoryPrincipal,
+        namespace: str,
+        key: str,
+        *,
+        recorded_before: datetime | None = None,
+    ) -> MemoryRecord | None:
+        """The head of a correction chain for a stable key (M-E current view).
+
+        ``key`` is a ``decision:<id>`` or ``constraint:<id>`` tag. The head is
+        the newest active record carrying the key that no active correction
+        names; ``None`` when there is none. ``recorded_before`` reads the chain
+        as it stood at that transaction time. This is an ordinary search, so it
+        is authorized, logged and ranked like one.
+        """
+
+        prefix, _, identity = key.partition(":")
+        if prefix not in STABLE_KEY_PREFIXES or not identity:
+            raise ValueError(
+                f"current view key must be decision:<id> or constraint:<id>, got {key!r}"
+            )
+        receipt = self.search(
+            principal,
+            MemorySearchRequest(
+                query=key,
+                namespaces=(namespace,),
+                tags=(key,),
+                limit=200,
+                recorded_before=recorded_before,
+            ),
+        )
+        current = [hit.record for hit in receipt.hits if not hit.superseded_pending_by]
+        if not current:
+            return None
+        return max(current, key=lambda record: (record.temporal.recorded_at, str(record.record_id)))
 
     def hydrate(self, principal: MemoryPrincipal, request: HydrationRequest) -> HydrationResult:
         # One line per read: the inner search is this hydrate, not a second read.

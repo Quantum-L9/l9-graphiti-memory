@@ -179,3 +179,80 @@ def test_reverse_lookup_agrees_on_every_backend(tmp_path: Path, backend: str) ->
             )
     finally:
         store.close()
+
+
+# -- read side: superseded-pending ranking, head lookup, hydrate marks ---------
+
+
+def _read_side(backend: str, tmp_path: Path) -> dict[str, object]:
+    from l9_graphite_memory.contracts import HydrationRequest, MemorySearchRequest
+
+    store = make_store(backend, tmp_path)
+    store.initialize()
+    try:
+        service = MemoryService(store, NullProjection(), clock=SteppingClock())
+        ids = _build_chain(service)
+        name = dict(zip(ids, ("friday", "monday", "tuesday"), strict=True))
+        reader = _writer()
+        receipt = service.search(
+            reader,
+            MemorySearchRequest(query="deploy", namespaces=("repo-a",), tags=(STABLE_KEY,)),
+        )
+        order = [name[hit.record.record_id] for hit in receipt.hits]
+        marks = {
+            name[hit.record.record_id]: [name[item] for item in hit.superseded_pending_by]
+            for hit in receipt.hits
+        }
+        stamps = [store.get_record(record_id).temporal.recorded_at for record_id in ids]
+        heads = [
+            service.current_view(reader, "repo-a", STABLE_KEY),
+            service.current_view(reader, "repo-a", STABLE_KEY, recorded_before=stamps[1]),
+            service.current_view(reader, "repo-a", STABLE_KEY, recorded_before=stamps[0]),
+            service.current_view(
+                reader, "repo-a", STABLE_KEY, recorded_before=stamps[0] - timedelta(seconds=1)
+            ),
+        ]
+        hydrated = service.hydrate(
+            reader,
+            HydrationRequest(task="deploy day", namespaces=("repo-a",), tags=(STABLE_KEY,)),
+        )
+        pending_in_sections = sorted(
+            name[record_id]
+            for section in hydrated.sections
+            for record_id in section.superseded_pending_record_ids
+        )
+        return {
+            "order": order,
+            "marks": marks,
+            "heads": [None if head is None else name[head.record_id] for head in heads],
+            "hydrate_pending": pending_in_sections,
+        }
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("backend", STORE_BACKENDS)
+def test_read_side_of_the_chain(tmp_path: Path, backend: str) -> None:
+    observed = _read_side(backend, tmp_path)
+    # Each correction ranks above the record it corrects.
+    assert observed["order"] == ["tuesday", "monday", "friday"]
+    assert observed["marks"] == {"tuesday": [], "monday": ["tuesday"], "friday": ["monday"]}
+    # The head now, and as the chain stood when each version was recorded.
+    assert observed["heads"] == ["tuesday", "monday", "friday", None]
+    assert observed["hydrate_pending"] == ["friday", "monday"]
+
+
+def test_read_side_agrees_on_every_backend(tmp_path: Path) -> None:
+    observed = {backend: _read_side(backend, tmp_path / backend) for backend in STORE_BACKENDS}
+    reference = observed["memory"]
+    for backend, value in observed.items():
+        assert value == reference, backend
+
+
+def test_current_view_refuses_a_key_that_is_not_stable(tmp_path: Path) -> None:
+    store = make_store("memory", tmp_path)
+    store.initialize()
+    service = MemoryService(store, NullProjection())
+    for key in ("deploy-day", "decision:", "note:deploy-day"):
+        with pytest.raises(ValueError, match="decision:<id> or constraint:<id>"):
+            service.current_view(_writer(), "repo-a", key)

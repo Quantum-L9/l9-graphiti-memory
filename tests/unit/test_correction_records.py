@@ -238,3 +238,71 @@ def test_corrected_ids_are_deduplicated_in_order() -> None:
     a, b = str(uuid4()), str(uuid4())
     tags = (f"corrects:{a}", "other", f"corrects:{b}", f"corrects:{a}")
     assert corrected_record_ids(tags) == (a, b)
+
+
+# -- read side: ranking overrides relevance and recency -----------------------
+
+
+def test_correction_ranks_above_a_more_relevant_corrected_record(service, store) -> None:
+    from l9_graphite_memory.contracts import MemorySearchRequest
+
+    original = _write(service, _request("release freeze starts friday at noon friday release"))
+    correction = service.write(_writer(), _correction(original, "the freeze moved"))
+    assert correction.status is WriteStatus.ADMITTED
+    request = MemorySearchRequest(query="release freeze friday", namespaces=("repo-a",))
+
+    # Without M-E ranking the corrected record leads on relevance.
+    unranked = service.retrieval.search("tenant-a", request, ("repo-a",), now=service.clock.now())
+    assert next(hit.record.record_id for hit in unranked.hits) == original
+
+    ranked = service.search(_writer(), request)
+    ids = [hit.record.record_id for hit in ranked.hits]
+    assert ids.index(correction.record_id) < ids.index(original)
+    pending = {hit.record.record_id: hit.superseded_pending_by for hit in ranked.hits}
+    assert pending[original] == (correction.record_id,)
+    assert pending[correction.record_id] == ()
+    # Scores are not rewritten: ranking moves position only. The two searches
+    # run a moment apart and the recency factor reads the clock, hence approx.
+    scores = {hit.record.record_id: hit.score for hit in unranked.hits}
+    for hit in ranked.hits:
+        assert hit.score == pytest.approx(scores[hit.record.record_id], rel=1e-6)
+
+
+def test_a_retired_correction_no_longer_marks_its_target(service, store) -> None:
+    from l9_graphite_memory.contracts import MemorySearchRequest
+
+    maintainer = MemoryPrincipal(
+        principal_id="maintainer",
+        tenant_id="tenant-a",
+        read_namespaces=("repo-a",),
+        write_namespaces=("repo-a",),
+        maintain_namespaces=("repo-a",),
+    )
+    original = _write(service, _request("the region is eu-west"))
+    correction = _write(service, _correction(original, "the region is us-east"))
+    retired = service.write(
+        maintainer, _request("the region question is open again", supersedes=(correction,))
+    )
+    assert retired.superseded_record_ids == (correction,)
+
+    receipt = service.search(_writer(), MemorySearchRequest(query="region", namespaces=("repo-a",)))
+    pending = {hit.record.record_id: hit.superseded_pending_by for hit in receipt.hits}
+    assert pending[original] == ()
+
+
+def test_correction_in_another_namespace_marks_nothing(service, store) -> None:
+    """A reader of repo-a never sees a mark it could not read the reason for."""
+
+    from l9_graphite_memory.contracts import MemorySearchRequest
+
+    both = _writer(("repo-a", "repo-b"))
+    original = _write(service, _request("the cache ttl is 60s"), both)
+    # A plain reference from repo-b is not a correction (admission refuses a
+    # cross-namespace corrects: tag), so nothing in repo-b can mark repo-a.
+    _write(
+        service, _request("see the ttl decision", namespace="repo-b", references=(original,)), both
+    )
+    receipt = service.search(
+        _writer(), MemorySearchRequest(query="cache ttl", namespaces=("repo-a",))
+    )
+    assert all(hit.superseded_pending_by == () for hit in receipt.hits)

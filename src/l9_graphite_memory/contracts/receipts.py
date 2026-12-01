@@ -182,6 +182,11 @@ class SearchHit(BaseModel):
     score: float = Field(ge=0.0, le=1.0)
     factors: ScoreFactors
     matched_by: tuple[str, ...] = ()
+    # M-E: the active corrections (``corrects:<this record>``) in the record's
+    # namespace, recorded within the search's transaction-time bound. Non-empty
+    # means the record is superseded-pending: still active, but a correction
+    # names it, and the correction is ranked above it. Empty means current.
+    superseded_pending_by: tuple[UUID, ...] = ()
 
 
 class ProjectionStrategyEvidence(BaseModel):
@@ -270,6 +275,9 @@ class ContextSection(BaseModel):
     record_ids: tuple[UUID, ...]
     tokens_estimated: int = Field(ge=0)
     highest_score: float = Field(ge=0.0, le=1.0)
+    # M-E: the ``record_ids`` of this section that are superseded-pending
+    # (named by an active correction); see ``SearchHit.superseded_pending_by``.
+    superseded_pending_record_ids: tuple[UUID, ...] = ()
 
 
 class HydrationResult(BaseModel):
