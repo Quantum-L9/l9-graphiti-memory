@@ -1,0 +1,33 @@
+import tempfile, pathlib, traceback
+from l9_graphite_memory.adapters import NullProjection, build_store
+from l9_graphite_memory.config import MemorySettings
+from l9_graphite_memory.contracts import MemoryPrincipal, MemoryState
+from l9_graphite_memory.contracts.maintenance import MaintenanceRequest
+from l9_graphite_memory.extraction import SourceDistiller
+from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.maintenance.service import MaintenanceService
+d=pathlib.Path(tempfile.mkdtemp())
+s=build_store(MemorySettings(store_backend="sqlite",data_dir=d,database_path=d/"m.sqlite3"))
+svc=MemoryService(s,NullProjection()); svc.initialize()
+p=MemoryPrincipal(principal_id="a",tenant_id="t",read_namespaces=("r",),write_namespaces=("r",),maintain_namespaces=("r",)) if 'maintain_namespaces' in MemoryPrincipal.model_fields else None
+print("principal fields:",[f for f in MemoryPrincipal.model_fields])
+if p is None:
+    p=MemoryPrincipal(principal_id="a",tenant_id="t",read_namespaces=("r",),write_namespaces=("r",),is_admin=True)
+# L2-004
+long="Short first sentence here. "+"The service "+("x"*230)+" is long."
+try:
+    r=SourceDistiller(svc).distill_text(p,long,source_id="x",namespace="r"); print("L2-004 receipt",r.status,r.written_count)
+except Exception as e:
+    print("L2-004 raised:",type(e).__name__, str(e)[:160])
+print("records after L2-004:",len(s.list_records("t","r",states=(MemoryState.ACTIVE,),limit=100)))
+# L2-006
+r=SourceDistiller(svc).distill_text(p,"The deployment is scheduled for Monday.\nThe deployment is complete.",source_id="doc2",namespace="r")
+print("distilled",r.written_count)
+try:
+    m=MaintenanceService(svc).run(p,MaintenanceRequest(namespace="r"))
+    print("maint",m.status,[ (a.operation.value) for a in m.actions], m.failures)
+except Exception as e:
+    traceback.print_exc()
+for rec in s.list_records("t","r",states=tuple(MemoryState),limit=100):
+    print(rec.state.value, rec.content[:50])
+s.close()

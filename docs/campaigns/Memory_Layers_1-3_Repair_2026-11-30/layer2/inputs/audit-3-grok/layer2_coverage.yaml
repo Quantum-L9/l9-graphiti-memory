@@ -1,0 +1,119 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+repository: https://github.com/Quantum-L9/l9-graphiti-memory
+default_branch_head_observed: true
+runtime_execution: NOT_EXECUTED
+readiness: INSUFFICIENT_EVIDENCE
+components:
+  - component: retrieval
+    source_files_discovered:
+      - src/l9_graphite_memory/retrieval/planner.py
+      - src/l9_graphite_memory/retrieval/ranking.py
+      - src/l9_graphite_memory/retrieval/query_classifier.py
+      - src/l9_graphite_memory/retrieval/budget.py
+      - src/l9_graphite_memory/retrieval/__init__.py
+    source_files_fully_inspected:
+      - src/l9_graphite_memory/retrieval/planner.py
+      - src/l9_graphite_memory/retrieval/ranking.py
+      - src/l9_graphite_memory/retrieval/query_classifier.py
+      - src/l9_graphite_memory/retrieval/budget.py
+    contract_coverage: ARCHITECTURE.md read path; MemorySearchRequest schema not fully re-read this pass
+    integration_coverage: planner-to-store and planner-to-projection runtime inspected; MemoryService.search authorization intersection not re-read
+    runtime_test_coverage: NOT_EXECUTED
+    unverified_behavior:
+      - live ranking quality
+      - store search_records lexical semantics
+      - principal namespace intersection at the service entrypoint
+    coverage_limitations: service entrypoint not fully inspected this pass
+  - component: graph_projection
+    source_files_discovered:
+      - src/l9_graphite_memory/projections/runtime.py
+      - src/l9_graphite_memory/projections/contracts.py
+      - src/l9_graphite_memory/projections/compiler.py
+      - src/l9_graphite_memory/adapters/graphiti_projection.py
+      - src/l9_graphite_memory/services/outbox_worker.py
+      - src/l9_graphite_memory/contracts/projection.py
+    source_files_fully_inspected:
+      - src/l9_graphite_memory/projections/runtime.py
+      - src/l9_graphite_memory/contracts/projection.py
+    source_files_truncated:
+      - src/l9_graphite_memory/adapters/graphiti_projection.py
+      - src/l9_graphite_memory/services/outbox_worker.py
+    contract_coverage: ADR-074/076/084/085/091 as reflected in ARCHITECTURE.md and inspected source
+    integration_coverage: outbox delivery, link install, retire, erase paths inspected through truncation point
+    runtime_test_coverage: NOT_EXECUTED
+    unverified_behavior:
+      - claim_outbox lease SQL
+      - dead-letter replay command
+      - live Graphiti ingest latency versus retry budget
+    coverage_limitations: postgres store and worker tail not fully read
+  - component: graph_intelligence
+    source_files_discovered:
+      - src/l9_graphite_memory/graph/service.py
+      - src/l9_graphite_memory/graph/evidence.py
+      - src/l9_graphite_memory/graph/contracts.py
+      - src/l9_graphite_memory/graph/ports.py
+      - src/l9_graphite_memory/graph/scope.py
+      - src/l9_graphite_memory/graph/algorithm_policy.py
+      - src/l9_graphite_memory/adapters/neo4j_graph_intelligence.py
+    source_files_fully_inspected:
+      - src/l9_graphite_memory/graph/evidence.py
+      - src/l9_graphite_memory/graph/contracts.py
+    source_files_truncated:
+      - src/l9_graphite_memory/graph/service.py
+    source_files_not_read:
+      - src/l9_graphite_memory/adapters/neo4j_graph_intelligence.py
+      - src/l9_graphite_memory/adapters/neo4j_graph_templates.py
+      - src/l9_graphite_memory/graph/ports.py
+      - src/l9_graphite_memory/graph/scope.py
+      - src/l9_graphite_memory/graph/algorithm_policy.py
+    contract_coverage: ADR-086 through ADR-090 as stated in ARCHITECTURE.md and graph contracts
+    integration_coverage: execute authorization, deadline, and evidence linker inspected; Neo4j template family not read
+    runtime_test_coverage: NOT_EXECUTED
+    unverified_behavior:
+      - whether supporting_episode_ids are provider uuids or canonical record ids
+      - GDS cleanup
+      - cross-namespace Cypher confinement
+    coverage_limitations: Neo4j adapter unread
+  - component: extraction
+    source_files_discovered:
+      - src/l9_graphite_memory/extraction/atomic.py
+      - src/l9_graphite_memory/extraction/distiller.py
+      - src/l9_graphite_memory/ingestion/document.py
+      - src/l9_graphite_memory/ingestion/repository.py
+      - src/l9_graphite_memory/ingestion/topology_publication.py
+    source_files_fully_inspected:
+      - src/l9_graphite_memory/extraction/atomic.py
+      - src/l9_graphite_memory/extraction/distiller.py
+    source_files_not_read:
+      - src/l9_graphite_memory/ingestion/document.py
+      - src/l9_graphite_memory/ingestion/repository.py
+      - src/l9_graphite_memory/ingestion/topology_publication.py
+    contract_coverage: ARCHITECTURE.md extraction section; atomic candidate contract
+    integration_coverage: distiller to MemoryService.write inspected
+    runtime_test_coverage: NOT_EXECUTED
+    unverified_behavior:
+      - topology publication admission
+      - provider timeout behavior
+    coverage_limitations: ingestion package not read this pass
+  - component: maintenance
+    source_files_discovered:
+      - src/l9_graphite_memory/maintenance/service.py
+      - src/l9_graphite_memory/maintenance/planner.py
+      - src/l9_graphite_memory/contracts/maintenance.py
+    source_files_fully_inspected:
+      - src/l9_graphite_memory/maintenance/service.py
+      - src/l9_graphite_memory/contracts/maintenance.py
+    source_files_not_read:
+      - src/l9_graphite_memory/maintenance/planner.py
+    contract_coverage: ADR-075/080/081 as reflected in service and contracts
+    integration_coverage: MAINTAIN gate, consolidation, lifecycle, conflict link, quarantine review inspected
+    runtime_test_coverage: NOT_EXECUTED
+    unverified_behavior:
+      - planner selection correctness
+      - watermark advancement on partial runs
+      - concurrent ingestion during a run
+    coverage_limitations: planner unread
+limitations:
+  - No PostgreSQL, Neo4j, Graphiti, or Redis runtime was available in this audit session.
+  - Existing tests were inventoried only by discovery, not executed, and assertions were not re-read.
+  - This is not a Layer 1 or Layer 3 audit.

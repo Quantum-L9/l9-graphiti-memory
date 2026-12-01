@@ -1,0 +1,14 @@
+import tempfile, pathlib
+from l9_graphite_memory.adapters import NullProjection, build_store
+from l9_graphite_memory.config import MemorySettings
+from l9_graphite_memory.contracts import MemoryPrincipal
+from l9_graphite_memory.extraction import SourceDistiller
+from l9_graphite_memory.services import MemoryService
+d=pathlib.Path(tempfile.mkdtemp())
+s=build_store(MemorySettings(store_backend="sqlite",data_dir=d,database_path=d/"m.sqlite3"))
+svc=MemoryService(s,NullProjection()); svc.initialize()
+p=MemoryPrincipal(principal_id="a",tenant_id="t",read_namespaces=("r",),write_namespaces=("r",))
+for i in range(2):
+    r=SourceDistiller(svc).distill_text(p,"Service uses PostgreSQL. Workers require receipts.",source_id="x",namespace="r")
+    print(i,r.written_count,[ (w.status.value, w.record_id is not None) for w in r.write_receipts],[c.source_range for c in []])
+s.close()

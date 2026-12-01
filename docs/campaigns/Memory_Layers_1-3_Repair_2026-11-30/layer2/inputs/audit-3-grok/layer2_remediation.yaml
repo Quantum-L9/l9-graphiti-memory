@@ -1,0 +1,59 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+work_units:
+  - work_unit_id: RU-001
+    related_findings: [L2-003]
+    owner: graph intelligence adapter
+    root_cause: episode uuid and canonical record id are described by two laws
+    corrected_behavior: supporting ids passed to CanonicalEvidenceLinker are canonical record ids, resolved from episode name or an explicit proven mapping
+    affected_interfaces: GraphProviderNode.supporting_episode_ids, CanonicalEvidenceLinker.admit
+    preserved_invariants: unsupported observations stay unsupported; graph results stay advisory
+    dependencies: read neo4j_graph_intelligence.py before editing
+    positive_tests: grounded episode name resolves to the record
+    negative_tests: foreign episode uuid is not fetched as a record id; cross-namespace support is dropped
+    integration_evidence: one fixture graph result and one canonical record
+    acceptance_criteria: linker never calls get_record with an unmapped provider uuid
+    priority: P1_HIGH
+    closure_conditions: unit test names the fixture uuid and record id as different values
+  - work_unit_id: RU-002
+    related_findings: [L2-004]
+    owner: outbox worker and GraphitiProjection
+    root_cause: async ingest absence uses the same terminal budget as hard provider failure
+    corrected_behavior: not-yet-visible episode remains retryable pending; delivered only after delete confirmation; truncated listing never completes erasure
+    affected_interfaces: delete_episode name locator; outbox status
+    preserved_invariants: no success without provider acceptance; canonical record unchanged
+    dependencies: outbox_max_attempts setting
+    positive_tests: delayed listing then one delete
+    negative_tests: truncated listing remains uncompleted; provider error remains retry or dead without delivered
+    integration_evidence: fake transport with queued episode
+    acceptance_criteria: dead-letter reason distinguishes pending ingest from rejected delete
+    priority: P1_HIGH
+    closure_conditions: worker test proves no DELIVERED status before delete result
+  - work_unit_id: RU-003
+    related_findings: [L2-001, L2-002]
+    owner: extraction
+    root_cause: persistence inferred from record_id; assertion not grounded
+    corrected_behavior: written_count ignores dry-run and uncommitted receipts; ungrounded assertions are rejected
+    affected_interfaces: DistillationReceipt, EvidenceBoundProviderExtractor
+    preserved_invariants: all candidates still go through MemoryService.write; no direct store insert
+    dependencies: dry-run receipt warning field
+    positive_tests: committed write counted once
+    negative_tests: dry run counted zero; invented assertion rejected
+    integration_evidence: MemoryService fake receipt
+    acceptance_criteria: distillation receipt cannot report written_count greater than committed records
+    priority: P2_MEDIUM
+    closure_conditions: two unit tests, one per finding
+  - work_unit_id: RU-004
+    related_findings: [L2-005, L2-006]
+    owner: retrieval planner and maintenance store
+    root_cause: strategy success proxy; watermark behavior unread
+    corrected_behavior: strategy fields match executed work; partial maintenance does not skip failed actions
+    affected_interfaces: SearchReceipt.strategies_succeeded; MaintenanceRunReceipt watermark
+    preserved_invariants: store failure remains FAILED; MAINTAIN remains required
+    dependencies: read save_maintenance_run before changing watermark
+    positive_tests: lexical success only after lexical scoring
+    negative_tests: failed maintenance action retried
+    integration_evidence: planner receipt fixture; maintenance store fixture
+    acceptance_criteria: no false strategy success and no lost failed action
+    priority: P2_MEDIUM
+    closure_conditions: tests for both receipts
+do_not_implement_in_audit: true

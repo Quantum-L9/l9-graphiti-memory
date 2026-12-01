@@ -1,0 +1,110 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+edges:
+  - consumer: retrieval
+    provider: canonical_record_store
+    classification: REQUIRED_FOR_CAPABILITY
+    initialization: RetrievalPlanner requires a RecordStore. Store failure yields FAILED, not an empty COMPLETE.
+    configuration: store backend sqlite or postgres, explicit
+    authority: ARCHITECTURE.md read path; ADR-002 MemoryService
+    source_evidence: src/l9_graphite_memory/retrieval/planner.py
+    failure_propagation: store exception fails the search receipt
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: retrieval
+    provider: graph_projection
+    classification: OPTIONAL_ENHANCEMENT
+    initialization: none projection runtime has no targets. Graph strategies are dropped from attempted strategies when no projection is attempted.
+    configuration: projection backend none, http, or zep; manifest targets may be required
+    authority: ADR-084; ADR-097 optional projections
+    source_evidence: projections/runtime.py ProjectionRuntime.legacy; retrieval/planner.py
+    failure_propagation: optional target failure is PARTIAL; required target failure is FAILED
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: retrieval
+    provider: graph_intelligence
+    classification: UNUSED
+    initialization: RetrievalPlanner does not construct GraphIntelligenceService.
+    configuration: none in planner
+    authority: ADR-086 sibling boundary
+    source_evidence: retrieval/planner.py imports
+    failure_propagation: none observed in planner
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: graph_projection
+    provider: canonical_record_store
+    classification: REQUIRED_WHEN_CONFIGURED
+    initialization: OutboxWorker reads committed events and records. It does not create canonical records.
+    configuration: outbox worker process
+    authority: ADR-070; ADR-074
+    source_evidence: services/outbox_worker.py
+    failure_propagation: provider failure retries then dead-letters; canonical write already committed
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: graph_projection
+    provider: graphiti_or_zep
+    classification: OPTIONAL_ENHANCEMENT
+    initialization: none adapter yields no delivery targets
+    configuration: L9_MEMORY_PROJECTION_BACKEND or manifest
+    authority: ADR-097
+    source_evidence: projections/runtime.py; adapters/graphiti_projection.py
+    failure_propagation: does not roll back canonical commit
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: graph_intelligence
+    provider: neo4j_read_port
+    classification: OPTIONAL_ENHANCEMENT
+    initialization: port injected; disabled backend must not be required unless config.required
+    configuration: graph_intelligence_backend none or neo4j
+    authority: ADR-086; ADR-090
+    source_evidence: graph/service.py capability_report ready rule
+    failure_propagation: FAILED receipt, not empty COMPLETE, on inspected execute path
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: graph_intelligence
+    provider: redis
+    classification: UNUSED
+    initialization: not present in inspected graph service constructor
+    configuration: none observed
+    authority: audit hypothesis
+    source_evidence: graph/service.py __init__
+    failure_propagation: not observed
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: graph_intelligence
+    provider: graph_projection_adapter
+    classification: REQUIRED_WHEN_CONFIGURED
+    initialization: graph.search uses projection adapter when operation is a search strategy. Structural operations use the port.
+    configuration: one active graph-search target
+    authority: projections/runtime.py graph_projection_target
+    source_evidence: graph/service.py SEARCH_STRATEGIES; projections/runtime.py
+    failure_propagation: multiple active graph targets fail configuration closed
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: extraction
+    provider: memory_service
+    classification: REQUIRED_FOR_CAPABILITY
+    initialization: SourceDistiller calls service.write for every candidate
+    configuration: none for graph
+    authority: ADR-002; extraction section of ARCHITECTURE.md
+    source_evidence: extraction/distiller.py
+    failure_propagation: rejected writes become failed receipts; no direct store write in distiller
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: extraction
+    provider: graph_projection
+    classification: UNUSED
+    initialization: distiller has no projection dependency
+    configuration: none
+    authority: dependency independence hypothesis
+    source_evidence: extraction/distiller.py
+    failure_propagation: none
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: maintenance
+    provider: memory_service
+    classification: REQUIRED_FOR_CAPABILITY
+    initialization: MaintenanceService requires MemoryService and MAINTAIN authority
+    configuration: scheduled runner not inspected
+    authority: ADR-075; ADR-074 transition_lifecycle
+    source_evidence: maintenance/service.py
+    failure_propagation: action errors become receipt failures; no direct lifecycle store write in inspected apply paths
+    verification_status: SOURCE_LEVEL_PROVEN
+  - consumer: maintenance
+    provider: neo4j
+    classification: UNUSED
+    initialization: inspected service does not open Neo4j
+    configuration: none
+    authority: dependency independence hypothesis
+    source_evidence: maintenance/service.py
+    failure_propagation: derived consistency depends on outbox, not on Neo4j at maintenance time
+    verification_status: SOURCE_LEVEL_PROVEN

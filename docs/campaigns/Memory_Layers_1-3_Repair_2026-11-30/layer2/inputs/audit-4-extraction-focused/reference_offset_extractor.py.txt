@@ -1,0 +1,39 @@
+"""Reference (NOT applied) offset-derived coordinate computation for L2-EXT-001.
+
+Keeps DeterministicAtomicExtractor's segmentation regex and every other field
+unchanged; only start_line/end_line are derived from match offsets in the
+untouched input. Offsets are returned too (SourceRange supports them).
+"""
+from __future__ import annotations
+import re
+
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")  # identical to atomic.py:31
+
+
+def _line_starts(text: str) -> list[int]:
+    # Mirrors str.splitlines() for \n, \r\n and lone \r (the provider path uses splitlines()).
+    starts = [0]
+    for m in re.finditer(r"\r\n|\r|\n", text):
+        starts.append(m.end())
+    return starts
+
+
+def _line_of(starts: list[int], offset: int) -> int:
+    import bisect
+    return bisect.bisect_right(starts, offset)
+
+
+def segments(text: str):
+    """Yield (sentence, start_line, end_line, start_offset, end_offset) for non-empty fragments."""
+    starts = _line_starts(text)
+    pos = 0
+    bounds = [(m.start(), m.end()) for m in _SENTENCE.finditer(text)] + [(len(text), len(text))]
+    for sep_start, sep_end in bounds:
+        raw = text[pos:sep_start]
+        lead = len(raw) - len(raw.lstrip())
+        sentence = raw.strip()
+        if sentence:
+            s_off = pos + lead
+            e_off = s_off + len(sentence)
+            yield sentence, _line_of(starts, s_off), _line_of(starts, e_off - 1), s_off, e_off
+        pos = sep_end

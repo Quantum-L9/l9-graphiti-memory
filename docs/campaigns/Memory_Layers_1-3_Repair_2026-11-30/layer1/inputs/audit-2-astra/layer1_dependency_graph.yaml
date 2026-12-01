@@ -1,0 +1,99 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+scope: observed edges only
+edges:
+- consumer: build_runtime
+  provider: build_store
+  classification: REQUIRED_FOUNDATION
+  initialization: before providers
+  failure: initialization or transition error aborts
+  source: runtime.py / adapters/factory.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: build_store
+  provider: PostgresRecordStore + psycopg2
+  classification: REQUIRED_FOUNDATION
+  initialization: postgres selected, DSN required
+  failure: no factory fallback
+  source: adapters/factory.py / adapters/postgres_store.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: build_store
+  provider: detect_backend_transition
+  classification: REQUIRED_FOUNDATION
+  initialization: after initialization
+  failure: blocking report closes store and raises
+  source: adapters/factory.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: MemoryService
+  provider: RecordStore
+  classification: REQUIRED_FOUNDATION
+  initialization: constructor and canonical operations
+  failure: normal commit errors not success
+  source: services/memory_service.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: MemoryService
+  provider: NamespacePolicy + AdmissionEngine + normalize_candidate
+  classification: REQUIRED_FOUNDATION
+  initialization: defaults constructed; evaluated per ordinary write
+  failure: denial -> rejected decision
+  source: services/memory_service.py / admission/engine.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: MemoryService
+  provider: MemoryRecord, receipts and requests
+  classification: REQUIRED_FOUNDATION
+  initialization: typed construction before store commit
+  failure: model mismatch prevents commit
+  source: contracts/memory.py / contracts/requests.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: MemoryService
+  provider: ProjectionRuntime abstraction
+  classification: REQUIRED_FOUNDATION
+  initialization: coerced at construction; target enumeration on write
+  failure: provider not necessarily selected
+  source: services/memory_service.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: build_projection
+  provider: Graphiti HTTP / Zep adapter
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization: legacy none -> NullProjection; manifest binds per target
+  failure: configured delivering target can fail startup
+  source: adapters/factory.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: build_graph_intelligence
+  provider: Neo4j driver adapter
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization: none -> NullGraphIntelligence
+  failure: invalid enabled selection aborts startup
+  source: adapters/factory.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: build_active_memory
+  provider: Redis adapters
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization: none -> null store and bus
+  failure: selected invalid credentials/driver abort construction
+  source: adapters/factory.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: MemoryRuntime
+  provider: active/graph Python wrappers
+  classification: REQUIRED_FOUNDATION
+  initialization: module imports and composition even when disabled
+  failure: transitive import behavior unverified
+  source: runtime.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability
+- consumer: MemoryRuntime.readiness
+  provider: family health
+  classification: REQUIRED_FOUNDATION
+  initialization: on readiness call, not write
+  failure: canonical always required; active projection selected -> required; graph/Redis policy separate
+  source: runtime.py
+  authority: ARCHITECTURE.md; AGENTS.md; implementation named in source
+  assessment: SOURCE_LEVEL_PROVEN for indicated branch, not backend availability

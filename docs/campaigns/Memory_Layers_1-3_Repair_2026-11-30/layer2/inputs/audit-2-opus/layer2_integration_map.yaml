@@ -1,0 +1,7 @@
+flows:
+  - {name: Source->Extraction->Admission->Store->Retrieval, verified: PARTIAL, findings: [L2-003, L2-004, L2-005, L2-007]}
+  - {name: Canonical commit->Outbox->Worker->Graphiti, verified: PARTIAL, findings: [L2-001, L2-002]}
+  - {name: Graph->Canonical evidence->Result, verified: SOURCE_LEVEL_PROVEN (rehydration under tenant/namespace/ACTIVE/temporal), findings: [L2-009, L2-016]}
+  - {name: Maintenance->Retrieval eligibility, verified: SOURCE_LEVEL_PROVEN via transition_lifecycle, findings: [L2-006, L2-012]}
+  - {name: Maintenance->Graph consistency, verified: PARTIAL (retire intent atomic per ARCHITECTURE; orphan path L2-001)}
+  - {name: Failure/recovery, verified: PARTIAL, findings: [L2-011, L2-012]}

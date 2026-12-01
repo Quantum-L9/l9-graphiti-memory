@@ -1,0 +1,19 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+source_type: Text and UTF-8 path distillation
+extraction_implementation:
+- DeterministicAtomicExtractor
+- EvidenceBoundProviderExtractor
+candidate_memory_contract: AtomicMemoryCandidate
+provenance_handling: Digest preserved; deterministic ranges defective
+normalization_behavior: MemoryService normalization called; normalizer not fully audited
+admission_integration: SourceDistiller -> MemoryService.write -> _admit -> AdmissionEngine.evaluate
+  -> commit_write
+duplicate_handling: Digest/range/content-derived explicit idempotency key; retry tests
+  not executed
+failure_and_retry_behavior: Write exceptions abort loop; prior writes may have committed;
+  receipt completeness after partial failure unverified
+verified_correctness: FAIL_BOUNDED_SOURCE_REVIEW
+findings:
+- L2-EXT-001
+- L2-EXT-002
+- L2-EXT-003

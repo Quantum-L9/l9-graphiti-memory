@@ -1,0 +1,101 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+implementation_authorized: false
+work_units:
+- work_unit_id: WU-1
+  related_findings:
+  - L2-EXT-001
+  authoritative_correction_owner: src/l9_graphite_memory/extraction/atomic.py::DeterministicAtomicExtractor.extract
+  root_cause: Source positions are derived from split-fragment counts rather than
+    original character offsets.
+  exact_corrected_behavior: Derive physical line coordinates from offsets in the untouched
+    input; preserve sentence boundaries and original digest.
+  affected_interfaces:
+  - DeterministicAtomicExtractor.extract
+  preserved_invariants:
+  - MemoryService remains the only canonical write authority
+  - No new canonical store
+  - No mandatory graph or LLM dependency
+  - Original source digest and lineage retained
+  dependencies: []
+  positive_regression_tests:
+  - Every emitted range selects content supporting that candidate
+  negative_regression_tests:
+  - Two sentences on one line both cite line 1
+  - Blank lines preserve physical positions
+  required_integration_evidence: Passing real-module coordinate tests and source-to-canonical
+    provenance test
+  acceptance_criteria:
+  - Two sentences on one line both cite line 1
+  - Blank lines preserve physical positions
+  - Every emitted range selects content supporting that candidate
+  priority: P1_HIGH
+  closure_conditions:
+  - Immutable fix revision recorded
+  - Actual tests executed; failures and skips preserved
+  - PostgreSQL witnesses run for canonical persistence claims
+- work_unit_id: WU-2
+  related_findings:
+  - L2-EXT-002
+  authoritative_correction_owner: src/l9_graphite_memory/extraction/atomic.py::EvidenceBoundProviderExtractor.extract
+  root_cause: Syntactic validation of a second semantic payload is mistaken for source
+    grounding.
+  exact_corrected_behavior: Keep source-contained content; derive structured assertions
+    deterministically where supported or omit/reject unverified provider assertions.
+    Do not add an LLM dependency.
+  affected_interfaces:
+  - EvidenceBoundProviderExtractor.extract
+  preserved_invariants:
+  - MemoryService remains the only canonical write authority
+  - No new canonical store
+  - No mandatory graph or LLM dependency
+  - Original source digest and lineage retained
+  dependencies: []
+  positive_regression_tests:
+  - Admission is still invoked for every accepted candidate
+  negative_regression_tests:
+  - Source says Service uses PostgreSQL; provider assertion says Service uses MongoDB;
+    unsupported assertion is not persisted
+  - Correct supported assertions remain supported
+  required_integration_evidence: Negative provider test plus actual PostgreSQL distillation/admission/persistence
+    witness
+  acceptance_criteria:
+  - Source says Service uses PostgreSQL; provider assertion says Service uses MongoDB;
+    unsupported assertion is not persisted
+  - Correct supported assertions remain supported
+  - Admission is still invoked for every accepted candidate
+  priority: P1_HIGH
+  closure_conditions:
+  - Immutable fix revision recorded
+  - Actual tests executed; failures and skips preserved
+  - PostgreSQL witnesses run for canonical persistence claims
+- work_unit_id: WU-3
+  related_findings:
+  - L2-EXT-003
+  authoritative_correction_owner: src/l9_graphite_memory/extraction/distiller.py::SourceDistiller.distill_text
+  root_cause: Record identity is used as evidence of persistence.
+  exact_corrected_behavior: Report zero writes on dry runs; define replay/new-write/quarantine
+    counts explicitly without changing admission semantics accidentally.
+  affected_interfaces:
+  - SourceDistiller.distill_text
+  preserved_invariants:
+  - MemoryService remains the only canonical write authority
+  - No new canonical store
+  - No mandatory graph or LLM dependency
+  - Original source digest and lineage retained
+  dependencies: []
+  positive_regression_tests:
+  - Replay and quarantine semantics explicitly tested
+  negative_regression_tests:
+  - 'Admitted dry run: candidate_count > 0, written_count == 0, no record persisted'
+  - Real admitted write reports actual durable result
+  required_integration_evidence: Passing distillation-level dry-run test and verified
+    store contents
+  acceptance_criteria:
+  - 'Admitted dry run: candidate_count > 0, written_count == 0, no record persisted'
+  - Real admitted write reports actual durable result
+  - Replay and quarantine semantics explicitly tested
+  priority: P2_MEDIUM
+  closure_conditions:
+  - Immutable fix revision recorded
+  - Actual tests executed; failures and skips preserved
+  - PostgreSQL witnesses run for canonical persistence claims

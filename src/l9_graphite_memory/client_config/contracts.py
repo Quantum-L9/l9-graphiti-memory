@@ -14,9 +14,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from l9_graphite_memory.contracts.temporal import utc_now
 from l9_graphite_memory.version import CLIENT_CONFIG_POLICY_VERSION
@@ -40,16 +41,72 @@ class ClientConfigStatus(str, Enum):
     FAILED = "failed"
 
 
+class ManagedTransport(str, Enum):
+    """Transport of the managed entry. ``http`` is the hosted door (ADR-100)."""
+
+    STDIO = "stdio"
+    HTTP = "http"
+
+
 class ManagedServerEntry(BaseModel):
-    """The exact managed MCP server entry the configurator owns."""
+    """The exact managed MCP server entry the configurator owns.
+
+    A ``stdio`` entry is an argv (``command`` + ``args``). An ``http`` entry is
+    a native Streamable HTTP client: ``url`` plus Cursor's static OAuth
+    ``auth`` object naming a *public* PKCE client id and its scopes. Neither
+    shape can carry an ``env`` block, ``headers``, a bearer or a client secret:
+    the model has no field for them and :meth:`as_config` cannot emit them.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     key: str
-    command: str
-    args: tuple[str, ...]
+    transport: ManagedTransport = ManagedTransport.STDIO
+    command: str | None = None
+    args: tuple[str, ...] = ()
+    url: str | None = None
+    client_id: str | None = None
+    scopes: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _shape_matches_transport(self) -> ManagedServerEntry:
+        if self.transport is ManagedTransport.STDIO:
+            if not self.command or not self.command.strip():
+                raise ValueError("a stdio entry requires a command")
+            if self.url or self.client_id or self.scopes:
+                raise ValueError("a stdio entry carries no url, client id or scopes")
+            return self
+        if self.command or self.args:
+            raise ValueError("an http entry carries no command or args")
+        url = self.url or ""
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.hostname:
+            raise ValueError("an http entry requires an https url")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("an http entry url carries no userinfo, query or fragment")
+        if not self.client_id or not self.client_id.strip():
+            raise ValueError("an http entry requires a public OAuth client id")
+        if not self.scopes or any(not scope.strip() for scope in self.scopes):
+            raise ValueError("an http entry requires its OAuth scopes")
+        return self
+
+    @property
+    def argv(self) -> tuple[str, ...]:
+        """Launch argv for a stdio entry; empty for a remote entry."""
+        if self.transport is ManagedTransport.STDIO and self.command:
+            return (self.command, *self.args)
+        return ()
 
     def as_config(self) -> dict[str, object]:
+        if self.transport is ManagedTransport.HTTP:
+            # Cursor static OAuth for a remote server (cursor.com/docs/mcp):
+            # ``url`` plus ``auth.CLIENT_ID`` / ``auth.scopes``. A public PKCE
+            # client has no CLIENT_SECRET, so the field is never written.
+            return {
+                "type": "http",
+                "url": self.url,
+                "auth": {"CLIENT_ID": self.client_id, "scopes": list(self.scopes)},
+            }
         return {"command": self.command, "args": list(self.args)}
 
 
@@ -70,6 +127,12 @@ class CursorConfigInspection(BaseModel):
     managed_entry_present: bool = False
     managed_entry_current: bool = False
     managed_entry_has_env: bool = False
+    #: The managed entry carries ``headers`` or a secret ``auth`` field
+    #: (``CLIENT_SECRET``, a token). Both are forbidden in the managed entry.
+    managed_entry_has_credential: bool = False
+    #: Transport of the entry currently on disk, when one is present and its
+    #: shape is recognizable; ``None`` otherwise.
+    managed_entry_transport: ManagedTransport | None = None
     unmanaged_server_keys: tuple[str, ...] = ()
     unknown_top_level_keys: tuple[str, ...] = ()
     config_sha256: str | None = Field(default=None, pattern=_SHA256)
@@ -89,7 +152,12 @@ class ClientConfigReceipt(BaseModel):
     path: str
     changed: bool = False
     managed_entry_present: bool = False
+    #: Transport of the entry this operation targets.
+    transport: ManagedTransport = ManagedTransport.STDIO
+    #: Launch argv of a stdio entry; empty for an http entry.
     command_argv: tuple[str, ...] = ()
+    #: Resource URL of an http entry; never carries credentials.
+    server_url: str | None = None
     pre_sha256: str | None = Field(default=None, pattern=_SHA256)
     post_sha256: str | None = Field(default=None, pattern=_SHA256)
     backup_path: str | None = None

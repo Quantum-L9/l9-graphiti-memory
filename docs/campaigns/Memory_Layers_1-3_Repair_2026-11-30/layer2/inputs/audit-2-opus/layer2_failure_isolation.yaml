@@ -1,0 +1,9 @@
+- {scenario: Graphiti down, canonical: continues, retrieval: PARTIAL unless projection_required, readiness: NOT READY (L2-011), evidence: source}
+- {scenario: Neo4j down, graph_intel: FAILED receipts, search: unaffected, evidence: source}
+- {scenario: projection backlog, retrieval: canonical authoritative; graph hits rehydrated, evidence: source}
+- {scenario: extraction provider down, result: exception, no writes, evidence: source}
+- {scenario: maintenance down, canonical: unaffected, evidence: source}
+- {scenario: graph intel disabled, retrieval: unaffected (not a dependency), evidence: source}
+- {scenario: Redis down, layer2: unaffected, evidence: source}
+- {scenario: Postgres down, retrieval: FAILED (never empty COMPLETE), graph: rehydration_error, evidence: source}
+runtime: NOT_EXECUTED for all

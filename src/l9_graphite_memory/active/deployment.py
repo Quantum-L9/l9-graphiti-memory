@@ -27,7 +27,9 @@ from enum import Enum
 
 from l9_graphite_memory.active.errors import ActiveMemoryError
 
-_IDENTIFIER_PATTERN = re.compile(r"^[a-z0-9._:-]{1,128}$")
+# Applied with ``fullmatch``: a bare ``$`` also matches before a trailing
+# newline, so ``match`` alone would accept "abc\n" at the pattern level.
+_IDENTIFIER_PATTERN = re.compile(r"[a-z0-9._:-]{1,128}")
 _HASH_ALGORITHM_VERSION = "v1"
 
 
@@ -66,7 +68,7 @@ def validate_identifier(value: str, *, field_name: str) -> str:
     """
     if not isinstance(value, str) or not value:
         raise DeploymentIdentityError(f"{field_name} must be a non-empty string")
-    if not _IDENTIFIER_PATTERN.match(value):
+    if not _IDENTIFIER_PATTERN.fullmatch(value):
         raise DeploymentIdentityError(
             f"{field_name}={value!r} is invalid; must match "
             f"{_IDENTIFIER_PATTERN.pattern} (1-128 chars, lowercase "
