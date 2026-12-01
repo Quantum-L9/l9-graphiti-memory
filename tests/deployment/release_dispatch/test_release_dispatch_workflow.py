@@ -31,8 +31,13 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
 DISPATCHER = WORKFLOWS / "release-dispatch.yml"
 RELEASE = WORKFLOWS / "release-container.yml"
+RELEASE_AUTOMATION = WORKFLOWS / "release.yml"
 FULL_SHA = re.compile(r"@[0-9a-f]{40}$")
 DISPATCHING = re.compile(r"\bgh\s+workflow\s+run\b|/dispatches\b")
+#: The single dispatch release.yml may make: publish.yml on the release tag.
+DISPATCH_PUBLISH = re.compile(
+    r"gh workflow run publish\.yml --ref \"\$TAG\" -f release_tag=\"\$TAG\""
+)
 
 
 def _workflow(path: Path = DISPATCHER) -> dict[Any, Any]:
@@ -157,13 +162,30 @@ def test_the_only_dispatch_is_release_container_on_the_tag() -> None:
     )
     dispatching_steps = [s["name"] for s in _steps() if DISPATCHING.search(str(s.get("run", "")))]
     assert dispatching_steps == ["Dispatch the release as the repository bot"]
-    # No other workflow dispatches a workflow run.
+    # No other workflow dispatches a workflow run, except the one expected path
+    # below: release.yml's tag job dispatches publish.yml (and nothing else) on
+    # the release tag, so publish.yml stays the only PyPI publisher behind its
+    # `release` environment (lane RELEASE-AUTOMATE, #221).
+    expected = {
+        (RELEASE_AUTOMATION.name, "tag", "Dispatch publish.yml on the tag (pypi_action=publish)")
+    }
+    found = set()
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         if path == DISPATCHER:
             continue
         for job_name, job in (_workflow(path).get("jobs") or {}).items():
             for step in job.get("steps") or []:
-                assert not DISPATCHING.search(str(step.get("run", ""))), f"{path.name}:{job_name}"
+                run = str(step.get("run", ""))
+                if not DISPATCHING.search(run):
+                    continue
+                key = (path.name, job_name, step.get("name"))
+                assert key in expected, f"{path.name}:{job_name}"
+                found.add(key)
+                assert DISPATCH_PUBLISH.findall(run) == [
+                    'gh workflow run publish.yml --ref "$TAG" -f release_tag="$TAG"'
+                ], run
+                assert len(DISPATCHING.findall(run)) == 1, run
+    assert found == expected
 
 
 def test_the_dispatcher_does_not_duplicate_or_replace_release_gates() -> None:
