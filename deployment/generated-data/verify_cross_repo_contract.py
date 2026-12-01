@@ -5,8 +5,8 @@
 #   layer: repository
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-22
+#   version: 2.3.0
+#   updated: 2026-12-01
 
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ except ImportError as exc:
 DEPLOYMENT = Path(__file__).resolve().parent
 GENERATED_DATA_AGENT_DIR = Path("environment/agents/generated-data")
 CAPABILITY_MANIFEST = "capability-manifest.yaml"
+#: Prefix of an ``other_producer_classes`` value: a path in the Cursor-Governance checkout.
+CURSOR_PRODUCER_PREFIX = "cursor-governance/"
 
 
 def locate_cursor_root(explicit: str | None) -> Path:
@@ -70,12 +72,61 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def other_producer_differences(
+    declared: object,
+    supported_classes: set[str],
+    cursor: Path,
+) -> tuple[set[str], dict[str, Path], list[str]]:
+    """Validate ``candidate_ingress.other_producer_classes`` (D20).
+
+    Returns the exempt classes, their producer files and the differences. A
+    declared class is exempt from the generated-data producer check only when
+    it is a supported class and its declared Cursor-Governance producer file
+    exists and names it. Anything malformed fails closed: nothing is exempted
+    from a declaration that cannot be verified.
+    """
+
+    if declared is None:
+        return set(), {}, []
+    if not isinstance(declared, dict):
+        return set(), {}, ["other_producer_classes must be a mapping of class to producer path"]
+    exempt: set[str] = set()
+    files: dict[str, Path] = {}
+    differences: list[str] = []
+    for name, producer in sorted(declared.items(), key=lambda item: str(item[0])):
+        if name not in supported_classes:
+            differences.append(f"Other-producer class is not a supported class: {name}")
+            continue
+        if not isinstance(producer, str) or not producer.startswith(CURSOR_PRODUCER_PREFIX):
+            differences.append(
+                f"Other-producer class {name} must name a {CURSOR_PRODUCER_PREFIX}<path> producer"
+            )
+            continue
+        relative = Path(producer[len(CURSOR_PRODUCER_PREFIX) :])
+        path = (cursor / relative).resolve()
+        if relative.is_absolute() or ".." in relative.parts or not path.is_file():
+            differences.append(f"Other-producer file for {name} not found: {producer}")
+            continue
+        if name not in strings_in_python(path):
+            differences.append(f"Other-producer file for {name} does not name it: {producer}")
+            continue
+        exempt.add(name)
+        files[name] = path
+    return exempt, files, differences
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cursor-root")
+    parser.add_argument(
+        "--manifest",
+        default=str(DEPLOYMENT / CAPABILITY_MANIFEST),
+        help="capability manifest to verify (default: the deployed manifest)",
+    )
     args = parser.parse_args()
 
     cursor = locate_cursor_root(args.cursor_root)
+    manifest_path = Path(args.manifest)
 
     producer_files = {
         "candidate": (cursor / GENERATED_DATA_AGENT_DIR / "adapters" / "graphiti_memory.py"),
@@ -86,7 +137,7 @@ def main() -> int:
         ),
     }
 
-    manifest = yaml.safe_load((DEPLOYMENT / CAPABILITY_MANIFEST).read_text(encoding="utf-8"))
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
 
     supported_classes = set(manifest["candidate_ingress"]["supported_classes"])
     reuse_outcomes = set(manifest["reuse"]["supported_outcomes"])
@@ -121,9 +172,13 @@ def main() -> int:
         invalidation_events,
     )
 
-    differences: list[str] = []
+    other_classes, other_files, differences = other_producer_differences(
+        manifest["candidate_ingress"].get("other_producer_classes"),
+        supported_classes,
+        cursor,
+    )
 
-    missing_supported = supported_classes - producer_supported
+    missing_supported = supported_classes - producer_supported - other_classes
     if missing_supported:
         differences.append(
             "Producer adapter does not expose expected classes: "
@@ -168,14 +223,22 @@ def main() -> int:
             }
             for key, path in producer_files.items()
         },
+        "other_producer_files": {
+            name: {
+                "path": str(path),
+                "sha256": sha256(path),
+            }
+            for name, path in other_files.items()
+        },
         "consumer_files": {
             "manifest": {
-                "path": str(DEPLOYMENT / CAPABILITY_MANIFEST),
-                "sha256": sha256(DEPLOYMENT / CAPABILITY_MANIFEST),
+                "path": str(manifest_path),
+                "sha256": sha256(manifest_path),
             }
         },
         "observed": {
             "producer_supported_classes": sorted(producer_supported),
+            "other_producer_classes": sorted(other_classes),
             "producer_reuse_outcomes": sorted(producer_reuse),
             "producer_invalidation_events": sorted(producer_invalidation),
         },

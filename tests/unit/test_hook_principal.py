@@ -27,9 +27,15 @@ from l9_graphite_memory.contracts.identity import (
     HookEnvelope,
 )
 from l9_graphite_memory.errors import AuthenticationError, AuthorizationError, ConfigurationError
-from l9_graphite_memory.mcp_tools import MCPToolApplication, tool_definitions, tool_definitions_for
+from l9_graphite_memory.mcp_tools import (
+    SURFACE_CLAIM_WARNING,
+    MCPToolApplication,
+    tool_definitions,
+    tool_definitions_for,
+)
 from l9_graphite_memory.repository_corpus import RepositoryCorpusError
 from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.memory_service import HOOK_TRUST_CAP, TRUST_CLAMPED_WARNING
 from tests.unit.test_derived_grants import MIXED
 
 CLIENT_ID = "hook-m2m-client"
@@ -285,6 +291,90 @@ def test_a_zero_record_envelope_refuses_every_write() -> None:
         enforce_hook_envelope(principal, "memory.ingest", {"memory_class": "observation"})
 
 
+# --- governed candidates: the envelope checks the resolved class (M-H1, D21) ------
+
+
+def _candidate(primary_class: Any) -> dict[str, Any]:
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    return {
+        "schema_version": "1.0.0",
+        "kind": "MemoryCandidate",
+        "candidate_id": f"hook-mh1:{primary_class}",
+        "source": {
+            "repository": "Quantum-L9/l9-graphiti-memory",
+            "sha": sha,
+            "visibility": "namespace_local",
+            "namespace": NAMESPACE,
+        },
+        "knowledge": {
+            "primary_class": primary_class,
+            "statement": f"candidate of type {primary_class}",
+            "confidence": 0.9,
+            "invalidation_conditions": [
+                {"condition_type": "repository_state_changed", "selector": sha}
+            ],
+        },
+        "governance": {
+            "authority_class": "advisory",
+            "route": "memory",
+            "promotion_decision": "promote",
+            "may_override_repository_state": False,
+            "may_override_canonical_authority": False,
+        },
+    }
+
+
+def _semantic_only_principal() -> MemoryPrincipal:
+    return _registry(_binding(record_classes=["semantic"], max_bytes=65536)).principal_for(
+        CLIENT_ID
+    )
+
+
+@pytest.mark.parametrize(
+    ("primary_class", "stored"),
+    [
+        ("rejected_approach", "decision"),
+        ("context_requirement", "constraint"),
+        ("dependency_finding", "observation"),
+    ],
+)
+def test_a_candidate_mapped_outside_the_envelope_is_refused(service, primary_class, stored) -> None:
+    principal = _semantic_only_principal()
+    with pytest.raises(AuthorizationError, match=f"record class '{stored}'"):
+        MCPToolApplication(service).call(
+            principal,
+            "memory.ingest_governed_candidate",
+            {"candidate": _candidate(primary_class)},
+        )
+
+
+def test_a_session_continuation_candidate_is_still_allowed_as_semantic(service) -> None:
+    principal = _semantic_only_principal()
+    result = MCPToolApplication(service).call(
+        principal,
+        "memory.ingest_governed_candidate",
+        {"candidate": _candidate("session_continuation")},
+    )
+    assert result.status.value == "admitted", result.reason
+
+
+@pytest.mark.parametrize("primary_class", ["session_daydream", "semantic", None])
+def test_a_candidate_of_unknown_type_is_refused(primary_class) -> None:
+    principal = _semantic_only_principal()
+    with pytest.raises(AuthorizationError, match="unsupported generated-data class"):
+        enforce_hook_envelope(
+            principal,
+            "memory.ingest_governed_candidate",
+            {"candidate": _candidate(primary_class)},
+        )
+
+
+def test_a_candidate_without_knowledge_is_refused() -> None:
+    principal = _semantic_only_principal()
+    with pytest.raises(AuthorizationError, match="unsupported generated-data class"):
+        enforce_hook_envelope(principal, "memory.ingest_governed_candidate", {"candidate": {}})
+
+
 def test_the_namespace_is_still_decided_by_memory_service(service, principal) -> None:
     receipt = _write(service, principal, namespace="repo-z")
     assert receipt.status is not WriteStatus.ADMITTED
@@ -306,3 +396,60 @@ def test_a_hook_principal_is_offered_only_its_bound_tools(principal) -> None:
 def test_other_principals_see_the_full_tool_list() -> None:
     person = MemoryPrincipal(principal_id="p", tenant_id="t")
     assert tool_definitions_for(person) == tool_definitions()
+
+
+# --- trust cap and reserved tags (ADR-044 amendment 2026-12-01) ---------------
+
+
+def test_a_hook_write_is_capped_at_the_hook_trust(service, principal) -> None:
+    receipt = _write(service, principal, source_trust=1.0)
+    assert receipt.status is WriteStatus.ADMITTED, receipt.admission.reasons
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == HOOK_TRUST_CAP == 0.6
+    assert any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_an_omitted_hook_trust_is_the_hook_cap(service, principal) -> None:
+    receipt = _write(service, principal)
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == HOOK_TRUST_CAP
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_a_hook_close_carries_the_hook_cap(service, principal) -> None:
+    MCPToolApplication(service).call(
+        principal, "memory.close", {"namespace": NAMESPACE, "summary": "closed"}
+    )
+    records = service.store.list_records(principal.tenant_id, NAMESPACE)
+    assert records and all(record.provenance.source_trust == HOOK_TRUST_CAP for record in records)
+
+
+def test_a_hook_stamp_is_not_an_oauth_surface_stamp(service, principal) -> None:
+    receipt = _write(service, principal)
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert not any(tag.startswith("surface:") for tag in record.tags)
+
+
+def test_a_hook_surface_tag_has_no_server_value_and_is_claimed(service, principal) -> None:
+    receipt = _write(service, principal, tags=["surface:claude-code-web"])
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert "claimed-surface:claude-code-web" in record.tags
+    assert "hook-surface:claude-code" in record.tags
+    assert any(w.startswith(SURFACE_CLAIM_WARNING) for w in receipt.warnings)
+
+
+@pytest.mark.parametrize("tag", ["actor:claude-code", "claimed-hook-surface:claude-code"])
+def test_a_hook_cannot_send_actor_or_claimed_tags(service, principal, tag) -> None:
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _write(service, principal, tags=[tag])
+
+
+def test_an_agent_tag_is_not_reserved_for_a_hook(service, principal) -> None:
+    receipt = _write(service, principal, tags=["agent:claude-code"])
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert "agent:claude-code" in record.tags

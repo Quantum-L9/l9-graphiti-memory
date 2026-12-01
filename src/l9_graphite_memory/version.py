@@ -29,10 +29,10 @@ HTTP_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-06-18")
 # not the audience, and the Graphiti route on this host is a different
 # resource. Issuer domain and client ids are not part of this value.
 MEMORY_RESOURCE_IDENTIFIER = "https://memory.quantumaipartners.com/mcp"
-ADMISSION_POLICY_VERSION = "memory-admission/v2"
+ADMISSION_POLICY_VERSION = "memory-admission/v3"
 RANKING_POLICY_VERSION = "memory-ranking/v2"
 AUTHORIZATION_POLICY_VERSION = "memory-authz/v1"
-RETENTION_POLICY_VERSION = "memory-retention/v2"
+RETENTION_POLICY_VERSION = "memory-retention/v3"
 PHASE_LOCK_POLICY_VERSION = "memory-phase-lock/v2"
 
 CONSTELLATION_BRIDGE_VERSION = "l9-memory-gate/v1"
