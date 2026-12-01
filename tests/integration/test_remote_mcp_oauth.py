@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -825,3 +826,112 @@ def test_claude_writes_and_a_granted_cursor_reader_reads_back(cross_agent_client
 
     stranger_token = issuer.access_token(sub=STRANGER, azp=CURSOR_CLIENT)
     _assert_refused_read(cross_agent_client, stranger_token, receipt["record_id"], nonce)
+
+
+# --- M-C1 read selectors over the OAuth door (MEM-STATE-01 exit §8, lane L2) --
+# Kept in its own block: L4 and other lanes append their own cases to this file.
+
+
+def _oauth_write(http: Any, token: str, content: str) -> str:
+    response = _post(
+        http,
+        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": content}),
+        token=token,
+    )
+    assert response.status_code == 200, response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    return str(receipt["record_id"])
+
+
+def _oauth_read(http: Any, token: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    response = _post(http, tool(name, arguments), token=token)
+    assert response.status_code == 200, response.text
+    payload = tool_payload(response.json())
+    assert isinstance(payload, dict), payload
+    return payload
+
+
+def test_m_c1_each_client_finds_the_other_s_write_by_author_and_recorded_after(
+    cross_agent_client, issuer, service
+) -> None:
+    """Claude and Cursor write; each finds the other's record through ``author``
+    plus ``recorded_after`` and never its own, and every read receipt names the
+    reader (agent id and surface) the server derived from its token."""
+
+    nonce = f"mc1-{uuid4().hex}"
+    claude_token = issuer.access_token(sub=SUBJECT, azp=CLAUDE_CLIENT)
+    cursor_token = issuer.access_token(sub=SUBJECT, azp=CURSOR_CLIENT)
+    claude_id = _oauth_write(cross_agent_client, claude_token, f"claude selector note {nonce}")
+    cursor_id = _oauth_write(cross_agent_client, cursor_token, f"cursor selector note {nonce}")
+    claude_recorded = service.store.get_record(UUID(claude_id)).temporal.recorded_at
+    before = (claude_recorded - timedelta(seconds=1)).isoformat()
+
+    readers = {
+        "cursor": (cursor_token, "claude-code", claude_id, cursor_id, CURSOR_BINDING),
+        "claude-code": (claude_token, "cursor", cursor_id, claude_id, CLAUDE_BINDING),
+    }
+    for reader_agent, (token, other, other_id, own_id, binding) in readers.items():
+        selectors = {"author": other, "recorded_after": before}
+        found = _oauth_read(
+            cross_agent_client,
+            token,
+            "memory.search",
+            {"query": nonce, "namespaces": [HOME_NAMESPACE], **selectors},
+        )
+        ids = [hit["record"]["record_id"] for hit in found["hits"]]
+        assert ids == [other_id], found
+        assert own_id not in ids
+        assert found["hits"][0]["record"]["provenance"]["source_agent_id"] == other
+        assert found["author"] == other
+        assert found["recorded_after"] is not None
+        assert found["reader_agent_id"] == reader_agent
+        assert found["reader_surface_ref"] == binding["surface_ref"]
+
+        hydrated = _oauth_read(
+            cross_agent_client,
+            token,
+            "memory.hydrate",
+            {"task": nonce, "namespaces": [HOME_NAMESPACE], **selectors},
+        )
+        served = {rid for section in hydrated["sections"] for rid in section["record_ids"]}
+        assert served == {other_id}, hydrated
+        assert hydrated["reader_agent_id"] == reader_agent
+        assert hydrated["reader_surface_ref"] == binding["surface_ref"]
+
+    # recorded_after is exclusive: bounded at Claude's own write, it is excluded.
+    after_claude = _oauth_read(
+        cross_agent_client,
+        cursor_token,
+        "memory.search",
+        {
+            "query": nonce,
+            "namespaces": [HOME_NAMESPACE],
+            "author": "claude-code",
+            "recorded_after": claude_recorded.isoformat(),
+        },
+    )
+    assert after_claude["hits"] == []
+    assert after_claude["reader_agent_id"] == "cursor"
+
+
+def test_m_c1_a_granted_reader_of_another_subject_is_named_on_its_receipt(
+    cross_agent_client, issuer
+) -> None:
+    nonce = f"mc1-{uuid4().hex}"
+    claude_token = issuer.access_token(sub=SUBJECT, azp=CLAUDE_CLIENT)
+    record_id = _oauth_write(cross_agent_client, claude_token, f"for the reader {nonce}")
+    reader_token = issuer.access_token(sub=READER, azp=CURSOR_CLIENT)
+    found = _oauth_read(
+        cross_agent_client,
+        reader_token,
+        "memory.search",
+        {"query": nonce, "namespaces": [HOME_NAMESPACE], "author": "claude-code"},
+    )
+    assert [hit["record"]["record_id"] for hit in found["hits"]] == [record_id]
+    assert found["reader_agent_id"] == "cursor"
+    assert found["reader_surface_ref"] == CURSOR_BINDING["surface_ref"]
+    # The receipt names an actor coordinate, never the token subject.
+    assert READER not in json.dumps(
+        {key: found[key] for key in ("reader_agent_id", "reader_surface_ref")}
+    )

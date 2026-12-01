@@ -114,6 +114,20 @@ ReadOutcome = Literal["served", "not_found", "denied", "error"]
 access_log = logging.getLogger(ACCESS_LOGGER_NAME)
 
 
+def reader_attribution(principal: MemoryPrincipal) -> dict[str, str | None]:
+    """Who read: the reader's server-derived agent id and surface reference.
+
+    The one definition shared by the access line and the read receipts
+    (``SearchReceipt``, ``HydrationResult``), so both name the reader the same
+    way and neither carries a token subject, user id, client id or credential.
+    """
+
+    return {
+        "reader_agent_id": principal.agent_id,
+        "reader_surface_ref": principal.surface_ref,
+    }
+
+
 def log_read(
     principal: MemoryPrincipal,
     *,
@@ -135,8 +149,7 @@ def log_read(
             "event": READ_EVENT,
             "operation": operation,
             "outcome": outcome,
-            "reader_agent_id": principal.agent_id,
-            "reader_surface_ref": principal.surface_ref,
+            **reader_attribution(principal),
             "reader_principal_type": principal.principal_type,
             "auth_method": principal.auth_method,
             "namespaces": sorted(set(namespaces)),

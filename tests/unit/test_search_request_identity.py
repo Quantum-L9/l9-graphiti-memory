@@ -387,3 +387,53 @@ def test_hydrate_carries_the_m_c1_selectors_to_its_search(memory_service, princi
     )
     served = {record_id for section in result.sections for record_id in section.record_ids}
     assert served == {kept.record_id}
+
+
+# ---------------------------------------------------------------------------
+# The reader on read receipts (#204's receipt half)
+# ---------------------------------------------------------------------------
+
+
+def _reader(agent_id: str | None, surface_ref: str | None):
+    from l9_graphite_memory.contracts import MemoryPrincipal
+
+    return MemoryPrincipal(
+        principal_id="subject-of-reader",
+        tenant_id="tenant-a",
+        user_id="person-identifier-0001",
+        agent_id=agent_id,
+        surface_ref=surface_ref,
+        read_namespaces=("repo-a",),
+        auth_method="signed-agent",
+    )
+
+
+def test_search_and_hydrate_receipts_name_their_reader(memory_service, principal) -> None:
+    from l9_graphite_memory.contracts import HydrationRequest
+
+    _write(memory_service, principal, "a note for the reader")
+    reader = _reader("cursor", "l9.surface-registry/global@1#cursor-ide")
+
+    receipt = memory_service.search(
+        reader, MemorySearchRequest(query="note", namespaces=("repo-a",))
+    )
+    assert receipt.reader_agent_id == "cursor"
+    assert receipt.reader_surface_ref == "l9.surface-registry/global@1#cursor-ide"
+
+    hydrated = memory_service.hydrate(reader, HydrationRequest(task="note", namespaces=("repo-a",)))
+    assert hydrated.reader_agent_id == "cursor"
+    assert hydrated.reader_surface_ref == "l9.surface-registry/global@1#cursor-ide"
+
+
+def test_the_receipt_reader_never_carries_the_subject_or_user(memory_service, principal) -> None:
+    """Same boundary as the access line: an actor coordinate, never the person."""
+
+    _write(memory_service, principal, "a note for the reader")
+    receipt = memory_service.search(
+        _reader(None, None), MemorySearchRequest(query="note", namespaces=("repo-a",))
+    )
+    assert receipt.reader_agent_id is None
+    assert receipt.reader_surface_ref is None
+    dumped = receipt.model_dump_json()
+    assert "subject-of-reader" not in dumped
+    assert "person-identifier-0001" not in dumped

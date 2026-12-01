@@ -257,6 +257,10 @@ class SearchReceipt(BaseModel):
     # False means the window was not proven full -- the default, and the only
     # value a receipt built without the store's window report can carry.
     candidate_window_truncated: bool = False
+    # The reader (#204): server-derived agent id and surface reference of the
+    # principal this read was served to. None when the door carries neither.
+    reader_agent_id: str | None = None
+    reader_surface_ref: str | None = None
     ranking_policy_version: str = RANKING_POLICY_VERSION
     result_digest: str
     created_at: datetime = Field(default_factory=utc_now)
@@ -283,6 +287,10 @@ class HydrationResult(BaseModel):
     tokens_used: int
     search_receipt_id: UUID
     result_digest: str
+    # The reader (#204): server-derived agent id and surface reference of the
+    # principal this read was served to. None when the door carries neither.
+    reader_agent_id: str | None = None
+    reader_surface_ref: str | None = None
     warnings: tuple[str, ...] = ()
     created_at: datetime = Field(default_factory=utc_now)
 

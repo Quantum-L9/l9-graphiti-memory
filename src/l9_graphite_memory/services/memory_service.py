@@ -101,7 +101,7 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.lineage import LineageReplay, LineageReplayer
-from l9_graphite_memory.observability.logging import ReadOutcome, log_read
+from l9_graphite_memory.observability.logging import ReadOutcome, log_read, reader_attribution
 from l9_graphite_memory.ports import (
     SERVICE_WRITE_CAPABILITY,
     Clock,
@@ -1335,7 +1335,9 @@ class MemoryService:
         outcome: ReadOutcome = "error"
         receipt: SearchReceipt | None = None
         try:
-            receipt = self._search(principal, request)
+            receipt = self._search(principal, request).model_copy(
+                update=reader_attribution(principal)
+            )
             outcome = "served"
             return receipt
         except AuthorizationError:
@@ -1392,7 +1394,7 @@ class MemoryService:
             search = self._search(principal, search_request)
             result = self.budget_allocator.allocate(
                 search, task=request.task, token_budget=request.token_budget
-            )
+            ).model_copy(update=reader_attribution(principal))
             outcome = "served"
             return result
         except AuthorizationError:
