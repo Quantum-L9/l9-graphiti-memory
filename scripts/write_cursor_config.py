@@ -16,7 +16,10 @@ Compatibility wrapper: the canonical lifecycle lives in
 ``l9-memory client cursor install``. This wrapper preserves the historical
 ``server_entry``/``write_config`` interface pinned by the regression suite
 while delegating every mutation to the atomic, evidence-bearing
-configurator so there is exactly one write path.
+configurator so there is exactly one write path. The pinned interface is the
+local stdio entry, so this wrapper names ``transport="stdio"`` explicitly; the
+package default is the native HTTP entry (ADR-100) and is reached through
+``l9-memory client cursor install``.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ from l9_graphite_memory.client_config import (
 
 
 def server_entry() -> dict[str, object]:
-    return managed_server_entry().as_config()
+    return managed_server_entry(transport="stdio").as_config()
 
 
 def _projected_config(target: Path, entry_key: str) -> dict[str, object]:
@@ -57,7 +60,7 @@ def _projected_config(target: Path, entry_key: str) -> dict[str, object]:
 
 
 def write_config(*, dry_run: bool = False, path: Path | None = None) -> dict[str, object]:
-    configurator = CursorClientConfigurator(path)
+    configurator = CursorClientConfigurator(path, transport="stdio")
     receipt = configurator.install(dry_run=dry_run)
     if receipt.status.value == "blocked":
         raise ValueError("cursor config blocked: " + "; ".join(receipt.reasons))

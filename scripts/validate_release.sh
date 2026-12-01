@@ -302,9 +302,9 @@ PYSMOKE
   PYTHONPATH="$SITE" HOME="$TMP_DATA/home" L9_MEMORY_DATA_DIR="$TMP_DATA/data" L9_MEMORY_STATE_DIR="$TMP_DATA/state" \
     python3 -m l9_graphite_memory.cli client cursor install --dry-run >"$OUT/logs/installed_cursor_client.txt"
   PYTHONPATH="$SITE" HOME="$TMP_DATA/home" L9_MEMORY_DATA_DIR="$TMP_DATA/data" L9_MEMORY_STATE_DIR="$TMP_DATA/state" \
-    python3 -m l9_graphite_memory.cli client cursor install --path "$TMP_DATA/home/.cursor/mcp.json" >>"$OUT/logs/installed_cursor_client.txt"
+    python3 -m l9_graphite_memory.cli client cursor install --transport stdio --path "$TMP_DATA/home/.cursor/mcp.json" >>"$OUT/logs/installed_cursor_client.txt"
   PYTHONPATH="$SITE" HOME="$TMP_DATA/home" L9_MEMORY_DATA_DIR="$TMP_DATA/data" L9_MEMORY_STATE_DIR="$TMP_DATA/state" L9_MEMORY_PROJECTION_BACKEND=none \
-    python3 -m l9_graphite_memory.cli client cursor verify --timeout 60 >"$OUT/logs/installed_cursor_probe.txt"
+    python3 -m l9_graphite_memory.cli client cursor verify --transport stdio --timeout 60 >"$OUT/logs/installed_cursor_probe.txt"
 )
 
 # --- Candidate integrity after substantive validation -------------------------

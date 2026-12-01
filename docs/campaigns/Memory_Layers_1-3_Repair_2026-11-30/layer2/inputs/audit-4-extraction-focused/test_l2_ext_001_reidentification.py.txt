@@ -1,0 +1,45 @@
+"""Shows that correcting coordinates changes distill idempotency keys (distiller.py:95-99),
+so re-distilling an already-distilled source creates a second active record instead of DUPLICATE."""
+from __future__ import annotations
+import importlib.util, pathlib
+from l9_graphite_memory.extraction import DeterministicAtomicExtractor, SourceDistiller
+from l9_graphite_memory.extraction.atomic import AtomicExtractionResult, SourceRange
+
+_spec = importlib.util.spec_from_file_location("ref", pathlib.Path(__file__).with_name("reference_offset_extractor.py"))
+ref = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(ref)
+
+
+class CorrectedCoordinates(DeterministicAtomicExtractor):
+    def extract(self, text, *, source_id):
+        base = super().extract(text, source_id=source_id)
+        segs = {s: (a, b) for s, a, b, _, _ in ref.segments(text)}
+        fixed = []
+        for c in base.candidates:
+            a, b = segs[c.content]
+            r = SourceRange(start_line=a, end_line=b)
+            ev = tuple(e.model_copy(update={"source_range": r, "description": f"Exact source lines {a}-{b}"}) for e in c.evidence)
+            fixed.append(c.model_copy(update={"source_range": r, "evidence": ev}))
+        return AtomicExtractionResult(source_id=base.source_id, source_digest=base.source_digest,
+                                      candidates=tuple(fixed), rejected_items=base.rejected_items, extractor=base.extractor)
+
+
+TEXT = "Service uses PostgreSQL. Workers require receipts."
+
+
+def test_reference_coordinates_are_physical() -> None:
+    assert [(s, a, b) for s, a, b, _, _ in ref.segments(TEXT)] == [
+        ("Service uses PostgreSQL.", 1, 1), ("Workers require receipts.", 1, 1)]
+    assert [(s, a) for s, a, _, _, _ in ref.segments("A first sentence.\r\n\r\nWorkers require receipts.")] == [
+        ("A first sentence.", 1), ("Workers require receipts.", 3)]
+
+
+def test_post_fix_redistillation_duplicates_canonical_records(memory_service, principal) -> None:
+    first = SourceDistiller(memory_service).distill_text(principal, TEXT, source_id="s.md", namespace="repo-a")
+    second = SourceDistiller(memory_service, CorrectedCoordinates()).distill_text(principal, TEXT, source_id="s.md", namespace="repo-a")
+    statuses = [r.status.value for r in second.write_receipts]
+    records = memory_service.store.list_records("tenant-a", "repo-a")
+    workers = [r for r in records if r.content == "Workers require receipts."]
+    print("first", [r.status.value for r in first.write_receipts], "second", statuses,
+          "workers_ranges", [(r.provenance.source_range.start_line, r.provenance.source_range.end_line) for r in workers])
+    # Line-1 candidate keeps its key -> duplicate; line-2 candidate gets a new key -> new record.
+    assert len(workers) == 2

@@ -49,7 +49,7 @@ finally:
 PY
 run_gate "MCP inventory" python3 -c 'from l9_graphite_memory.mcp_tools import tool_definitions; names={x["name"] for x in tool_definitions()}; assert {"memory.ingest","memory.search","memory.delete","memory.distill","memory.synthesize_procedures","write","search"} <= names'
 run_gate "cursor client dry-run" python3 -m l9_graphite_memory.cli client cursor install --dry-run --path "$TMP_ROOT/cursor/mcp.json"
-run_gate "cursor instantiation probe" python3 -m l9_graphite_memory.cli client cursor verify --timeout 60
+run_gate "cursor instantiation probe" python3 -m l9_graphite_memory.cli client cursor verify --transport stdio --timeout 60
 for hook in "$ROOT"/hooks/*.sh; do run_gate "shell syntax $(basename "$hook")" bash -n "$hook"; done
 run_gate "ADR ledger" python3 "$ROOT/tools/assurance/validate_adrs.py"
 run_gate "harvest coverage" python3 "$ROOT/tools/assurance/validate_harvest_coverage.py"

@@ -6,14 +6,21 @@ layer: repository
 owner: memory-control-plane
 status: active
 version: 2.3.0
-updated: 2026-11-14
+updated: 2026-12-01
 /L9_META -->
 
 # Change Summary
 
 ## Release
 
-`3.0.0` is the release candidate on `main`: untagged, with no admission receipt under `docs/receipts/` (ADR-094), and not deployed. The last admitted release is `2.6.0`. Entries below run oldest first; the 3.0.0 entry is at the end.
+`3.1.0` is the release candidate on `main` (`pyproject.toml` says `3.1.0`). It is untagged, and its admission receipt `docs/receipts/l9-memory-release-3.1.0.md` is pending: writing and merging that receipt is the operator's decision (ADR-094). The 3.1.0 entry at the end of this file lists what the release carries.
+
+`3.0.0` and `3.0.1` are published, each admitted by a receipt under `docs/receipts/`:
+
+- `v3.0.0` (annotated, on `d8b3387`) is a GitHub Release with wheel and sdist, and the container release the hosted C1 service runs. Its public `https://memory.quantumaipartners.com/healthz` reported `package_version` `3.0.0` on 2026-12-01. PyPI has no 3.0.0.
+- `v3.0.1` (annotated, on `96ed99e`) is the PyPI package. It is not deployed.
+
+Entries below run oldest first.
 
 `2.3.0` consumer control-plane conformance release (campaign stages M1 and M2 of the Cursor-Governance memory realignment, ADR-082). `2.2.0` was the recursive convergence and harvest-closure release.
 
@@ -118,40 +125,9 @@ Tag `v2.6.0` (peeled commit `846f283`, #86). Admission receipt: `docs/receipts/l
 
 Known defect in the published artifact: the sdist on PyPI for 2.6.0 (`7507070e…`) is not the sdist the receipt admitted (`537ff040…`). Found and closed for later releases by the admission-receipt publish gate in 3.0.0 (#98). Cause, found later: the sdist was not reproducible (members carried checkout mtimes and umask-dependent modes, generated members the build time), so the published rebuild could not match the admitted bytes; fixed by the single reproducible build recipe (ADR-022 amendment 2026-11-14, #125).
 
-## 3.1.0 — derived repository grants and the hook principal reach a release
+## 3.0.0 — hosted Memory (GitHub Release and C1 container)
 
-`v3.0.1` (`96ed99e`) predates the authorization work merged to `main` on 2026-11-19 and 2026-11-20, so the hosted service still ran 3.0.0 code. On 2026-11-21 it refused the provisioned `l9-memory-hooks` client-credentials token with `401 invalid_token`, and it denied the operator's OAuth subject every repository outside a hand-typed nine-namespace list. This version is the first tag that carries:
-
-- the derived `@l9-repositories` grant token, expanded from the `Quantum-L9/.github` repository projection (ADR-107, #132);
-- envelope-bound client-credentials hook principals on the OAuth door (ADR-108, #132);
-- `dot-github` as the `.github` repository's canonical namespace, with `quantum-l9-github` kept readable as its legacy namespace (#142).
-
-It also carries:
-
-- the repository corpus projection refreshed to `Quantum-L9/.github@9147cd1` (membership unchanged; verified with the projector's `--check`);
-- `infisical-python` constrained to `!=2.3.6`, which ships no linux x86_64 wheel or sdist and failed the org CI pip-audit;
-- a dry-run write receipt that names itself with the warning `dry_run: evaluated only; nothing was committed`. `status` stays the admission verdict and `record_id` the would-be id;
-- the graph-qualification small model `gpt-5.6-luna`, replacing `gpt-4.1-nano`, which OpenAI shut down on 2026-10-23 (ADR-093 amendment).
-- the graph-qualification model stack as a port: every model role is repository-variable configuration (no provider in code), defaulting to DeepSeek `deepseek-v4-pro` (deep) and `deepseek-flash` (small) (ADR-093 amendment 2026-11-30).
-- the open SonarCloud vulnerabilities fixed (31 in code). Every operator and agent CLI path in `tools/phase6/scripts`, `tools/assurance` and `scripts` is resolved and confined to the directory the tool was started from, following SonarSource's S8707 and S2083 guidance. The pack's own tests run from the temp root. Other fixes:
-  - sdist member names and symlink targets cannot escape the archive root (S6096);
-  - SSH arguments from the host-evidence config and the `--repo` value are allow-listed (S6350, S8705);
-  - the deploy dispatch body goes to `gh` on stdin;
-  - the OIDC verifier reads the token header only from the signature-verified `decode_complete` (S5659);
-  - generated public keys are `0640` (S2612);
-  - `scripts/create_issues.py` reads its data from `.github/`, where it lives.
-
-  The five WIP-pack dependency manifests are stored as `package.overlay.json`. `apply.sh` places them as `package.json` in the target repository and then generates that repository's lockfile, so this tree has no installable `package.json` without a lockfile (S8564). The constellation job passes `--no-build` and builds only the lockfile-pinned Gate SDK, via `--no-binary-package constellation-node-sdk` (S8541).
-
-The deployment profile admits only `refs/tags/v3.1.0`. Once that tag is deployed, the operator grant moves from the hand-typed list to `@l9-repositories` (RUNBOOK "Hosted Memory on C1", ADR-107 migration). Rollback: before redeploying a tag older than this one, put the explicit list back first, because an older release matches the token literally and silently denies every repository.
-
-## 3.0.1 — PyPI successor of the 3.0.0 container release
-
-The `v3.0.0` GitHub Release wheel and sdist are real, and the container deploy of that tag succeeded. Publish run 43739890138 built those same digests, then `generate_validation_evidence.py` exited `checks_failed=1` and the PyPI upload was skipped. The one failure was V-001: `publish.yml` synced without `--extra zep`, eleven Zep shadow-target tests skipped, and the `ci` profile does not allow that skip (ADR-101). The log printed only the count. `#131` on `main` installs the `zep` extra. This version is the index package. The `v3.0.0` tag is not moved. A failing check now prints its id and result before the count.
-
-## 3.0.0 — hosted Memory candidate (unreleased)
-
-Covers `v2.6.0..main@cc10253` (97 commits; #87, #88, #91, #92, #96 integrating #93/#94/#95, #97–#106, #109, then #112–#117 and #120 integrating #118/#119/#121/#122, and #123). Status: version carriers say `3.0.0` (`52cf4ec`); no `v3.0.0` tag, no admission receipt, no deployment. The 2.7.0 identifier that appears in ADR-098 and older commits was #94's source version; it was never tagged or published and is integrated here.
+Covers `v2.6.0..v3.0.0` (`d8b3387`): #87, #88, #91, #92, #96 integrating #93/#94/#95, #97–#106, #109, then #112–#117 and #120 integrating #118/#119/#121/#122, #123, #124, #125, #127, #129 and #130. Status: annotated tag `v3.0.0` (2026-11-15) on the source admitted by `docs/receipts/l9-memory-release-3.0.0.md` (#126); a GitHub Release with wheel and sdist (2026-11-16); the container release is deployed to C1, whose public `/healthz` reported `package_version` `3.0.0` on 2026-12-01. The PyPI upload was skipped (see 3.0.1). The 2.7.0 identifier that appears in ADR-098 and older commits was #94's source version; it was never tagged or published and is integrated here.
 
 ### Breaking changes and migration
 
@@ -223,15 +199,113 @@ Read `MIGRATION.md` "Upgrading from 2.6.0 to 3.0.0". In summary:
 - Known vulnerabilities cleared in `uv.lock`: cryptography 46.0.7 → 50.0.2 (constraint `>=50.0,<51`), certifi → 2026.10.23, pytest 8.4.2 → 9.0.3 with pytest-asyncio 1.3.0 (#122)
 - Phase 6 operator pack `tools/phase6/requirements.txt` pins moved to the `uv.lock` versions: cryptography 46.0.4 → 50.0.2, PyJWT 2.13.0 → 2.15.0 (the file ships in no wheel, sdist or image)
 
-## Unreleased — after 3.0.1 (namespace for every repository)
+## 3.0.1 — PyPI successor of the 3.0.0 container release
 
-Behaviour change on `main`, not yet in a version: the package version stays `3.0.1` until the next release is cut and admitted (ADR-094). Operator decisions 2026-11-20, mirrored from Cursor-Governance; ADR-107 amendment 2026-11-20.
+The `v3.0.0` GitHub Release wheel and sdist are real, and the container deploy of that tag succeeded. Publish run 43739890138 built those same digests, then `generate_validation_evidence.py` exited `checks_failed=1` and the PyPI upload was skipped. The one failure was V-001: `publish.yml` synced without `--extra zep`, eleven Zep shadow-target tests skipped, and the `ci` profile does not allow that skip (ADR-101). The log printed only the count. `#131` on `main` installs the `zep` extra. This version is the index package. The `v3.0.0` tag is not moved. A failing check now prints its id and result before the count.
+
+## 3.1.0 — derived repository grants and the hook principal reach a release
+
+`v3.0.1` (`96ed99e`) predates the authorization work merged to `main` on 2026-11-19 and 2026-11-20, so the hosted service still ran 3.0.0 code. On 2026-11-21 it refused the provisioned `l9-memory-hooks` client-credentials token with `401 invalid_token`, and it denied the operator's OAuth subject every repository outside a hand-typed nine-namespace list. This version is the first tag that carries:
+
+- the derived `@l9-repositories` grant token, expanded from the `Quantum-L9/.github` repository projection (ADR-107, #132);
+- envelope-bound client-credentials hook principals on the OAuth door (ADR-108, #132);
+- `dot-github` as the `.github` repository's canonical namespace, with `quantum-l9-github` kept readable as its legacy namespace (#142).
+
+It also carries:
+
+- the repository corpus projection refreshed to `Quantum-L9/.github@9147cd1` (membership unchanged; verified with the projector's `--check`);
+- `infisical-python` constrained to `!=2.3.6`, which ships no linux x86_64 wheel or sdist and failed the org CI pip-audit;
+- a dry-run write receipt that names itself with the warning `dry_run: evaluated only; nothing was committed`. `status` stays the admission verdict and `record_id` the would-be id;
+- the graph-qualification small model `gpt-5.6-luna`, replacing `gpt-4.1-nano`, which OpenAI shut down on 2026-10-23 (ADR-093 amendment).
+- the open SonarCloud vulnerabilities fixed (31 in code). Every operator and agent CLI path in `tools/phase6/scripts`, `tools/assurance` and `scripts` is resolved and confined to the directory the tool was started from, following SonarSource's S8707 and S2083 guidance. The pack's own tests run from the temp root. Other fixes:
+  - sdist member names and symlink targets cannot escape the archive root (S6096);
+  - SSH arguments from the host-evidence config and the `--repo` value are allow-listed (S6350, S8705);
+  - the deploy dispatch body goes to `gh` on stdin;
+  - the OIDC verifier reads the token header only from the signature-verified `decode_complete` (S5659);
+  - generated public keys are `0640` (S2612);
+  - `scripts/create_issues.py` reads its data from `.github/`, where it lives.
+
+  The five WIP-pack dependency manifests are stored as `package.overlay.json`. `apply.sh` places them as `package.json` in the target repository and then generates that repository's lockfile, so this tree has no installable `package.json` without a lockfile (S8564). The constellation job passes `--no-build` and builds only the lockfile-pinned Gate SDK, via `--no-binary-package constellation-node-sdk` (S8541).
+
+The deployment profile admits only `refs/tags/v3.1.0`. Once that tag is deployed, the operator grant moves from the hand-typed list to `@l9-repositories` (RUNBOOK "Hosted Memory on C1", ADR-107 migration). Rollback: before redeploying a tag older than this one, put the explicit list back first, because an older release matches the token literally and silently denies every repository.
+
+### Namespace for every repository (#142)
+
+Operator decisions 2026-11-20, mirrored from Cursor-Governance; ADR-107 amendment 2026-11-20.
 
 - **Quantum-L9/.github resolves to `dot-github`**, its registry id. The alias to `quantum-l9-github` is removed; that namespace is now a read-only legacy namespace (`namespace_binding.repository_legacy_namespaces`). `@l9-repositories` reaches it in read grants only, the registry entry carries it as `legacy_namespaces`, and `resolve_group` reports it as `legacy_group_ids`. Stored records are not moved or rewritten. Migration: a grant that lists `quantum-l9-github` explicitly for writes should add `dot-github`.
 - **Unregistered repositories derive a namespace** from the origin remote's `owner/name` (`acme/My_Repo` → `acme-my-repo`, method `derived_from_remote`), writable, never a registered, legacy, workspace or forbidden namespace. Registry and explicit namespaces win; a checkout without a remote keeps the read-only fallback.
 - **Repository corpus and group registry regenerated** from Quantum-L9/.github `main` `c788b99`: 34 → 61 projected repositories (adds `cognitive-engine-graphs` and `enrichment-inference-engine` among others); registry entries 44 → 64. Extras entries that the projection now carries are removed from `config/group_registry_extras.yaml`.
-- **Identity authority revision `9b27869` → `08b2d07`** (`GLOBAL_IDENTITY_AUTHORITY_REVISION`). Quantum-L9/.github `08b2d07` admits Semantic Foundation v3.44.0 (ADR-041): Claude Code has exactly two surfaces, `claude-code-cli` and `claude-code-web`, and `claude-mobile` is a historical alias of `claude-code-web`. A resolved identity assertion pinned to `9b27869` is refused once this ships; Cursor-Governance re-projects `generated/governance/canonical_identity.yaml` at `08b2d07` and moves its package pin in the same step. The golden assertion vector follows the pin (`test_golden_body_carries_the_pinned_provenance`).
 
-## Pending before the 3.0.0 tag
+### Identity authority revision
 
-- The 3.0.0 admission receipt `docs/receipts/l9-memory-release-3.0.0.md` (ADR-094; checked by `tools/assurance/verify_release_admission.py`). It is the operator's decision. It is written before the tag: since #125 the wheel and sdist are byte-reproducible, so it binds the candidate source revision and the digests that commit reproduces. The tag is then created on that same commit. Its digests come from `SOURCE_DATE_EPOCH=1784592000 bash scripts/build_release_artifacts.sh <dir>` on a clean checkout of that commit (#125).
+`GLOBAL_IDENTITY_AUTHORITY_REVISION` moves from `9b27869` (3.0.1) to `d0d292721046cc5e6e5083ee798aa652728d9af1`, in two steps:
+
+- `08b2d07` (#143): Quantum-L9/.github `08b2d07` admits Semantic Foundation v3.44.0 (ADR-041). Claude Code has exactly two surfaces, `claude-code-cli` and `claude-code-web`, and `claude-mobile` is a historical alias of `claude-code-web`.
+- `d0d29272` (#202): Cursor-Governance#1270 re-projects `generated/governance/canonical_identity.yaml` at that revision, and the consumer copies the receipt's `projection.source_revision` into the assertion. Against the 3.0.1 wheel (pin `9b27869`), #1270's exact-head memory lifecycle proof failed three tests with `AuthenticationError: identity assertion governing coordinate global_identity_authority_revision is not 9b27869…`. A pin of `08b2d07` would refuse `d0d29272` the same way. `tests/unit/test_identity_authority_revision.py` holds a committed copy of the #1270 receipt fields, so a re-projection without a pin bump fails in this repository. Superseded revisions and a missing revision are refused. The golden assertion vector follows the pin. There is no contract change: no new environment variable, no new refusal code, no ADR-083 change. An operator-pinned receipt design is a follow-on.
+
+A resolved identity assertion pinned to any other revision is refused once 3.1.0 is deployed. The identity bundle must be applied before the production deploy (decision D10).
+
+### Layers 1–3 repair campaigns (#148–#193)
+
+Three campaigns ran from 2026-11-22 to 2026-11-30 against the 3.1.0 base `16491ab`. Every confirmed finding was fixed on `main` with a regression test. The standalone handoff is `docs/campaigns/Memory_Layers_1-3_Repair_2026-11-30/` (#196): its `README.md` and each layer's `SESSION_BRIEF.md`. The final integration run, `main` + #193 on PostgreSQL 16 and Redis, reported 3246 passed, 0 failed and 0 PostgreSQL skips, with 1 test deselected (the phase-6 `/tmp` checkout defect, fixed by #194).
+
+Layer 1, memory foundation (`layer1-memory-repair-v1`). Three external audits were verified by reproduction: 27 claims, 22 confirmed, 3 refuted and 1 operator-decided (F06). The CTO found CTO-A3-01.
+
+- Procedural synthesis refuses source records outside the caller's tenant and namespace (CTO-A3-01, #148).
+- Admission stamps the configured policy version on decisions (L1-003) and rejects content that normalizes to empty (L1-005) (#149).
+- Contracts: idempotency key minimum length, one namespace length bound, actor and audit-subject bounds aligned, and a namespace grammar that rejects glob metacharacters (#153). Receipts and maintenance runs accept the longest audit subject (#171).
+- Service: any non-empty `supersedes` requires MAINTAIN on the namespace, with no exception (F06, operator decision 2026-11-22). Also an opaque, bounded operation key (L1-001, L1-002), a dry-run warning (L1-004), bounded denial receipts (F12) (#151), tenant-scoped reads in callers (F13), a search truncation report and a deletion-completion delegator (#172), and graph evidence linking through the tenant-scoped read (#188).
+- Store: the search window spans all three stores (F01), column-before-index DDL (A2-L1-05), a downgrade guard (F03), connection close (F04), a single init owner (A2-L1-06) (#154), the F04 test race fixed (#174), and verified-deletion completion carries the service write capability (F05, #187).
+- PostgreSQL proof harness: DSN composition, a cold-start oracle, atomic rollback, idempotency across clients and durability across reopen (#150).
+
+Layer 2, memory intelligence (`layer2-memory-intelligence-repair-v1`). Four audits gave 20 confirmed rows, 3 refuted and one CTO addition (CTO-L2-01). Operator decisions D1–D4 of 2026-11-22 follow.
+
+- Maintenance: auto-supersede no longer retires true facts (M-01). It skips same-source pairs and deterministic-extractor assertions (D2). Every run is recorded, including one that raises an unexpected exception (M-02), and consolidation keeps consent (M-03). ADR-075 is amended (#152).
+- Extraction: correct source lines (X-01). An over-long key no longer aborts a run (X-02). Also X-03, an honest `written_count` (X-04), provider grounding (X-05) and hard-wrapped sentences (X-06). The distill key is `distill:v2:<sha256>` without line numbers (D1; one-time duplicates are merged by dedupe). `memory.distill` is confined to a configured ingest root and disabled on HTTP when that root is unset (D4, S-01). ADR-048 is amended (#155).
+- Retrieval: `/readyz` honours each projection target's `required` flag (R-01, D3). Also per-namespace starvation (R-02), the record-id pattern (R-03), silent truncation (R-05) and graph support truncation (G-02). ADR-097 is amended (#156). A search receipt names only the strategies that ran, with a deterministic tie order (R-04, #183).
+- Projection erasure: a delivered-copy obligation is persisted before withdrawal, so deletion no longer completes while Graphiti holds the copy (P-01). Outbox claims are per aggregate, with a PostgreSQL advisory lock and a fresh-snapshot re-check (P-02). A pending ingest never dead-letters and surfaces `projection_pending_ingest_overdue` to operators (P-03). ADR-074 is amended (#193).
+
+Layer 3, agent interaction (`layer3-memory-agent-interaction-repair-v1`). Three audits were compiled from 84 audit IDs into 58 work items. Operator decisions D1–D7 apply: group policy is enforced, the store issues and checks leases atomically (Redis Lua compare-and-set), Gate fails closed with a receipt, MCP tool failures return `isError`, key encoding changes without a migration, the human door stays a documented presence flag, and plaintext HTTP is refused only to public hosts.
+
+- Gate: fail-closed receipts, typed dispatch errors, native lineage and principal attribution (GATE-01..11, #158).
+- MCP: `isError` tool failures, notifications, a bearer and outcome-unknown `remote_client`, and the TypeScript client's HTTP policy (#159).
+- Active memory: store-minted leases, atomic lifecycle scripts and injective keys (ADP-01..05, #160). Adapter parity, group authorization, typed errors and hardening (ADP-06..19, #161). The awareness-bus contract (ADP-20..26, #180). Session lifecycle, signals and group enforcement (SES-01..11, #181). Presence never outlives its lease (ADP-27, #184).
+- Cross-layer: teardown tasks stay referenced until done and their failures are logged (XL-02, #170). Presence TTL must exceed the heartbeat, and context TTL must cover presence (XL-03, #168). ADR-097 is amended on active-memory bus health and group visibility (XL-07, #169). The RUNBOOK says Gate health is consumer-injected and the human door is a stdio presence flag (XL-08, #167).
+
+Build and CI over the same period:
+
+- Core's make-v2 facade with a bounded `repo-test-fast` (#157).
+- Every action pinned by full commit SHA, Core references moved to `ff4d6c9` (v2), and Dependabot added (#165).
+- Phase-6 temp paths resolved before `relative_to` (#164).
+- The two Sonar installs left after the product scan closed (#173).
+- Action bumps: `upload-artifact` 7.0.2 (#175), `setup-uv` 10.4.0 (#178), `setup-node` 7.1.0 (#179), CodeQL `init` and `analyze` together to 4.39.4 (#182), `sonarqube-scan-action` 8.5.0 (#185) and `checkout` 7.0.1 (#186).
+
+### Last-mile campaign (`memory-last-mile-v1`)
+
+The release set is `main` at `1c18d4f` plus #189, #190, #194, #196, #199, #200, #201, #202 and this entry's PR (decision D10). Merged on 2026-12-01: #189 (`b281894`), #190 (`40b3bc1`), #194 (`468906b`), #196 (`6550f2d`), #199 (`9391106`), #200 (`3c2080d`), #202 (`b233780`) and #201 (`caffc26`).
+
+Decision D13 adds M-0 to the release set. M-0 is pending as #208, which has not merged. It covers `remote_client` response tolerance and refusal of `selector_canonicalization`, MCP refusal of unknown arguments, and `ControlPlaneCapabilities.search_selector_canonicalization`. This entry describes it once it merges. #206 (`5dc583e`, the MEM-STATE-01 executable spec under `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/`) is also on `main`. It changes documentation only.
+
+- **Native Streamable HTTP managed Cursor entry (#201).** `l9-memory client cursor install` now writes a native HTTP entry by default. The entry's `url` is the Memory resource identifier, and Cursor static OAuth names the public `cursor-native` PKCE client (`auth.CLIENT_ID`) and the scopes `memory.read` and `memory.write`. No env, header, bearer, token or client secret can be represented. stdio stays available as an explicit opt-in (`--transport stdio`). The lifecycle (inspect, install, status, uninstall) is unchanged, with atomic `0600` writes and digest-bound backups. Receipts add `transport` and `server_url`. `verify` never claims proof for a remote entry. `config/mcp.json.example`, `tools/assurance/check_config_drift.py` and `scripts/{preflight,install,validate_release}.sh` follow the new default. ADR-064 and ADR-100 are amended, and `docs/CURSOR_INSTANTIATION.md` documents the entry.
+- **Claude writes, Cursor reads over the OAuth wire (#200).** This is a test only. Over `serve(create_http_app(...))`, with authorization not mocked: a `write_agent` through the Claude client is admitted, and the Cursor client's `memory.get` and `memory.search` return the record with identical content and `provenance.source_agent_id == "claude-code"`. A Cursor-client dry run is admitted and commits nothing. A granted second subject reads the same record. An actor-bound subject without a read grant is refused with `AuthorizationError` on both get and search.
+- **Active-memory identifier pattern (#199).** `deployment._IDENTIFIER_PATTERN` is applied as a full match. Before, its bare `$` matched before a trailing newline, so the pattern alone accepted `abc\n` and only a later whitespace check refused it (the Layer 3 residual nit at `deployment.py:64`).
+- **Phase-6 confinement test isolated from the checkout location (#194).** The test now runs from its own private invocation directory, and its outside path is a copied config in a sibling directory. It no longer fails from a checkout under the system temp directory. This is a test-only change, with `tools/phase6/MANIFEST.sha256` updated to match.
+- Action bumps: CodeQL `init` and `analyze` 4.39.4 → 4.39.5 (#189), and `sonarqube-scan-action` 8.5.0 → 8.5.1 (#190).
+
+### Dependencies
+
+- **redis-py floor raised to `redis>=6,<7`** (was `>=5,<7`) in the `active`, `all` and `dev` extras (#199, CTO choice C3). Only 6.4.0 is locked and tested, and 5.x reconnect behaviour on the Lua compare-and-set lease path was never tested (the Layer 3 residual risk).
+- `infisical-python` is constrained to `!=2.3.6` (above).
+
+### Not in 3.1.0
+
+- #191 and #192 (graph-qualification reasoning effort and the configured model stack) belong to another owner and are not in this release (decision D1).
+- #205 (G3, the headless OAuth client) moves to 3.1.1 (decisions D10, D13).
+- #204 (G4, reader attribution) moves to 3.2.0, inside the MEM-STATE-01 L2 sequence (spec approved by decision D16).
+- XL-06, the group-policy follow-on from Layer 3, and the Layer 2 follow-up audit (retrieval recall benchmark, Neo4j template confinement, concurrent maintenance runs, outbox lease fencing, and live Neo4j and Graphiti witnesses) are out of scope.
+
+## 3.2.0 — unreleased
+
+- **Graph-qualification model stack as a configured port (#192).** Every model role is repository-variable configuration, so no provider is named in code. The default is DeepSeek: `deepseek-v4-pro` for the deep role and `deepseek-flash` for the small role. ADR-093 is amended (2026-11-30).
+- **Accepted reasoning effort and refreshed corpus projection (#191).** The qualification harness sends an OpenAI small model only a reasoning effort it accepts. The repository corpus projection is refreshed at `Quantum-L9/.github@d0d2927`.

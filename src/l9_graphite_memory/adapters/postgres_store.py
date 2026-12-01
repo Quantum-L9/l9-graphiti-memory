@@ -15,8 +15,9 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -82,8 +83,9 @@ _SCHEMA_VERSION = 9
 log = logging.getLogger("l9.memory.store.postgres")
 
 
-# Fixed query text. Retrieval varies only by selecting one of these constants,
-# so no value is ever formatted into a statement.
+# Fixed query text. A search statement is composed only from the literal
+# fragments below, so no value is ever formatted into a statement: every value
+# travels as a bound parameter.
 _SEARCH_RECORDS_PREDICATES = (
     "SELECT record_json FROM memory_records "
     "WHERE tenant_id = %s AND namespace IN %s AND state IN %s "
@@ -97,12 +99,60 @@ _SEARCH_RECORDS_ORDER = " ORDER BY recorded_at DESC LIMIT %s"
 # rule the planner applies.
 _SEARCH_BY_CLASS = " AND memory_class IN %s"
 _SEARCH_BY_TAGS = " AND tags_json::jsonb @> %s::jsonb"
-_SEARCH_RECORDS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_RECORDS_ORDER
-_SEARCH_RECORDS_BY_CLASS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_CLASS + _SEARCH_RECORDS_ORDER
-_SEARCH_RECORDS_BY_TAGS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_TAGS + _SEARCH_RECORDS_ORDER
-_SEARCH_RECORDS_BY_CLASS_AND_TAGS_SQL = (
-    _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_CLASS + _SEARCH_BY_TAGS + _SEARCH_RECORDS_ORDER
+
+
+@dataclass(frozen=True)
+class _SearchSelector:
+    """One optional search selector: a literal SQL fragment and its bound value.
+
+    ``fragment`` is a module literal holding exactly one ``%s`` placeholder.
+    ``bind`` returns the parameter for that placeholder, or ``None`` when the
+    request does not use the selector, in which case the fragment is omitted.
+    """
+
+    fragment: str
+    bind: Callable[[MemorySearchRequest], Any | None]
+
+
+def _bind_memory_classes(request: MemorySearchRequest) -> Any | None:
+    if not request.memory_classes:
+        return None
+    return tuple(item.value for item in request.memory_classes)
+
+
+def _bind_tags(request: MemorySearchRequest) -> Any | None:
+    if not request.tags:
+        return None
+    return _json(list(request.tags))
+
+
+# The fixed, ordered selector table. A statement is the base predicate, then the
+# fragment of each selector the request uses in this order, then the order and
+# limit clause; parameters follow the same order. A new selector is a new row,
+# never a new statement per combination.
+_SEARCH_SELECTORS: tuple[_SearchSelector, ...] = (
+    _SearchSelector(fragment=_SEARCH_BY_CLASS, bind=_bind_memory_classes),
+    _SearchSelector(fragment=_SEARCH_BY_TAGS, bind=_bind_tags),
 )
+
+
+def _compose_search(request: MemorySearchRequest) -> tuple[str, list[Any]]:
+    """Return the selector SQL suffix and its bound values for ``request``.
+
+    The suffix is a concatenation of literal fragments from
+    :data:`_SEARCH_SELECTORS` only; request values never enter it.
+    """
+    fragments: list[str] = []
+    values: list[Any] = []
+    for selector in _SEARCH_SELECTORS:
+        value = selector.bind(request)
+        if value is None:
+            continue
+        fragments.append(selector.fragment)
+        values.append(value)
+    return "".join(fragments), values
+
+
 _LIST_RECORDS_PREDICATES = (
     "SELECT record_json FROM memory_records WHERE tenant_id = %s AND namespace = %s"
 )
@@ -991,21 +1041,12 @@ class PostgresRecordStore:
             request.valid_at,
             request.recorded_before or request.valid_at,
         ]
-        # Every statement below is a literal. Nothing is interpolated into SQL:
-        # values travel as bound parameters, and the only variation is which
-        # constant string is selected.
-        if request.memory_classes:
-            params.append(tuple(item.value for item in request.memory_classes))
-        if request.tags:
-            params.append(_json(list(request.tags)))
-        if request.memory_classes and request.tags:
-            statement = _SEARCH_RECORDS_BY_CLASS_AND_TAGS_SQL
-        elif request.memory_classes:
-            statement = _SEARCH_RECORDS_BY_CLASS_SQL
-        elif request.tags:
-            statement = _SEARCH_RECORDS_BY_TAGS_SQL
-        else:
-            statement = _SEARCH_RECORDS_SQL
+        # The statement is composed only from literal fragments. Nothing is
+        # interpolated into SQL: values travel as bound parameters, in the same
+        # order as the fragments that name them.
+        selector_sql, selector_params = _compose_search(request)
+        params.extend(selector_params)
+        statement = _SEARCH_RECORDS_PREDICATES + selector_sql + _SEARCH_RECORDS_ORDER
         # One row past the window proves whether the window was exhausted.
         params.append(window + 1)
         with self._cursor() as cursor:
@@ -1373,18 +1414,30 @@ class PostgresRecordStore:
         with self._transaction() as tx:
             # SKIP LOCKED makes two concurrent claim cycles disjoint: a row
             # another transaction is already claiming is passed over rather
-            # than waited on, so no event can be owned twice.
+            # than waited on, so no event can be owned twice. An aggregate
+            # with an event PROCESSING under an unexpired lease is not
+            # claimed at all, so a record's project and retire/erase events
+            # never run on two workers at once (P-02).
             tx.execute(
                 """
-                SELECT event_id, event_json FROM outbox_events
-                WHERE (status IN (%s, %s) AND next_attempt_at <= %s)
-                   OR (status = %s AND (lease_expires_at IS NULL OR lease_expires_at <= %s))
-                ORDER BY created_at ASC LIMIT %s
-                FOR UPDATE SKIP LOCKED
+                SELECT e.event_id, e.aggregate_id, e.event_json FROM outbox_events AS e
+                WHERE ((e.status IN (%s, %s) AND e.next_attempt_at <= %s)
+                   OR (e.status = %s AND (e.lease_expires_at IS NULL OR e.lease_expires_at <= %s)))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM outbox_events AS busy
+                      WHERE busy.aggregate_id = e.aggregate_id
+                        AND busy.status = %s
+                        AND busy.lease_expires_at IS NOT NULL
+                        AND busy.lease_expires_at > %s
+                  )
+                ORDER BY e.created_at ASC LIMIT %s
+                FOR UPDATE OF e SKIP LOCKED
                 """,
                 (
                     OutboxStatus.PENDING.value,
                     OutboxStatus.RETRY.value,
+                    now,
+                    OutboxStatus.PROCESSING.value,
                     now,
                     OutboxStatus.PROCESSING.value,
                     now,
@@ -1393,7 +1446,34 @@ class PostgresRecordStore:
             )
             rows = tx.fetchall()
             events: list[OutboxEvent] = []
+            mine: set[str] = set()
             for row in rows:
+                aggregate = str(row["aggregate_id"])
+                if aggregate not in mine:
+                    # The NOT EXISTS above read a snapshot: a concurrent
+                    # claimer may hold this aggregate in a transaction that
+                    # has not committed. The transaction-scoped advisory lock
+                    # serializes claimers per aggregate, and the re-check runs
+                    # in a fresh READ COMMITTED snapshot, so it sees any claim
+                    # committed before the lock was granted.
+                    tx.execute(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS locked",
+                        (f"l9-outbox-aggregate:{aggregate}",),
+                    )
+                    if not tx.fetchone()["locked"]:
+                        continue
+                    tx.execute(
+                        """
+                        SELECT 1 FROM outbox_events
+                        WHERE aggregate_id = %s AND status = %s
+                          AND lease_expires_at IS NOT NULL AND lease_expires_at > %s
+                        LIMIT 1
+                        """,
+                        (aggregate, OutboxStatus.PROCESSING.value, now),
+                    )
+                    if tx.fetchone() is not None:
+                        continue
+                    mine.add(aggregate)
                 event = OutboxEvent.model_validate_json(str(row["event_json"]))
                 leased = event.model_copy(
                     update={

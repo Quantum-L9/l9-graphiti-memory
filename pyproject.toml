@@ -53,7 +53,7 @@ server = [
   "cryptography>=50.0,<51",
   "PyJWT>=2.13,<3",
 ]
-active = ["redis>=5,<7"]
+active = ["redis>=6,<7"]
 postgres = ["psycopg2-binary>=2.9,<3"]
 zep = ["zep-cloud>=3.0,<4"]
 phase6 = [
@@ -71,7 +71,7 @@ all = [
   "cryptography>=50.0,<51",
   "PyJWT>=2.13,<3",
   "psycopg2-binary>=2.9,<3",
-  "redis>=5,<7",
+  "redis>=6,<7",
   "zep-cloud>=3.0,<4",
   "infisical-python>=2.0,<3,!=2.3.6",
   "neo4j>=5.26,<7",
@@ -104,7 +104,7 @@ dev = [
   # The active-store conformance suite runs against real Redis. An environment
   # synced with only `--extra dev` (the governed session-deps hook) otherwise
   # drops it, and every redis case errors on import.
-  "redis>=5,<7",
+  "redis>=6,<7",
 ]
 
 [project.scripts]

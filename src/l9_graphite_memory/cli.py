@@ -26,9 +26,12 @@ from uuid import UUID, uuid4
 from l9_graphite_memory.client_config import (
     ClientConfigStatus,
     CursorClientConfigurator,
+    ManagedTransport,
     default_cursor_config_path,
     probe_generated_server,
     probe_installed_entry,
+    remote_entry_not_probed,
+    resolve_transport,
 )
 from l9_graphite_memory.config import MemorySettings, load_settings
 from l9_graphite_memory.contracts import (
@@ -957,7 +960,8 @@ def cmd_client(args: argparse.Namespace) -> int:
     if args.client_target != "cursor":
         raise ValueError(f"unsupported client target: {args.client_target}")
     path = Path(args.path) if args.path else None
-    configurator = CursorClientConfigurator(path, interpreter=args.interpreter)
+    transport = resolve_transport(getattr(args, "transport", None))
+    configurator = CursorClientConfigurator(path, interpreter=args.interpreter, transport=transport)
     action = args.cursor_action
     if action == "inspect":
         _print(configurator.inspect())
@@ -981,8 +985,11 @@ def cmd_client(args: argparse.Namespace) -> int:
         # Only a fresh machine with no config falls back to the generated
         # entry, and the receipt's argv_source says which one ran.
         target = path or default_cursor_config_path()
+        # A remote entry is never "proved" by launching anything locally.
         if path is not None or (target.is_file() and not target.is_symlink()):
             probe = probe_installed_entry(target, timeout_seconds=args.timeout)
+        elif transport is ManagedTransport.HTTP:
+            probe = remote_entry_not_probed()
         else:
             probe = probe_generated_server(
                 interpreter=args.interpreter, timeout_seconds=args.timeout
@@ -1657,6 +1664,23 @@ def build_parser() -> argparse.ArgumentParser:
     cursor_uninstall.add_argument("--interpreter", default=None)
     cursor_uninstall.add_argument("--dry-run", action="store_true")
     cursor_uninstall.add_argument("--restore-backup", default=None)
+    for cursor_action_parser in (
+        cursor_inspect,
+        cursor_install,
+        cursor_verify,
+        cursor_status,
+        cursor_uninstall,
+    ):
+        cursor_action_parser.add_argument(
+            "--transport",
+            choices=[member.value for member in ManagedTransport],
+            default=None,
+            help=(
+                "Managed entry shape: 'http' is the native Streamable HTTP client of the "
+                "hosted resource (Cursor static OAuth, public PKCE client); 'stdio' launches "
+                "the package locally. Default: the package default transport."
+            ),
+        )
     ingest_topology = sub.add_parser("ingest-topology-plan")
     ingest_topology.add_argument(
         "--plan",

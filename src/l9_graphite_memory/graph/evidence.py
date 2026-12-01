@@ -113,7 +113,10 @@ class CanonicalEvidenceLinker:
 
         if record_id in cache:
             return cache[record_id]
-        record = self.store.get_record(record_id)
+        # Tenant-scoped read (F13): a candidate naming another tenant's record
+        # reads as missing, so it is excluded as unsupported before any field
+        # of that record is seen, and its id is never echoed back.
+        record = self.store.get_record_for_tenant(scope.tenant_id, record_id)
         ok = (
             record is not None
             and record.tenant_id == scope.tenant_id

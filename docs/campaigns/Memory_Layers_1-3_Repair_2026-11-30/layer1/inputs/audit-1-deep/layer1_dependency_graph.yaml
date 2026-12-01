@@ -1,0 +1,86 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+status: PARTIAL_SOURCE_RECONSTRUCTION
+dependencies:
+- source_module: MemoryService
+  target_dependency: RecordStore
+  classification: REQUIRED_FOUNDATION
+  initialization_behavior: Injected; initialize delegates to store.initialize
+  source_evidence:
+  - S09
+  - S10
+  applicable_contract: AGENTS.md; ARCHITECTURE.md; ADR-072 where storage-related
+  failure_propagation: No store means canonical operations cannot execute
+  correctness_assessment: Verified constructor/prefix only; all operations not covered
+- source_module: MemoryService
+  target_dependency: NamespacePolicy / AdmissionEngine / contracts
+  classification: REQUIRED_FOUNDATION
+  initialization_behavior: Defaults constructed unless injected
+  source_evidence:
+  - S04
+  - S05
+  applicable_contract: AGENTS.md; ARCHITECTURE.md; ADR-072 where storage-related
+  failure_propagation: Authorization denial becomes rejected admission; record commit
+    exceptions not broadly caught in inspected _admit path
+  correctness_assessment: Write orchestration source traced; read paths incomplete
+- source_module: MemoryService
+  target_dependency: ProjectionRuntime / NullProjection
+  classification: REQUIRED_FOUNDATION
+  initialization_behavior: Projection interface is required constructor argument;
+    provider may be null
+  source_evidence:
+  - S09
+  applicable_contract: AGENTS.md; ARCHITECTURE.md; ADR-072 where storage-related
+  failure_propagation: Active writes enqueue target-specific outbox events, not inline
+    provider writes
+  correctness_assessment: A projection abstraction is structurally required, not Graphiti
+    infrastructure
+- source_module: build_store
+  target_dependency: PostgresRecordStore / psycopg2
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization_behavior: store_backend=postgres; DSN required; driver lazy
+  source_evidence:
+  - S10
+  - S14
+  - S15
+  applicable_contract: AGENTS.md; ARCHITECTURE.md; ADR-072 where storage-related
+  failure_propagation: Explicit failure; no fallback branch on error
+  correctness_assessment: PostgreSQL mandatory for selected shared deployment, not
+    all package installations
+- source_module: build_store
+  target_dependency: SQLiteRecordStore
+  classification: OPTIONAL
+  initialization_behavior: Explicit sqlite selection is lawful under ADR-072
+  source_evidence:
+  - S10
+  - S15
+  applicable_contract: AGENTS.md; ARCHITECTURE.md; ADR-072 where storage-related
+  failure_propagation: No failure fallback from postgres observed
+  correctness_assessment: Not a defect merely because it exists; excluded backend
+    internals
+- source_module: build_runtime
+  target_dependency: Graphiti projection / Neo4j / Redis binding
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization_behavior: Factories called; none branches select null adapters
+  source_evidence:
+  - S09
+  - S10
+  applicable_contract: AGENTS.md; ARCHITECTURE.md; ADR-072 where storage-related
+  failure_propagation: Construction exception closes store then raises; selected misconfiguration
+    is not disabled-provider outage
+  correctness_assessment: Disabled branches source-supported; transitive optional-import
+    isolation UNKNOWN
+- source_module: MemoryRuntime.readiness
+  target_dependency: capability health probes
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization_behavior: Canonical required; active projection treated required;
+    graph/active flags select readiness requirement
+  source_evidence:
+  - S09
+  applicable_contract: AGENTS.md; ARCHITECTURE.md; ADR-072 where storage-related
+  failure_propagation: Aggregate readiness may fail while canonical API remains capable
+  correctness_assessment: Must not equate aggregate readiness with canonical operation
+    availability
+unknown_edges:
+- Transitive imports through active.client, adapters.__init__, graph and retrieval
+- Full read-path dependency graph
+- Full canonical mutation reachability from optional workers

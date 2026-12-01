@@ -231,6 +231,9 @@ def test_store_failure_is_a_rehydration_error_not_an_answer() -> None:
         def get_record(self, record_id):
             raise ConnectionError("store down")
 
+        def get_record_for_tenant(self, tenant_id, record_id):
+            raise ConnectionError("store down")
+
     linked = CanonicalEvidenceLinker(BrokenStore()).link(  # type: ignore[arg-type]
         GraphProviderResult(operation=GraphOperation.TRAVERSE, nodes=(_node(uuid4()),)), _scope()
     )

@@ -185,3 +185,58 @@ Allowed transitions on this path: `ACTIVE → SUPERSEDED`, `ACTIVE → ARCHIVED`
 and `SUPERSEDED → ARCHIVED` under `MAINTAIN`; `SUPERSEDED → ACTIVE` and
 `ARCHIVED → ACTIVE` under `ADMIN`. Quarantine and deletion states are not
 governed here.
+
+**2026-11-24 — projection erasure integrity (Layer 2 lane P).**
+
+Campaign layer2-memory-intelligence-repair-v1. This amendment tightens the
+erasure guarantees above; it removes none of them.
+
+**A copy delivered after its record left ACTIVE is an obligation (P-01).**
+When the worker's post-provider re-read (or the link install) finds the record
+no longer ACTIVE, the delivered copy, which is possibly only queued
+(`pending_ingest`, a name locator), is first persisted as a live projection
+link carrying `outbox_event_id`, with any legacy obligations of the link it
+replaces carried. Only then is the copy withdrawn (`erase` when the record is
+DELETION_PENDING or DELETED, `retire` otherwise), and the link is dropped only
+after the provider confirms the removal. A failed withdrawal keeps the link: the
+project event retries and finishes the withdrawal on its retry (a not-ACTIVE
+skip still withdraws a link that event wrote), and any retire or erase event
+finds the link. Verified deletion therefore never completes over a copy the
+provider still holds.
+
+The obligation is written only while the worker still holds the event's lease.
+The claim excludes an aggregate only until that lease expires, after which
+another worker may redeliver the event and complete the deletion. A link written
+after that point would outlive every event able to remove it. A worker whose
+lease has expired therefore removes the copy directly and logs
+`projection_post_race_lease_expired`. It never writes the link. One residual
+remains: a provider call that outlives its lease *and* a copy that is not yet
+ingested leaves that copy unremoved. The error log names it, with the locator,
+for an operator.
+
+**One aggregate is never delivered by two claimers at once (P-02).**
+`claim_outbox` does not claim an event whose aggregate has another event
+PROCESSING under an unexpired lease. One claim may still carry several events of
+one aggregate, which its single worker delivers in `created_at` order. The
+in-memory and SQLite stores decide this under their write lock. PostgreSQL
+adds a transaction-scoped advisory lock per aggregate and re-checks in a fresh
+READ COMMITTED snapshot, since `SKIP LOCKED` alone leaves two claim
+transactions able to split an aggregate. An expired lease frees the aggregate,
+as before.
+
+**Not ingested yet is pending, not rejected (P-03).** When a name-located
+episode is not listed (and the listing was not truncated), the Graphiti adapter
+raises `EpisodePendingIngest` (`pending_ingest = True`, a `ProjectionError`).
+The worker keeps such an event in RETRY with its usual backoff and never
+dead-letters it: a dead erase would strand a copy that is ingested later.
+Fail-closed is not silent: once its attempts reach `outbox_max_attempts`, every
+further pending retry logs the warning `projection_pending_ingest_overdue`
+(`event_id`, `record_id`, `target_identity`, `attempts`) and keeps the capped
+backoff, so an operator sees a copy that never appears holding a deletion
+pending. A
+truncated listing and a provider error remain ordinary failures under the retry
+budget. Neither one, and no DEAD event, removes the link or completes a deletion,
+so DEAD is never reported as erased.
+
+Validation: `tests/regression/test_l2_p_projection_erasure.py` (in-memory,
+SQLite, PostgreSQL).
