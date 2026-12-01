@@ -244,3 +244,187 @@ def test_each_served_record_is_attributed() -> None:
     assert attribution.recorded_at == record.temporal.recorded_at
     assert isinstance(attribution.recorded_at, datetime)
     assert attribution.effective_trust == pytest.approx(record.provenance.source_trust)
+
+
+# ---------------------------------------------------------------------------
+# Only the deadline defers: a real failure after expiry stays a failure
+# ---------------------------------------------------------------------------
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class _BrokenAfterExpiryStore(InMemoryRecordStore):
+    """Search outlives the deadline, then fails for a reason that is not it."""
+
+    def __init__(self, clock: _Clock) -> None:
+        super().__init__()
+        self.clock = clock
+
+    def search_record_window(self, tenant_id, request, namespaces):  # type: ignore[no-untyped-def]
+        self.clock.now += 10.0  # the deadline passes while the read runs...
+        raise RuntimeError("connection lost")  # ...and the read fails on its own
+
+
+def _search_request(query: str = "falcon"):
+    from l9_graphite_memory.contracts import MemorySearchRequest
+
+    return MemorySearchRequest(query=query, namespaces=(NAMESPACE,))
+
+
+# A relationship question, so the classifier routes it to graph search.
+_GRAPH_QUERY = "who is the owner of the falcon service"
+
+
+def test_a_store_failure_after_expiry_stays_failed_with_its_own_error() -> None:
+    from l9_graphite_memory.contracts.temporal import utc_now
+    from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
+
+    clock = _Clock()
+    store = _BrokenAfterExpiryStore(clock)
+    service = _service(store)
+    with active_deadline(Deadline.after_ms(50, clock=clock)):
+        receipt = service.retrieval.search(
+            "tenant-a", _search_request(), (NAMESPACE,), now=utc_now()
+        )
+    assert receipt.status is OperationStatus.FAILED
+    assert receipt.stores_failed[store.name] == "connection lost"
+
+
+class _SleepsThenBreaksStore(InMemoryRecordStore):
+    """Search runs past the real deadline, then fails for its own reason."""
+
+    def search_record_window(self, tenant_id, request, namespaces):  # type: ignore[no-untyped-def]
+        time.sleep(0.1)  # past a 50 ms deadline on the real clock
+        raise RuntimeError("connection lost")
+
+
+def test_hydrate_reports_a_post_expiry_store_failure_as_failed_not_deferred() -> None:
+    service = _service(_SleepsThenBreaksStore())
+    result = service.hydrate(
+        _principal(),
+        HydrationRequest(task="falcon", namespaces=(NAMESPACE,), deadline_ms=50),
+    )
+    assert result.status is OperationStatus.FAILED
+    assert not any("deadline" in warning for warning in result.warnings)
+
+
+class _PinnedProjection:
+    """One graph hit for a chosen record; reading it is where the test fails."""
+
+    name = "pinned"
+    capabilities: tuple[str, ...] = ("graph-search",)
+
+    def __init__(self, clock: _Clock) -> None:
+        from l9_graphite_memory.contracts import RetirementMode
+
+        self.retirement_mode = RetirementMode.WITHDRAW
+        self.clock = clock
+        self.record_id = None
+
+    def health(self):  # type: ignore[no-untyped-def]
+        return {"healthy": True}
+
+    def project(self, record):  # type: ignore[no-untyped-def]
+        return {"locator": str(record.record_id)}
+
+    def retire(self, record_id, namespace, *, locator=None, reason=""):  # type: ignore[no-untyped-def]
+        return {"retired": True, "erased": False}
+
+    def erase(self, record_id, namespace, *, locator=None):  # type: ignore[no-untyped-def]
+        return {"erased": True}
+
+    def search_strategy(self, strategy, query, namespaces, *, limit, tenant_id):  # type: ignore[no-untyped-def]
+        from l9_graphite_memory.ports import ProjectionHit
+
+        self.clock.now += 10.0  # the deadline passes after the hit is found
+        return [ProjectionHit(record_id=self.record_id, score=0.9, excerpt="graph")]
+
+    def search(self, query, namespaces, *, limit, tenant_id):  # type: ignore[no-untyped-def]
+        return self.search_strategy(
+            "graph-search", query, namespaces, limit=limit, tenant_id=tenant_id
+        )
+
+
+def _projection_service(clock: _Clock, read_error: Exception):
+    store = InMemoryRecordStore()
+    projection = _PinnedProjection(clock)
+    service = MemoryService(store, projection)
+    service.initialize()
+    record_id = _write(service, "falcon graph note")
+    projection.record_id = record_id
+
+    def fail_read(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise read_error
+
+    def window_moved_past(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        # The recency window no longer holds the record, so the planner must
+        # read the projection hit from the store: the read under test.
+        from l9_graphite_memory.ports.record_store import SearchCandidateWindow
+
+        return SearchCandidateWindow(records=(), window=20, truncated=True)
+
+    store.search_record_window = window_moved_past  # type: ignore[method-assign]
+    store.get_record_for_tenant = fail_read  # type: ignore[method-assign]
+    return service
+
+
+def test_a_projection_read_failure_after_expiry_keeps_its_own_error() -> None:
+    from l9_graphite_memory.contracts.temporal import utc_now
+    from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
+
+    clock = _Clock()
+    service = _projection_service(clock, RuntimeError("connection lost"))
+    with (
+        active_deadline(Deadline.after_ms(50, clock=clock)),
+        pytest.raises(RuntimeError, match="connection lost"),
+    ):
+        service.retrieval.search(
+            "tenant-a", _search_request(_GRAPH_QUERY), (NAMESPACE,), now=utc_now()
+        )
+
+
+def test_a_projection_read_stopped_by_the_deadline_is_deferred() -> None:
+    from l9_graphite_memory.contracts.temporal import utc_now
+    from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
+
+    clock = _Clock()
+    service = _projection_service(clock, DeadlineExceeded("postgres query"))
+    with active_deadline(Deadline.after_ms(50, clock=clock)):
+        receipt = service.retrieval.search(
+            "tenant-a", _search_request(_GRAPH_QUERY), (NAMESPACE,), now=utc_now()
+        )
+    assert receipt.status is OperationStatus.DEFERRED
+
+
+def test_only_deadline_interrupts_are_recognized() -> None:
+    import sqlite3
+
+    from l9_graphite_memory.retrieval.deadline import (
+        Deadline,
+        active_deadline,
+        is_deadline_interrupt,
+    )
+
+    class _PgError(Exception):
+        def __init__(self, pgcode: str) -> None:
+            super().__init__(pgcode)
+            self.pgcode = pgcode
+
+    interrupted = sqlite3.OperationalError("interrupted")
+    canceled = _PgError("57014")
+    assert is_deadline_interrupt(DeadlineExceeded("x"))
+    # Without an active deadline nothing else counts as the deadline.
+    assert not is_deadline_interrupt(interrupted)
+    assert not is_deadline_interrupt(canceled)
+    with active_deadline(Deadline.after_ms(1_000)):
+        assert is_deadline_interrupt(interrupted)
+        assert is_deadline_interrupt(canceled)
+        assert not is_deadline_interrupt(sqlite3.OperationalError("database is locked"))
+        assert not is_deadline_interrupt(_PgError("08006"))  # connection failure
+        assert not is_deadline_interrupt(RuntimeError("connection lost"))

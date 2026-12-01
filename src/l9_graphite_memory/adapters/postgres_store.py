@@ -68,7 +68,11 @@ from l9_graphite_memory.ports.service_capability import (
     require_service_write_capability,
 )
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE, redact_connection_error
-from l9_graphite_memory.retrieval.deadline import DeadlineExceeded, store_timeout_ms
+from l9_graphite_memory.retrieval.deadline import (
+    POSTGRES_QUERY_CANCELED,
+    DeadlineExceeded,
+    store_timeout_ms,
+)
 from l9_graphite_memory.schema import schema_registry
 
 # Register built-in migrations.
@@ -80,8 +84,6 @@ else:  # pragma: no cover - runtime alias
     _Connection = Any
 
 _SCHEMA_VERSION = 9
-#: SQLSTATE for a statement cancelled by ``statement_timeout``.
-_QUERY_CANCELED = "57014"
 
 log = logging.getLogger("l9.memory.store.postgres")
 
@@ -308,7 +310,7 @@ class PostgresRecordStore:
             connection.commit()
         except psycopg2.Error as exc:
             self._rollback(connection)
-            if timeout_ms is not None and getattr(exc, "pgcode", None) == _QUERY_CANCELED:
+            if timeout_ms is not None and getattr(exc, "pgcode", None) == POSTGRES_QUERY_CANCELED:
                 raise DeadlineExceeded("postgres query") from exc
             raise StoreError(f"postgres read failed: {self._redact(str(exc))}") from exc
 

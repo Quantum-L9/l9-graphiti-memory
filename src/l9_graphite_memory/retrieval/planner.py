@@ -29,7 +29,7 @@ from l9_graphite_memory.contracts import (
 from l9_graphite_memory.ports import ProjectionAdapter, ProjectionHit, RecordStore
 from l9_graphite_memory.projections.runtime import ProjectionRuntime
 
-from .deadline import DeadlineExceeded, deadline_expired
+from .deadline import DeadlineExceeded, deadline_expired, is_deadline_interrupt
 from .query_classifier import QueryClassifier
 from .ranking import RankingPolicy
 
@@ -208,7 +208,9 @@ class RetrievalPlanner:
                 strategies_succeeded.append("temporal-filter")
         except Exception as exc:  # noqa: BLE001
             records = []
-            if isinstance(exc, DeadlineExceeded) or deadline_expired():
+            # Only the deadline stopping the read defers it. Any other store
+            # failure stays a failure with its own error, even after expiry.
+            if is_deadline_interrupt(exc):
                 deferred = True
                 exc = DeadlineExceeded("store query")
             stores_failed[self.store.name] = str(exc)
@@ -312,8 +314,8 @@ class RetrievalPlanner:
                 records = self._hydrate_projection_hits(
                     tenant_id, request, namespaces, records, projection_scores, now=now
                 )
-            except Exception:
-                if not deadline_expired():
+            except Exception as exc:
+                if not is_deadline_interrupt(exc):
                     raise
                 # The window's own records stay served; projection hits the
                 # deadline cut off before they were read are not.

@@ -27,6 +27,7 @@ reports the result as deferred with whatever was served before expiry.
 from __future__ import annotations
 
 import math
+import sqlite3
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -111,6 +112,29 @@ def store_timeout_ms() -> int | None:
         return None
     deadline.check("store query")
     return max(MIN_STORE_TIMEOUT_MS, deadline.remaining_ms())
+
+
+#: SQLSTATE Postgres reports for a statement cancelled by ``statement_timeout``.
+POSTGRES_QUERY_CANCELED = "57014"
+
+
+def is_deadline_interrupt(exc: BaseException) -> bool:
+    """True only when ``exc`` is the deadline stopping work, never another failure.
+
+    That is :class:`DeadlineExceeded`, or (while a deadline is active) the
+    SQLite progress-handler interrupt or a Postgres ``query_canceled``
+    (SQLSTATE 57014). A connection loss, SQL error or any other exception is a
+    real failure even when it lands after the deadline passed, and must keep
+    its own error.
+    """
+
+    if isinstance(exc, DeadlineExceeded):
+        return True
+    if _CURRENT.get() is None:
+        return False
+    if isinstance(exc, sqlite3.OperationalError) and str(exc) == "interrupted":
+        return True
+    return getattr(exc, "pgcode", None) == POSTGRES_QUERY_CANCELED
 
 
 def sqlite_progress_interrupt() -> int:
