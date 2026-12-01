@@ -68,10 +68,14 @@ def _agent_env(agent_id: str) -> dict[str, str]:
 class Consumer:
     """``l9-memory`` invoked as a fresh process per call, as a hook does."""
 
-    def __init__(self, tmp_path: Path, root: Path) -> None:
+    def __init__(self, tmp_path: Path, root: Path, *, measure_coverage: bool = True) -> None:
         self.home = tmp_path / "consumer"
         self.home.mkdir()
         self.root = root
+        # pytest-cov measures subprocesses through COV_CORE_* variables. A
+        # consumer running a package tree other than this one (the pinned
+        # 3.1.0 client) is not this package's source, so it is not measured.
+        self.measure_coverage = measure_coverage
 
     def __call__(
         self, url: str, agent: str, argv: list[str], *, stdin: str | None = None
@@ -79,7 +83,9 @@ class Consumer:
         env = {
             key: value
             for key, value in os.environ.items()
-            if not key.startswith(("L9_MEMORY_", "GRAPHITI_", "ZEP_")) and key != "PYTHONPATH"
+            if not key.startswith(("L9_MEMORY_", "GRAPHITI_", "ZEP_"))
+            and key != "PYTHONPATH"
+            and (self.measure_coverage or not key.startswith("COV_CORE_"))
         }
         env.update(_agent_env(agent))
         env.update(
@@ -306,7 +312,12 @@ def _pinned_3_1_0_package(tmp_path: Path) -> Path:
         check=True,
         cwd=tmp_path,
         env={
-            **{k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+            # Not this package's source, so not measured (COV_CORE_* off).
+            **{
+                k: v
+                for k, v in os.environ.items()
+                if k != "PYTHONPATH" and not k.startswith("COV_CORE_")
+            },
             "PYTHONPATH": str(package),
         },
     )
@@ -326,7 +337,7 @@ def test_a_pinned_3_1_0_client_searches_this_server(
     for name in ("writer", "pinned"):
         (tmp_path / name).mkdir()
     writer = Consumer(tmp_path / "writer", import_root)
-    old_client = Consumer(tmp_path / "pinned", pinned)
+    old_client = Consumer(tmp_path / "pinned", pinned, measure_coverage=False)
     marker = uuid.uuid4().hex[:12]
     with server(tmp_path, schema, root=import_root) as (url, _):
         code, written, err = writer(
