@@ -1,0 +1,173 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+contract_authority: src/l9_graphite_memory/ports/record_store.py (read completely)
+implementation: src/l9_graphite_memory/adapters/postgres_store.py (read partially)
+conformance:
+- contract_operation: initialize
+  postgresql_implementation: 'Advisory-locked single transaction: link rekey migration, idempotent DDL, schema-9
+    selector backfill, version marker'
+  expected_contract_behavior: Idempotent, concurrency-safe schema creation
+  verified_deviations: No newer-schema guard; column migrations only for outbox lease columns
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects:
+  - L1-F03
+  - L1-F10
+  verification_status: SOURCE_LEVEL_PROVEN
+- contract_operation: close
+  postgresql_implementation: Closes the calling thread's connection only
+  expected_contract_behavior: Release store resources
+  verified_deviations: Other threads' connections stay open
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects:
+  - L1-F04
+  verification_status: SOURCE_LEVEL_PROVEN
+- contract_operation: health
+  postgresql_implementation: SELECT COUNT(*) FROM memory_records; healthy = _initialized; StoreError -> healthy
+    False with reason code
+  expected_contract_behavior: Report availability without leaking connection details
+  verified_deviations: None found. Full-table COUNT on every probe is a cost, not a contract deviation
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: SOURCE_LEVEL_PROVEN
+- contract_operation: connection failure
+  postgresql_implementation: psycopg2.Error -> StoreConnectionError with redacted text, raised 'from None'
+  expected_contract_behavior: Explicit failure, no fallback, no secret disclosure
+  verified_deviations: None found; one failed operation per thread after a server restart, then reconnect
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: SOURCE_LEVEL_PROVEN
+- contract_operation: search_records
+  postgresql_implementation: Fixed SQL, window of limit*20 newest rows
+  expected_contract_behavior: Return records matching the request
+  verified_deviations: Query and tag selectors are not SQL predicates; window bounds recall
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects:
+  - L1-F01
+  verification_status: SOURCE_LEVEL_PROVEN
+- contract_operation: idempotency uniqueness
+  postgresql_implementation: UNIQUE (tenant_id, namespace, idempotency_key) on memory_records
+  expected_contract_behavior: Duplicate insert raises IdempotencyConflict and leaves nothing behind
+  verified_deviations: Constraint present; translation to IdempotencyConflict NOT_READ (connector truncated postgres_store.py
+    after about 30 KB of 83 KB)
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: phase-lock snapshot
+  postgresql_implementation: Advisory xact lock on tenant/namespace then in-transaction digest re-read
+  expected_contract_behavior: Re-verify inside the committing transaction (ADR-079)
+  verified_deviations: None in the portion read
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: SOURCE_LEVEL_PROVEN (partial)
+- contract_operation: commit_write (atomicity, rollback, previous_state check)
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects:
+  - L1-F07
+  verification_status: UNVERIFIED
+- contract_operation: get_record
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: find_by_idempotency
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: list_records
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: transition_state
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: commit_lifecycle
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: commit_archive
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: commit_deletion
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: complete_deletion
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: commit_conflict_links
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: commit_source_invalidation
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: claim_outbox / update_outbox (lease semantics)
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: projection link methods
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: maintenance ledger methods
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: save_phase_lock / get_phase_lock
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED
+- contract_operation: restart after commit / ambiguous write retry
+  postgresql_implementation: NOT_READ (connector truncated postgres_store.py after about 30 KB of 83 KB)
+  expected_contract_behavior: See ports/record_store.py docstring
+  verified_deviations: UNKNOWN
+  test_evidence: NOT_EXECUTED (no runtime; tests not read)
+  identified_defects: []
+  verification_status: UNVERIFIED

@@ -1,0 +1,26 @@
+execution: 'EXECUTED: transcribed exact identity expression, Python standard library
+  only'
+not_proven:
+- Pydantic request validation executed
+- MemoryService instantiated
+- PostgreSQL commit or durability
+- repository pytest suite
+python: 3.12.14
+source: "def operation_identity(request):\n    return request.idempotency_key or f\"\
+  operation:{request.namespace}:{uuid4()}\"\n"
+results:
+- case: generated_key_bound
+  namespace_length: 253
+  generated_length: 300
+  within_record_bound: true
+- case: generated_key_bound
+  namespace_length: 254
+  generated_length: 301
+  within_record_bound: false
+- case: generated_key_bound
+  namespace_length: 300
+  generated_length: 347
+  within_record_bound: false
+- case: empty_explicit_key
+  same_input_same_identity: false
+  supplied_marker: true

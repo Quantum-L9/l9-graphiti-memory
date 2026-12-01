@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Verify pinned checkout and find exact evidence line spans; does not modify checkout."""
+import argparse, hashlib, json, pathlib, subprocess
+import yaml
+p=argparse.ArgumentParser(); p.add_argument("checkout"); args=p.parse_args()
+checkout=pathlib.Path(args.checkout).resolve()
+bundle=pathlib.Path(__file__).resolve().parents[1]
+expected="16491abad7e52f7d84f5a97c56101c314750d7cc"
+actual=subprocess.check_output(["git","-C",str(checkout),"rev-parse","HEAD"],text=True).strip()
+if actual != expected: raise SystemExit("Revision mismatch: " + actual)
+index=yaml.safe_load((bundle/"evidence/source_index.yaml").read_text())
+results={}
+for key,e in index.items():
+    raw=subprocess.check_output(["git","-C",str(checkout),"show",expected+":"+e["path"]])
+    digest=hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+    text=raw.decode(); excerpt=e["excerpt"]; start=text.find(excerpt)
+    results[key]={"path":e["path"],"blob_sha":digest,"expected_blob_matches":not e.get("blob_sha") or digest==e["blob_sha"],"excerpt_found":start>=0,"line_start":None if start<0 else text[:start].count("\n")+1,"line_end":None if start<0 else text[:start+len(excerpt)].count("\n")+1}
+print(json.dumps({"revision":actual,"evidence":results},indent=2))

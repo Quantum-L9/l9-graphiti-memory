@@ -1,0 +1,198 @@
+- id: L1-01
+  title: Retry identity
+  severity: P1
+  status: SOURCE_LEVEL_PROVEN
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  path: src/l9_graphite_memory/contracts/requests.py
+  line_range: null
+  exact_source_anchor: 'idempotency_key: str | None = Field(default=None, max_length=300)'
+  component: Retry identity
+  trigger: A supplied empty key passes request validation. _operation_identity uses truthiness to mint a fresh
+    key; lookup also uses truthiness, but the receipt uses `is not None` to claim a key was supplied.
+  actual: A supplied empty key passes request validation. _operation_identity uses truthiness to mint a fresh
+    key; lookup also uses truthiness, but the receipt uses `is not None` to claim a key was supplied.
+  expected: Reject empty explicit keys consistently at the request boundary; retain independent unkeyed operations.
+  root_cause: A supplied empty key passes request validation. _operation_identity uses truthiness to mint a
+    fresh key; lookup also uses truthiness, but the receipt uses `is not None` to claim a key was supplied.
+  operational_consequence: Repeated otherwise valid writes with an empty explicit key can create distinct records
+    rather than collapse onto one operation. Not a false claim about a particular database run.
+  required_correction: Reject empty explicit keys consistently at the request boundary; retain independent
+    unkeyed operations.
+  regression_requirements: Check absent, empty, valid, and replayed keys; assert committed record count and
+    receipt flags.
+  closure_evidence: Pinned source change plus passing non-skipped regression with recorded assertions.
+  supplemental_runtime: NOT_EXECUTED
+- id: L1-02
+  title: Generated key length
+  severity: P2
+  status: SOURCE_LEVEL_PROVEN
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  path: src/l9_graphite_memory/services/memory_service.py
+  line_range: null
+  exact_source_anchor: 'return request.idempotency_key or f"operation:'
+  component: Generated key length
+  trigger: An unkeyed write embeds namespace in operation:<namespace>:<UUID>. The fixed overhead is 47 characters;
+    a 254-character namespace produces 301. Request and record allow namespaces through 300; record key limit
+    is 300.
+  actual: An unkeyed write embeds namespace in operation:<namespace>:<UUID>. The fixed overhead is 47 characters;
+    a 254-character namespace produces 301. Request and record allow namespaces through 300; record key limit
+    is 300.
+  expected: Mint an opaque bounded key; the store already scopes it by tenant and namespace.
+  root_cause: An unkeyed write embeds namespace in operation:<namespace>:<UUID>. The fixed overhead is 47 characters;
+    a 254-character namespace produces 301. Request and record allow namespaces through 300; record key limit
+    is 300.
+  operational_consequence: "Authorized ordinary unkeyed writes cannot construct the record for namespaces of\
+    \ length 254\u2013300."
+  required_correction: Mint an opaque bounded key; the store already scopes it by tenant and namespace.
+  regression_requirements: Verify unkeyed writes at namespace lengths 253, 254 and 300.
+  closure_evidence: Pinned source change plus passing non-skipped regression with recorded assertions.
+  supplemental_runtime: NOT_EXECUTED
+- id: L1-03
+  title: Actor length
+  severity: P2
+  status: SOURCE_LEVEL_PROVEN
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  path: src/l9_graphite_memory/contracts/identity.py
+  line_range: null
+  exact_source_anchor: return f"{self.tenant_id}:{self.principal_id}"
+  component: Actor length
+  trigger: Each principal component permits 200 characters; the joined audit subject permits up to 401, but
+    MemoryRecord.created_by and MemoryStatusEvent.actor each cap at 300.
+  actual: Each principal component permits 200 characters; the joined audit subject permits up to 401, but
+    MemoryRecord.created_by and MemoryStatusEvent.actor each cap at 300.
+  expected: Align producer and consumer bounds without truncation or collisions; review persisted actor fields
+    before changing limits.
+  root_cause: Each principal component permits 200 characters; the joined audit subject permits up to 401,
+    but MemoryRecord.created_by and MemoryStatusEvent.actor each cap at 300.
+  operational_consequence: Valid principal pairs with combined length above 299 cannot use the ordinary admitted-write
+    path.
+  required_correction: Align producer and consumer bounds without truncation or collisions; review persisted
+    actor fields before changing limits.
+  regression_requirements: Write and read back a record, receipt and event at combined actor lengths 300, 301
+    and 401.
+  closure_evidence: Pinned source change plus passing non-skipped regression with recorded assertions.
+  supplemental_runtime: NOT_EXECUTED
+- id: L1-04
+  title: Admission versus normalization
+  severity: P2
+  status: SOURCE_LEVEL_PROVEN
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  path: src/l9_graphite_memory/admission/normalization.py
+  line_range: null
+  exact_source_anchor: return _BLANK_LINES.sub
+  component: Admission versus normalization
+  trigger: A nonempty whitespace-only candidate satisfies the request length rule and normalizes to empty.
+    Default observation admission checks maximum length but no minimum; MemoryRecord requires at least one
+    character.
+  actual: A nonempty whitespace-only candidate satisfies the request length rule and normalizes to empty. Default
+    observation admission checks maximum length but no minimum; MemoryRecord requires at least one character.
+  expected: Reject normalized-empty content through the normal admission decision.
+  root_cause: A nonempty whitespace-only candidate satisfies the request length rule and normalizes to empty.
+    Default observation admission checks maximum length but no minimum; MemoryRecord requires at least one
+    character.
+  operational_consequence: Internal ADMITTED decision turns into record-validation failure before commit, rather
+    than a governed rejection. No invalid stored record established.
+  required_correction: Reject normalized-empty content through the normal admission decision.
+  regression_requirements: Whitespace-only and zero-width-only content yield rejection and no canonical record;
+    a nonempty normalized control succeeds.
+  closure_evidence: Pinned source change plus passing non-skipped regression with recorded assertions.
+  supplemental_runtime: NOT_EXECUTED
+- id: L1-05
+  title: Legacy schema initialization
+  severity: P1
+  status: SOURCE_LEVEL_PROVEN
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  path: src/l9_graphite_memory/adapters/postgres_store.py
+  line_range: null
+  exact_source_anchor: CREATE INDEX IF NOT EXISTS idx_outbox_lease
+  component: Legacy schema initialization
+  trigger: The lease-expiry index is scheduled before ADD COLUMN IF NOT EXISTS lease_expires_at. CREATE TABLE
+    IF NOT EXISTS does not add columns to an existing table.
+  actual: The lease-expiry index is scheduled before ADD COLUMN IF NOT EXISTS lease_expires_at. CREATE TABLE
+    IF NOT EXISTS does not add columns to an existing table.
+  expected: Install required columns before dependent indexes in the initialization transaction.
+  root_cause: The lease-expiry index is scheduled before ADD COLUMN IF NOT EXISTS lease_expires_at. CREATE
+    TABLE IF NOT EXISTS does not add columns to an existing table.
+  operational_consequence: A pre-lease outbox schema lacking the column and index cannot execute this upgrade
+    order; fresh databases are not implicated. Supported historical version and deployed prevalence UNKNOWN.
+  required_correction: Install required columns before dependent indexes in the initialization transaction.
+  regression_requirements: Migrate a populated pre-lease schema; preserve records and pending events; repeat
+    initialization, reopen, and verify.
+  closure_evidence: Pinned source change plus passing non-skipped regression with recorded assertions.
+  supplemental_runtime: NOT_EXECUTED
+- id: L1-06
+  title: Runtime initialization ownership
+  severity: P2
+  status: SOURCE_LEVEL_PROVEN
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  path: src/l9_graphite_memory/runtime.py
+  line_range: null
+  exact_source_anchor: service.initialize()
+  component: Runtime initialization ownership
+  trigger: build_store initializes the selected store, then build_runtime calls MemoryService.initialize which
+    calls store.initialize again. PostgreSQL initialize reacquires the schema lock and reruns DDL. The second
+    call is outside the construction cleanup guard.
+  actual: build_store initializes the selected store, then build_runtime calls MemoryService.initialize which
+    calls store.initialize again. PostgreSQL initialize reacquires the schema lock and reruns DDL. The second
+    call is outside the construction cleanup guard.
+  expected: Give initialization one owner; ensure partial assembly unwinds acquired resources without changing
+    the transition guard.
+  root_cause: build_store initializes the selected store, then build_runtime calls MemoryService.initialize
+    which calls store.initialize again. PostgreSQL initialize reacquires the schema lock and reruns DDL. The
+    second call is outside the construction cleanup guard.
+  operational_consequence: Redundant serialized database work on each startup; second-pass failures have no
+    explicit composition-root teardown. No measured outage or persistent leak claimed.
+  required_correction: Give initialization one owner; ensure partial assembly unwinds acquired resources without
+    changing the transition guard.
+  regression_requirements: Count calls during production assembly; test startup exceptions and deterministic
+    teardown.
+  closure_evidence: Pinned source change plus passing non-skipped regression with recorded assertions.
+  supplemental_runtime: NOT_EXECUTED
+- id: L1-07
+  title: PostgreSQL test fixture
+  severity: P2
+  status: SOURCE_LEVEL_PROVEN
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  path: tests/conftest.py
+  line_range: null
+  exact_source_anchor: store = PostgresRecordStore(f"{base_dsn} options=
+  component: PostgreSQL test fixture
+  trigger: The fixture appends keyword options to the raw DSN. In a plain connection URI the local psycopg2
+    parser treats the suffix as part of dbname, not search_path. Keyword/value conninfo parses correctly.
+  actual: The fixture appends keyword options to the raw DSN. In a plain connection URI the local psycopg2
+    parser treats the suffix as part of dbname, not search_path. Keyword/value conninfo parses correctly.
+  expected: Compose conninfo with the driver API and preserve existing options; assert schema identity after
+    connecting.
+  root_cause: The fixture appends keyword options to the raw DSN. In a plain connection URI the local psycopg2
+    parser treats the suffix as part of dbname, not search_path. Keyword/value conninfo parses correctly.
+  operational_consequence: A valid URI-form test DSN can target a nonexistent database name instead of the
+    isolated test schema; this is a validation harness defect, not production fallback.
+  required_correction: Compose conninfo with the driver API and preserve existing options; assert schema identity
+    after connecting.
+  regression_requirements: Cover both conninfo forms, verify current_database/current_schema on independent
+    connections; keep credentials out of evidence.
+  closure_evidence: Pinned source change plus passing non-skipped regression with recorded assertions.
+  supplemental_runtime: Local driver parser only; see driver_probe.json
+- id: L1-08
+  title: Cold-start test oracle
+  severity: P2
+  status: SOURCE_LEVEL_PROVEN
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  path: tests/conformance/test_shared_canonical_store.py
+  line_range: null
+  exact_source_anchor: thread.join(timeout=60)
+  component: Cold-start test oracle
+  trigger: The test records only StoreError and never asserts that every joined thread terminated or returned
+    successfully. One schema_migrations row is a shared observation, not a per-initializer receipt.
+  actual: The test records only StoreError and never asserts that every joined thread terminated or returned
+    successfully. One schema_migrations row is a shared observation, not a per-initializer receipt.
+  expected: Collect every worker result and assert completion before testing shared schema state.
+  root_cause: The test records only StoreError and never asserts that every joined thread terminated or returned
+    successfully. One schema_migrations row is a shared observation, not a per-initializer receipt.
+  operational_consequence: An unobserved worker failure or timeout can escape the test assertions; warning
+    policy may still catch some uncaught exceptions.
+  required_correction: Collect every worker result and assert completion before testing shared schema state.
+  regression_requirements: Assert all four workers completed successfully and inspect the database after joining
+    all workers.
+  closure_evidence: Pinned source change plus passing non-skipped regression with recorded assertions.
+  supplemental_runtime: NOT_EXECUTED

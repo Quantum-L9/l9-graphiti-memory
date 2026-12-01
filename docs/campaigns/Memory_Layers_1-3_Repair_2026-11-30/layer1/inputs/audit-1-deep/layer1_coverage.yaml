@@ -1,0 +1,76 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+source_files_fully_inspected:
+- AGENTS.md
+- ARCHITECTURE.md
+- docs/adr/README.md
+- docs/adr/ADR-007-admission-and-quarantine.md
+- docs/adr/ADR-071-operation-identity-versus-semantic-digest.md
+- docs/adr/ADR-072-shared-canonical-store-backend.md
+- pyproject.toml
+- src/l9_graphite_memory/runtime.py
+- src/l9_graphite_memory/adapters/factory.py
+- src/l9_graphite_memory/authz/policy.py
+- src/l9_graphite_memory/admission/engine.py
+- src/l9_graphite_memory/admission/policy.py
+- src/l9_graphite_memory/admission/normalization.py
+- src/l9_graphite_memory/ports/record_store.py
+- src/l9_graphite_memory/contracts/requests.py
+- src/l9_graphite_memory/contracts/memory.py
+- src/l9_graphite_memory/contracts/privacy.py
+- src/l9_graphite_memory/contracts/receipts.py
+- src/l9_graphite_memory/contracts/temporal.py
+- tests/conftest.py
+- tests/unit/test_dry_run_write_receipt.py
+- tests/conformance/test_store_contract.py
+- tests/conformance/test_shared_canonical_store.py
+source_files_partially_inspected:
+- src/l9_graphite_memory/services/memory_service.py
+- src/l9_graphite_memory/adapters/postgres_store.py
+coverage_units:
+- foundation_component: Contracts
+  source_files_discovered: contracts directory inventoried; selected models read
+  interface_coverage: RecordStore and core request/record/receipt/temporal/privacy
+    contracts
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior: Identity, evidence, schema registry, generated data and all
+    cross-contract behavior incomplete
+  coverage_limitations: See global limitations
+- foundation_component: Authorization
+  source_files_discovered: authz directory inventoried; policy read
+  interface_coverage: NamespacePolicy grant matching and denial
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior: Principal validation, OAuth/server binding and every read/mutation
+    path
+  coverage_limitations: See global limitations
+- foundation_component: Admission
+  source_files_discovered: All three implementation files read
+  interface_coverage: Normalization, policy and engine inspected
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior: Actual request-to-PostgreSQL runtime and transport failure
+    semantics
+  coverage_limitations: See global limitations
+- foundation_component: MemoryService
+  source_files_discovered: Service file and runtime discovered
+  interface_coverage: Constructor and write/duplicate prefixes inspected
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior: Read paths and most mutation bodies truncated
+  coverage_limitations: See global limitations
+- foundation_component: PostgreSQL
+  source_files_discovered: Store file and protocol discovered
+  interface_coverage: Initialization/connection/schema prefix and full protocol inspected
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior: Main commit/read/mutation methods, migrations, transactions,
+    durability
+  coverage_limitations: See global limitations
+global_limitations:
+- Large source responses truncated at approximately 24k characters
+- No full-file byte snapshots retained; evidence excerpts are transcriptions, not
+  canonical file copies
+- Exact numeric source lines UNKNOWN until pinned-checkout resolver runs
+- No repository shell, package installation or live PostgreSQL execution tool exposed
+- Public web fetch yielded stale repository content and failed immutable source fetches;
+  not used for pinned implementation findings
+- No exhaustive authorization bypass or optional-writer closure claim
+- No numerical test pass claims imported from commit messages
+completion_criteria_satisfied: false
+readiness: INSUFFICIENT_EVIDENCE
