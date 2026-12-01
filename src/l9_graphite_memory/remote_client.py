@@ -1143,6 +1143,13 @@ class RemoteMemoryClient:
             # know one refuses the argument (M-0) rather than ignoring it.
             **_read_selector_arguments(request),
         }
+        # M-G arguments are sent only when set, like the M-C1 selectors: a
+        # server that does not know one refuses it (M-0) instead of ignoring a
+        # deadline or a section filter.
+        if request.sections:
+            arguments["sections"] = [item.value for item in request.sections]
+        if request.deadline_ms is not None:
+            arguments["deadline_ms"] = request.deadline_ms
         return self._typed(HydrationResult, self.call("hydrate", arguments))
 
     def get(self, record_id: UUID) -> MemoryRecord | None:

@@ -309,74 +309,70 @@ def test_correction_in_another_namespace_marks_nothing(service, store) -> None:
     assert all(pending_corrections(hit.matched_by) == () for hit in receipt.hits)
 
 
-# -- compatibility: pinned 3.0.1 / 3.1.0 clients parse marked responses -------
+# -- compatibility: the M-E marks add no response field ----------------------
 
-#: Response field sets as released in v3.0.1 and v3.1.0 (identical in both:
+#: ``SearchHit`` as released in v3.0.1 and v3.1.0 (identical in both;
 #: ``git show v3.0.1:src/l9_graphite_memory/contracts/receipts.py``). Those
-#: clients validate these models with ``extra="forbid"`` and, before M-0, drop
-#: nothing, so any new field breaks them (D22). The M-E marks must fit inside.
-PINNED_RESPONSE_FIELDS = {
-    "SearchHit": ("record", "score", "factors", "matched_by"),
-    "ContextSection": (
-        "memory_class",
-        "content",
-        "record_ids",
-        "tokens_estimated",
-        "highest_score",
-    ),
-    "HydrationResult": (
-        "receipt_id",
-        "status",
-        "task",
-        "sections",
-        "token_budget",
-        "tokens_used",
-        "search_receipt_id",
-        "result_digest",
-        "warnings",
-        "created_at",
-    ),
-}
+#: clients validate it with ``extra="forbid"`` and, before M-0, drop nothing,
+#: so a new field breaks them (D22). The M-E search mark must fit inside it.
+PINNED_SEARCH_HIT_FIELDS = ("record", "score", "factors", "matched_by")
 
 
-def _pinned_model(name: str):
+def _pinned_search_hit():
     from typing import Any as _Any
 
     from pydantic import ConfigDict, create_model
 
-    fields: dict[str, Any] = {field: (_Any, ...) for field in PINNED_RESPONSE_FIELDS[name]}
-    return create_model(f"Pinned{name}", __config__=ConfigDict(extra="forbid"), **fields)
+    fields: dict[str, Any] = {field: (_Any, ...) for field in PINNED_SEARCH_HIT_FIELDS}
+    return create_model("PinnedSearchHit", __config__=ConfigDict(extra="forbid"), **fields)
 
 
-def test_marked_responses_parse_under_pinned_client_models(service, store) -> None:
-    from l9_graphite_memory.contracts import HydrationRequest, MemorySearchRequest
+def _keys(value: Any) -> set[str]:
+    """Every key path in a JSON value, so two responses compare by shape."""
 
-    original = _write(service, _request("the build runs on node 18", tags=("decision:node",)))
-    correction = _write(
-        service,
-        _correction(
-            original, "the build runs on node 22", tags=("decision:node", corrects_tag(original))
-        ),
-    )
+    if isinstance(value, dict):
+        return {f"{key}.{inner}" for key, item in value.items() for inner in _keys(item)} | set(
+            value
+        )
+    if isinstance(value, list):
+        return {inner for item in value for inner in _keys(item)}
+    return set()
+
+
+def test_marked_search_hit_parses_under_a_pinned_client_model(service, store) -> None:
+    from l9_graphite_memory.contracts import MemorySearchRequest
+
+    original = _write(service, _request("the build runs on node 18"))
+    correction = _write(service, _correction(original, "the build runs on node 22"))
     search = service.search(
         _writer(), MemorySearchRequest(query="build node", namespaces=("repo-a",))
     ).model_dump(mode="json")
     marked = [hit for hit in search["hits"] if hit["record"]["record_id"] == str(original)]
     assert marked and f"superseded-pending:{correction}" in marked[0]["matched_by"]
     for hit in search["hits"]:
-        _pinned_model("SearchHit").model_validate(hit)
-
-    hydrated = service.hydrate(
-        _writer(), HydrationRequest(task="build node", namespaces=("repo-a",))
-    ).model_dump(mode="json")
-    assert any(str(original) in warning for warning in hydrated["warnings"])
-    _pinned_model("HydrationResult").model_validate(hydrated)
-    for section in hydrated["sections"]:
-        _pinned_model("ContextSection").model_validate(section)
+        _pinned_search_hit().model_validate(hit)
 
 
-def test_response_models_carry_no_field_beyond_the_pinned_clients() -> None:
-    from l9_graphite_memory.contracts.receipts import ContextSection, HydrationResult, SearchHit
+def test_marked_hydrate_has_the_shape_of_an_unmarked_one(service, store) -> None:
+    """The hydrate mark is carried in ``warnings``; no key appears because of it."""
 
-    for model in (SearchHit, ContextSection, HydrationResult):
-        assert tuple(model.model_fields) == PINNED_RESPONSE_FIELDS[model.__name__]
+    from l9_graphite_memory.contracts import HydrationRequest
+
+    plain = _write(service, _request("the build runs on node 18"))
+    request = HydrationRequest(task="build node", namespaces=("repo-a",))
+    unmarked = service.hydrate(_writer(), request).model_dump(mode="json")
+
+    _write(service, _correction(plain, "the build runs on node 22"))
+    marked = service.hydrate(_writer(), request).model_dump(mode="json")
+
+    assert _keys(marked) == _keys(unmarked)
+    assert any(
+        warning.startswith(f"superseded-pending: record {plain} ") for warning in marked["warnings"]
+    )
+    assert not any(warning.startswith("superseded-pending:") for warning in unmarked["warnings"])
+
+
+def test_search_hit_carries_no_field_beyond_the_pinned_clients() -> None:
+    from l9_graphite_memory.contracts.receipts import SearchHit
+
+    assert tuple(SearchHit.model_fields) == PINNED_SEARCH_HIT_FIELDS

@@ -118,6 +118,7 @@ from l9_graphite_memory.projections.runtime import (
 )
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
 from l9_graphite_memory.retrieval import ContextBudgetAllocator, RetrievalPlanner
+from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
 from l9_graphite_memory.services.corrections import (
     STABLE_KEY_PREFIXES,
     correction_distances,
@@ -1490,7 +1491,7 @@ class MemoryService:
             search_request = MemorySearchRequest(
                 query=" ".join(part for part in query_parts if part),
                 namespaces=request.namespaces,
-                memory_classes=request.memory_classes,
+                memory_classes=request.search_memory_classes(),
                 valid_at=request.valid_at,
                 limit=request.max_records,
                 token_budget=request.token_budget,
@@ -1499,13 +1500,25 @@ class MemoryService:
                 recorded_after=request.recorded_after,
                 idempotency_key=request.idempotency_key,
             )
-            search = self._search(principal, search_request)
-            result = self._warn_pending(
-                self.budget_allocator.allocate(
-                    search, task=request.task, token_budget=request.token_budget
-                ),
-                search,
+            # M-G: one deadline bounds the whole hydrate. The planner checks it
+            # between stages, each store bounds its queries by the time left,
+            # and the allocator stops serving once it passes. Without
+            # ``deadline_ms`` none of that is active.
+            deadline = (
+                Deadline.after_ms(request.deadline_ms) if request.deadline_ms is not None else None
             )
+            with active_deadline(deadline):
+                search = self._search(principal, search_request)
+                result = self._warn_pending(
+                    self.budget_allocator.allocate(
+                        search,
+                        task=request.task,
+                        token_budget=request.token_budget,
+                        sections=request.sections,
+                        deadline_ms=request.deadline_ms,
+                    ),
+                    search,
+                )
             outcome = "served"
             return result
         except AuthorizationError:

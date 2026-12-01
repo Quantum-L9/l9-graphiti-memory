@@ -70,6 +70,11 @@ from l9_graphite_memory.ports.service_capability import (
     require_service_write_capability,
 )
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE, redact_connection_error
+from l9_graphite_memory.retrieval.deadline import (
+    POSTGRES_QUERY_CANCELED,
+    DeadlineExceeded,
+    store_timeout_ms,
+)
 from l9_graphite_memory.schema import schema_registry
 
 # Register built-in migrations.
@@ -287,16 +292,28 @@ class PostgresRecordStore:
 
     @contextmanager
     def _cursor(self) -> Iterator[Any]:
-        """Read cursor. Reads run in their own transaction and never leave one open."""
+        """Read cursor. Reads run in their own transaction and never leave one open.
+
+        Under an active retrieval deadline (M-G) the read is bounded by the time
+        left: ``SET LOCAL statement_timeout`` scopes the bound to this read's
+        transaction only, and a query the server cancels for it is reported as
+        :class:`DeadlineExceeded`. Without a deadline nothing changes.
+        """
 
         psycopg2 = _driver()
+        # Checked before any statement: an expired deadline never opens a read.
+        timeout_ms = store_timeout_ms()
         connection = self._connection()
         try:
             with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
+                if timeout_ms is not None:
+                    cursor.execute("SET LOCAL statement_timeout = %s", (timeout_ms,))
                 yield cursor
             connection.commit()
         except psycopg2.Error as exc:
             self._rollback(connection)
+            if timeout_ms is not None and getattr(exc, "pgcode", None) == POSTGRES_QUERY_CANCELED:
+                raise DeadlineExceeded("postgres query") from exc
             raise StoreError(f"postgres read failed: {self._redact(str(exc))}") from exc
 
     @contextmanager

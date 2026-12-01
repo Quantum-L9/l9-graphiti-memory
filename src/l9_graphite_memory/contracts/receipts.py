@@ -262,6 +262,19 @@ class SearchReceipt(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class RecordAttribution(BaseModel):
+    """Who wrote a hydrated record, when, and the trust ranking used (M-G)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    record_id: UUID
+    #: ``provenance.source_agent_id``; ``None`` when the record names no agent.
+    author: str | None = None
+    recorded_at: datetime
+    #: The trust factor ranking applied to this record.
+    effective_trust: float = Field(ge=0.0, le=1.0)
+
+
 class ContextSection(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -270,6 +283,11 @@ class ContextSection(BaseModel):
     record_ids: tuple[UUID, ...]
     tokens_estimated: int = Field(ge=0)
     highest_score: float = Field(ge=0.0, le=1.0)
+    # M-G: matching records of this class that were not served, because the
+    # token budget did not fit them or the deadline expired first.
+    dropped_record_ids: tuple[UUID, ...] = ()
+    # M-G: one attribution per served record, in ``record_ids`` order.
+    attributions: tuple[RecordAttribution, ...] = ()
 
 
 class HydrationResult(BaseModel):
@@ -284,6 +302,8 @@ class HydrationResult(BaseModel):
     search_receipt_id: UUID
     result_digest: str
     warnings: tuple[str, ...] = ()
+    # M-G: the deadline the request carried, echoed; ``None`` when it had none.
+    deadline_ms: int | None = Field(default=None, ge=1)
     created_at: datetime = Field(default_factory=utc_now)
 
 

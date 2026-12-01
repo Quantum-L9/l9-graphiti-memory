@@ -572,3 +572,83 @@ def test_close_replay_reports_whether_the_payload_matched(memory_service, princi
     assert drifted.replay_payload_matched is False
     assert drifted.stored_digest != drifted.replay_digest
     assert any("replay payload differs" in warning for warning in drifted.warnings)
+
+
+# ---------------------------------------------------------------------------
+# M-G hydrate extension parity
+# ---------------------------------------------------------------------------
+
+
+def test_m_g_hydrate_options_are_on_every_surface(memory_service, principal) -> None:
+    """``sections`` and ``deadline_ms`` reach the service the same way over MCP
+    and the CLI parser, and the MCP result carries the M-G response fields."""
+
+    from l9_graphite_memory.cli import build_parser
+    from l9_graphite_memory.contracts import MemoryClass, MemoryWriteRequest, Provenance
+
+    hydrate_schema = next(
+        item["inputSchema"] for item in tool_definitions() if item["name"] == "memory.hydrate"
+    )
+    assert {"sections", "deadline_ms"} <= set(hydrate_schema["properties"])
+
+    args = build_parser().parse_args(
+        [
+            "hydrate",
+            "task",
+            "--section",
+            "decision",
+            "--section",
+            "constraint",
+            "--deadline-ms",
+            "250",
+        ]
+    )
+    assert args.section == [MemoryClass.DECISION, MemoryClass.CONSTRAINT]
+    assert args.deadline_ms == 250
+
+    memory_service.write(
+        principal,
+        MemoryWriteRequest(
+            namespace="repo-a",
+            content="parity decision",
+            memory_class=MemoryClass.DECISION,
+            provenance=Provenance(source="parity", source_agent_id="agent-p"),
+        ),
+    )
+    app = MCPToolApplication(memory_service)
+    result = app.call(
+        principal,
+        "memory.hydrate",
+        {
+            "task": "parity",
+            "namespaces": ["repo-a"],
+            "sections": ["decision", "constraint"],
+            "deadline_ms": 60_000,
+        },
+    )
+    assert result.status is OperationStatus.COMPLETE
+    assert result.deadline_ms == 60_000
+    by_class = {section.memory_class: section for section in result.sections}
+    assert set(by_class) == {MemoryClass.DECISION, MemoryClass.CONSTRAINT}
+    assert by_class[MemoryClass.DECISION].attributions[0].author == "agent-p"
+
+
+def test_cli_hydrate_exit_code_names_a_deferred_result() -> None:
+    from uuid import uuid4
+
+    from l9_graphite_memory.contracts import HydrationResult
+
+    def result(status: OperationStatus) -> HydrationResult:
+        return HydrationResult(
+            status=status,
+            task="t",
+            token_budget=128,
+            tokens_used=0,
+            search_receipt_id=uuid4(),
+            result_digest="sha256:" + "0" * 64,
+        )
+
+    assert cli._hydrate_exit_code(result(OperationStatus.COMPLETE)) == 0
+    assert cli._hydrate_exit_code(result(OperationStatus.PARTIAL)) == 0
+    assert cli._hydrate_exit_code(result(OperationStatus.FAILED)) == 1
+    assert cli._hydrate_exit_code(result(OperationStatus.DEFERRED)) == 2

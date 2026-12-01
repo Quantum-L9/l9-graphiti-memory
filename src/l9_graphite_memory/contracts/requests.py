@@ -216,11 +216,37 @@ class HydrationRequest(BaseModel):
     author: str | None = Field(default=None, min_length=1, max_length=200)
     recorded_after: datetime | None = None
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
+    # M-G: the memory classes to return as sections. Only these classes are
+    # searched, and each one is returned as a section even when nothing in it
+    # was served, so "not served" is explicit. Empty means every class.
+    sections: tuple[MemoryClass, ...] = ()
+    # M-G: cooperative deadline for the whole hydrate. On expiry the result is
+    # DEFERRED with what was served; ``None`` means no deadline.
+    deadline_ms: int | None = Field(default=None, ge=1, le=120_000)
 
     @field_validator("recorded_after")
     @classmethod
     def require_utc_recorded_after(cls, value: datetime | None) -> datetime | None:
         return require_utc(value)
+
+    @field_validator("sections")
+    @classmethod
+    def dedupe_sections(cls, value: tuple[MemoryClass, ...]) -> tuple[MemoryClass, ...]:
+        return tuple(dict.fromkeys(value))
+
+    @model_validator(mode="after")
+    def sections_within_memory_classes(self) -> HydrationRequest:
+        if self.sections and self.memory_classes:
+            outside = [item.value for item in self.sections if item not in self.memory_classes]
+            if outside:
+                raise ValueError(
+                    f"sections must be a subset of memory_classes; not selected: {outside}"
+                )
+        return self
+
+    def search_memory_classes(self) -> tuple[MemoryClass, ...]:
+        """The classes the inner search filters on: the sections when given."""
+        return self.sections or self.memory_classes
 
     @field_validator("namespaces")
     @classmethod

@@ -367,6 +367,11 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                 "author": {"type": "string", "minLength": 1, "maxLength": 200},
                 "recorded_after": {"type": "string", "format": "date-time"},
                 "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 300},
+                # M-G: the classes to return as sections, and a cooperative
+                # deadline; on expiry the result is "deferred" with what was
+                # served.
+                "sections": {"type": "array", "items": {"type": "string"}},
+                "deadline_ms": {"type": "integer", "minimum": 1, "maximum": 120000},
             },
             ["task", "namespaces"],
         ),
@@ -1084,6 +1089,10 @@ class MCPToolApplication:
                 max_records=int(args.get("max_records", 40)),
                 tags=tuple(str(value) for value in args.get("tags", [])),
                 **_read_selectors(args),
+                sections=tuple(MemoryClass(str(value)) for value in args.get("sections", [])),
+                deadline_ms=(
+                    int(args["deadline_ms"]) if args.get("deadline_ms") is not None else None
+                ),
             ),
         )
 

@@ -79,6 +79,11 @@ class OperationStatus(str, Enum):
     COMPLETE = "complete"
     PARTIAL = "partial"
     FAILED = "failed"
+    # MEM-STATE-01 M-G: a read with a deadline (``deadline_ms``) ran out of time.
+    # The result carries what was served before expiry and names what was not;
+    # it is never an empty success (L9-UNKNOWN-001). Emitted only for a request
+    # that carried a deadline, so a client that cannot send one never sees it.
+    DEFERRED = "deferred"
 
 
 class AuthorizationAction(str, Enum):
