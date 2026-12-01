@@ -63,8 +63,11 @@ LAUNCHER_COMMAND_ENV = "L9_MEMORY_MCP_COMMAND"
 CURSOR_NATIVE_CLIENT_ID = "nj06T2YsyZA1z7om0hoHc8DlmNjaZwz6"
 #: The exact Memory scope set the onboarding contract requires of the entry.
 MEMORY_OAUTH_SCOPES = ("memory.read", "memory.write")
-#: Transport written when the caller names none.
-DEFAULT_TRANSPORT = ManagedTransport.STDIO
+#: Transport written when the caller names none. ADR-100: the hosted Memory
+#: service is native Streamable HTTP and keeps no stdio door as a production
+#: entry, so the managed default is the remote entry. The local stdio entry
+#: stays an explicit opt-in (``transport="stdio"`` / ``--transport stdio``).
+DEFAULT_TRANSPORT = ManagedTransport.HTTP
 #: ``auth`` keys a managed http entry may carry. Anything else (a
 #: ``CLIENT_SECRET``, a token) is a credential and is refused.
 _PUBLIC_AUTH_KEYS = frozenset({"CLIENT_ID", "scopes"})

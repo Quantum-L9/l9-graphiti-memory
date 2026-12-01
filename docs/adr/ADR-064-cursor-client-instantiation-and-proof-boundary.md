@@ -238,6 +238,16 @@ receipts. Receipts add `transport` and `server_url`; `client-config/v1` is
 unchanged because the fields are additive and optional. A credential found in
 the managed entry on disk is drift that `status` reports and `install` repairs.
 
+**Default (CTO decision, 2026-12-01).** `http` is the managed default. ADR-100
+keeps no Memory stdio door as a production entry, and the consumer
+(Cursor-Governance `ops/memory/mcp_instantiation.py`) reads the package default
+and classifies a stdio default as UPSTREAM_BLOCKED. stdio stays reachable as an
+explicit opt-in (`--transport stdio`, `transport="stdio"`). The local probe
+gates (`scripts/preflight.sh`, `scripts/validate_release.sh`) and the legacy
+`scripts/write_cursor_config.py` wrapper pin stdio, and
+`config/mcp.json.example` plus `tools/assurance/check_config_drift.py` follow
+the http default.
+
 The proof boundary is unchanged and now explicit for the remote shape:
 `client cursor verify` launches nothing for an http entry and returns `blocked`.
 The 2026-10-13 rule still holds that no remote instantiation claim can be made

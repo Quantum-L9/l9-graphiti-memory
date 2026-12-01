@@ -38,7 +38,7 @@ ADR-100 makes the hosted Memory service one OAuth-protected native MCP Streamabl
 - **Authorization is Cursor's.** Cursor runs the PKCE flow against Auth0 and holds the tokens. The package writes configuration only.
 - **No proof claim.** `verify` launches nothing for a remote entry and returns `blocked` with the reason. A remote connection, a TLS handshake, an audience-bound token and the remote tool inventory are **not** proven by anything in this package (ADR-064 2026-10-13 amendment, ADR-100).
 
-The stdio entry stays available (`--transport stdio`). The transport used when none is named is `DEFAULT_TRANSPORT` in `client_config/cursor.py`; receipts always name the transport they acted on.
+**Default.** `http` is the managed default (`DEFAULT_TRANSPORT` in `client_config/cursor.py`): ADR-100 keeps no Memory stdio door as a production entry, so `l9-memory client cursor install` with no selector writes the native HTTP entry, and `config/mcp.json.example` shows it. The stdio entry stays an explicit opt-in (`--transport stdio`), and the local probe gates (`scripts/preflight.sh`, `scripts/validate_release.sh`) and the legacy `scripts/write_cursor_config.py` wrapper name it. Receipts always name the transport they acted on.
 
 
 The lifecycle is exposed as a `client` command group on the `l9-memory` CLI. Every subcommand emits a single JSON receipt on stdout and uses the process exit code as the machine-readable verdict: `0` means the operation succeeded or the target is already in the desired state, `1` means an error was raised, and `2` means the operation was blocked or the probe failed and the receipt explains why.
@@ -70,8 +70,10 @@ The managed entry is secret-free by construction. It contains only a `command` (
 l9-memory client cursor inspect
 l9-memory client cursor install --dry-run
 l9-memory client cursor install
-l9-memory client cursor verify --timeout 60
 l9-memory client cursor status
+# local stdio entry (opt-in) and its probe:
+l9-memory client cursor install --transport stdio
+l9-memory client cursor verify --transport stdio --timeout 60
 ```
 
 After `install` completes, fully restart Cursor (not just the window) so it re-reads `~/.cursor/mcp.json`, then confirm the `l9-graphite-memory` server and its tools appear under Settings → Tools & MCP. The full activation procedure, including hydration checks, governed writes, guard activation, and write-gate enablement, is defined in the activation playbook that ships with the release pack.

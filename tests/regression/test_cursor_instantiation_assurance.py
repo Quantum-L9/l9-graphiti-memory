@@ -95,7 +95,8 @@ def test_example_config_matches_canonical_generator() -> None:
     example = json.loads((REPO_ROOT / "config" / "mcp.json.example").read_text(encoding="utf-8"))
     entry = example["mcpServers"]["l9-graphite-memory"]
     canonical = managed_server_entry().as_config()
-    canonical["command"] = "python3"
+    if "command" in canonical:
+        canonical["command"] = "python3"
     assert entry == canonical
 
 

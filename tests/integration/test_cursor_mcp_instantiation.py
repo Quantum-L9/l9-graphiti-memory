@@ -90,6 +90,8 @@ def test_cli_client_cursor_verify_returns_receipt_json(tmp_path: Path) -> None:
             "client",
             "cursor",
             "verify",
+            "--transport",
+            "stdio",
             "--timeout",
             "60",
         ],
@@ -109,7 +111,16 @@ def test_cli_client_cursor_lifecycle_round_trip(tmp_path: Path) -> None:
 
     def run(*args: str) -> dict:
         result = subprocess.run(
-            [sys.executable, "-m", "l9_graphite_memory.cli", "client", "cursor", *args],
+            [
+                sys.executable,
+                "-m",
+                "l9_graphite_memory.cli",
+                "client",
+                "cursor",
+                *args,
+                "--transport",
+                "stdio",
+            ],
             check=True,
             capture_output=True,
             text=True,
@@ -137,7 +148,16 @@ def test_cli_client_cursor_verify_probes_the_installed_entry(tmp_path: Path) -> 
 
     def run(*args: str, check: bool = True) -> tuple[int, dict]:
         result = subprocess.run(
-            [sys.executable, "-m", "l9_graphite_memory.cli", "client", "cursor", *args],
+            [
+                sys.executable,
+                "-m",
+                "l9_graphite_memory.cli",
+                "client",
+                "cursor",
+                *args,
+                "--transport",
+                "stdio",
+            ],
             check=False,
             capture_output=True,
             text=True,

@@ -218,7 +218,9 @@ only the public `cursor-native` PKCE client id and the Memory scopes (ADR-064,
 2026-12-01 amendment). It carries no secret, bearer or header, so it introduces
 no hosted credential and no fallback door.
 
-The local stdio entry stays in the tree as a selectable transport. That is the
+The native HTTP entry is the managed default (CTO decision, 2026-12-01): an
+unqualified install writes it. The local stdio entry stays in the tree as an
+explicit opt-in transport. That is the
 "legacy code until a later change removes it" this record already allows; it
 is not a hosted door, and the http entry is the one that matches the hosted
 contract. This amendment does not supply the live PKCE audience receipt the
