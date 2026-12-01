@@ -31,8 +31,9 @@ evidence and prints PASS or FAIL per criterion. The tool makes no network
 call, reads no environment variable and no credential, and imports nothing
 outside the standard library. A missing or malformed file fails its check.
 
-Field names that come from slices not yet on ``main`` are collected in the
-``PENDING`` block below and must equal the merged names before the proof runs.
+The field names the checks read are bound to #215 (M-C1) as merged on main
+at df0b1bb, collected in one block below and copied into ``plan.json`` as
+``bound_names``; a plan generated with other names is refused.
 A pass grants no authority and admits no release.
 """
 
@@ -59,7 +60,7 @@ PRIMARY_NAMESPACE = "l9-graphiti-memory"
 SECOND_NAMESPACE = "cursor-governance"
 WRITE_TOOL = "memory.write_agent"
 
-# --- PENDING: names owned by slices not yet merged; align before the proof ---
+# --- Names bound to #215 (M-C1, F3) on main df0b1bb ---
 #: M-C1 read selectors (spec section 4, M-C1): ``author`` is
 #: ``provenance.source_agent_id`` exact, ``recorded_after`` is exclusive.
 SELECTOR_AUTHOR = "author"
@@ -67,10 +68,19 @@ SELECTOR_RECORDED_AFTER = "recorded_after"
 #: The SearchReceipt fields that echo those selectors (M-C1 "echo selectors").
 RECEIPT_AUTHOR = "author"
 RECEIPT_RECORDED_AFTER = "recorded_after"
-#: The SearchReceipt field naming the reader (#204 inside the M-C1 lane). #204
-#: as published logs ``reader_agent_id``; the receipt field is provisional.
+#: The SearchReceipt fields naming the reader (#215 finding F3, from #204's
+#: reader-attribution helper; also on HydrationResult).
 RECEIPT_READER = "reader_agent_id"
-# --- end PENDING ---
+RECEIPT_READER_SURFACE = "reader_surface_ref"
+#: ``SearchReceipt.selector_canonicalization``: a search using any M-C1 selector
+#: (author, recorded_after, idempotency_key) is v2; any other search stays v1
+#: so a pinned 3.1.0 client is answered exactly as before (D27).
+RECEIPT_CANONICALIZATION = "selector_canonicalization"
+SELECTOR_CANONICALIZATION_V1 = "memory.search-selectors/v1"
+SELECTOR_CANONICALIZATION_V2 = "memory.search-selectors/v2"
+#: ``memory.capabilities`` field advertising the server's selector canonicalization.
+CAPABILITY_CANONICALIZATION = "search_selector_canonicalization"
+# --- end bound names ---
 
 #: M-D (PR #210): door caps and the two receipt warning prefixes.
 AGENT_TRUST_CAP = 0.8
@@ -88,6 +98,16 @@ SINGLE_WRITER = "claude-code"
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9-]{4,40}$")
 _NONCE = re.compile(r"^l9q[0-9a-f]{16}$")
+
+
+def _bound_names() -> dict[str, str]:
+    return {
+        "selector_author": SELECTOR_AUTHOR,
+        "selector_recorded_after": SELECTOR_RECORDED_AFTER,
+        "receipt_author": RECEIPT_AUTHOR,
+        "receipt_recorded_after": RECEIPT_RECORDED_AFTER,
+        "receipt_reader": RECEIPT_READER,
+    }
 
 
 def new_nonce() -> str:
@@ -167,14 +187,9 @@ def build_plan(
         "run_id": run_id,
         "recorded_after": recorded_after,
         "expected_package_version": release,
-        "pending_names": {
-            "selector_author": SELECTOR_AUTHOR,
-            "selector_recorded_after": SELECTOR_RECORDED_AFTER,
-            "receipt_author": RECEIPT_AUTHOR,
-            "receipt_recorded_after": RECEIPT_RECORDED_AFTER,
-            "receipt_reader": RECEIPT_READER,
-        },
+        "bound_names": _bound_names(),
         "health_evidence": "healthz.json",
+        "capabilities_evidence": "capabilities.json",
         "s1_author_read": s1,
         "s2_campaign_fact": {
             "writer": SINGLE_WRITER,
@@ -314,6 +329,26 @@ def _source_agent(record: dict[str, Any]) -> Any:
     return provenance.get("source_agent_id") if isinstance(provenance, dict) else None
 
 
+def _check_capabilities(evidence: Path, plan: dict[str, Any]) -> Check:
+    name = "capabilities advertise selector canonicalization v2"
+    reasons: list[str] = []
+    try:
+        _arguments, result = _read_result(
+            evidence,
+            plan["capabilities_evidence"],
+            reader=SINGLE_WRITER,
+            kind="capabilities",
+            reasons=reasons,
+        )
+    except EvidenceError as exc:
+        return Check(name, False, [str(exc)])
+    if result.get(CAPABILITY_CANONICALIZATION) != SELECTOR_CANONICALIZATION_V2:
+        reasons.append(
+            f"{CAPABILITY_CANONICALIZATION} is {result.get(CAPABILITY_CANONICALIZATION)!r}"
+        )
+    return Check(name, not reasons, reasons)
+
+
 def _check_health(evidence: Path, plan: dict[str, Any], expected: str) -> Check:
     try:
         body = _load(evidence / plan["health_evidence"])
@@ -371,11 +406,18 @@ def _check_author_read(evidence: Path, plan: dict[str, Any], author: str) -> lis
     record_id = receipt.get("record_id") if receipt else None
     if record_id is None or not any(r.get("record_id") == record_id for r in hits):
         reasons.append("the author's record is not among the hits")
+    if result.get(RECEIPT_CANONICALIZATION) != SELECTOR_CANONICALIZATION_V2:
+        reasons.append(
+            f"receipt {RECEIPT_CANONICALIZATION} is {result.get(RECEIPT_CANONICALIZATION)!r}, "
+            f"not {SELECTOR_CANONICALIZATION_V2!r} for an author/recorded_after search"
+        )
     reader_reasons = []
     if result.get(RECEIPT_READER) != reader:
         reader_reasons.append(
             f"receipt {RECEIPT_READER} is {result.get(RECEIPT_READER)!r}, not {reader!r}"
         )
+    if RECEIPT_READER_SURFACE not in result:
+        reader_reasons.append(f"receipt has no {RECEIPT_READER_SURFACE} field")
     return [
         Check(name, not reasons, reasons),
         Check(f"3 reader named ({reader})", not reader_reasons, reader_reasons),
@@ -413,6 +455,11 @@ def _check_campaign_fact(evidence: Path, plan: dict[str, Any]) -> Check:
             reasons.append(f"search argument {key!r} is not the planned value")
     if result.get("status") != "complete":
         reasons.append(f"search status is {result.get('status')!r}")
+    if result.get(RECEIPT_CANONICALIZATION) != SELECTOR_CANONICALIZATION_V1:
+        reasons.append(
+            f"receipt {RECEIPT_CANONICALIZATION} is {result.get(RECEIPT_CANONICALIZATION)!r}, "
+            f"not {SELECTOR_CANONICALIZATION_V1!r} for a tags-only search"
+        )
     authorized = set(result.get("namespaces_authorized") or ())
     if not {PRIMARY_NAMESPACE, SECOND_NAMESPACE} <= authorized:
         reasons.append(f"namespaces_authorized {sorted(authorized)} lacks a namespace")
@@ -528,13 +575,7 @@ def _plan_reasons(plan: dict[str, Any]) -> list[str]:
         return ["plan names no release version"]
     if _parse_time(plan.get("recorded_after")) is None:
         return ["plan recorded_after is not a timestamp"]
-    if plan.get("pending_names") != {
-        "selector_author": SELECTOR_AUTHOR,
-        "selector_recorded_after": SELECTOR_RECORDED_AFTER,
-        "receipt_author": RECEIPT_AUTHOR,
-        "receipt_recorded_after": RECEIPT_RECORDED_AFTER,
-        "receipt_reader": RECEIPT_READER,
-    }:
+    if plan.get("bound_names") != _bound_names():
         return ["plan was generated with other field names than this tool validates"]
     return []
 
@@ -546,7 +587,11 @@ def validate(
     if problems:
         return [Check("plan", False, problems)]
     expected = expected_version or plan["expected_package_version"]
-    checks = [Check("plan", True, []), _check_health(evidence, plan, expected)]
+    checks = [
+        Check("plan", True, []),
+        _check_health(evidence, plan, expected),
+        _check_capabilities(evidence, plan),
+    ]
     for author in AUTHORS:
         checks.extend(_check_author_read(evidence, plan, author))
     checks.append(_check_campaign_fact(evidence, plan))

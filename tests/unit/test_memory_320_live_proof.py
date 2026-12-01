@@ -111,6 +111,14 @@ def _read(root: Path, relative: str, reader: str, tool_name: str, arguments, res
 
 def _evidence(plan: dict[str, Any], root: Path) -> Path:
     _put(root, "healthz.json", {"status": "complete", "package_version": RELEASE})
+    _read(
+        root,
+        "capabilities.json",
+        tool.SINGLE_WRITER,
+        "memory.capabilities",
+        {},
+        {tool.CAPABILITY_CANONICALIZATION: tool.SELECTOR_CANONICALIZATION_V2},
+    )
     for author, spec in plan["s1_author_read"].items():
         record_id = _write(root, spec["evidence"]["write"], author, spec["write"])
         _read(
@@ -125,6 +133,8 @@ def _evidence(plan: dict[str, Any], root: Path) -> Path:
                 tool.RECEIPT_AUTHOR: author,
                 tool.RECEIPT_RECORDED_AFTER: plan["recorded_after"],
                 tool.RECEIPT_READER: spec["reader"],
+                tool.RECEIPT_READER_SURFACE: "l9.surface-registry/global@1#cursor-ide",
+                tool.RECEIPT_CANONICALIZATION: tool.SELECTOR_CANONICALIZATION_V2,
                 "hits": [{"record": _record(spec["write"], author, record_id), "score": 0.9}],
             },
         )
@@ -142,6 +152,7 @@ def _evidence(plan: dict[str, Any], root: Path) -> Path:
         {
             "status": "complete",
             "namespaces_authorized": [tool.PRIMARY_NAMESPACE, tool.SECOND_NAMESPACE],
+            tool.RECEIPT_CANONICALIZATION: tool.SELECTOR_CANONICALIZATION_V1,
             "hits": hits,
         },
     )
@@ -252,8 +263,8 @@ def test_complete_evidence_passes_offline(
     monkeypatch.setattr(socket, "socket", no_network)
     checks = tool.validate(plan, evidence)
     assert _failed(checks) == []
-    # plan, healthz, 2 x (author read + reader named), campaign, trust, surface
-    assert len(checks) == 9
+    # plan, healthz, capabilities, 2 x (author read + reader named), campaign, trust, surface
+    assert len(checks) == 10
 
 
 def test_main_exit_codes(plan: dict[str, Any], tmp_path: Path) -> None:
@@ -340,7 +351,7 @@ def test_forged_surface_stored_verbatim_fails(plan: dict[str, Any], tmp_path: Pa
 
 def test_plan_built_for_other_field_names_is_refused(plan: dict[str, Any], tmp_path: Path) -> None:
     stale = copy.deepcopy(plan)
-    stale["pending_names"]["receipt_reader"] = "reader"
+    stale["bound_names"]["receipt_reader"] = "reader"
     checks = tool.validate(stale, _evidence(plan, tmp_path))
     assert len(checks) == 1 and not checks[0].passed
 
@@ -352,3 +363,69 @@ def test_healthz_must_be_the_deployed_final_release(plan: dict[str, Any], tmp_pa
     unversioned = copy.deepcopy(plan)
     unversioned.pop("expected_package_version")
     assert not tool.validate(unversioned, evidence)[0].passed
+
+
+def test_bound_names_match_the_merged_contracts() -> None:
+    """The kit reads the names #215 merged (main df0b1bb), not its own guesses."""
+
+    from l9_graphite_memory.contracts import (
+        SEARCH_SELECTOR_CANONICALIZATION_V1,
+        SEARCH_SELECTOR_CANONICALIZATION_V2,
+    )
+    from l9_graphite_memory.contracts.capabilities import ControlPlaneCapabilities
+    from l9_graphite_memory.contracts.receipts import HydrationResult, SearchReceipt
+    from l9_graphite_memory.contracts.requests import MemorySearchRequest
+
+    assert tool.SELECTOR_CANONICALIZATION_V1 == SEARCH_SELECTOR_CANONICALIZATION_V1
+    assert tool.SELECTOR_CANONICALIZATION_V2 == SEARCH_SELECTOR_CANONICALIZATION_V2
+    for field in (tool.SELECTOR_AUTHOR, tool.SELECTOR_RECORDED_AFTER):
+        assert field in MemorySearchRequest.model_fields
+    for field in (
+        tool.RECEIPT_AUTHOR,
+        tool.RECEIPT_RECORDED_AFTER,
+        tool.RECEIPT_READER,
+        tool.RECEIPT_READER_SURFACE,
+        tool.RECEIPT_CANONICALIZATION,
+    ):
+        assert field in SearchReceipt.model_fields
+    for field in (tool.RECEIPT_READER, tool.RECEIPT_READER_SURFACE):
+        assert field in HydrationResult.model_fields
+    assert tool.CAPABILITY_CANONICALIZATION in ControlPlaneCapabilities.model_fields
+
+
+def test_canonicalization_versions_are_enforced(plan: dict[str, Any], tmp_path: Path) -> None:
+    evidence = _evidence(plan, tmp_path)
+    spec = plan["s1_author_read"]["cursor"]
+    _edit(
+        evidence / spec["evidence"]["search"],
+        lambda d: d["result"].update(
+            {tool.RECEIPT_CANONICALIZATION: tool.SELECTOR_CANONICALIZATION_V1}
+        ),
+    )
+    s2 = plan["s2_campaign_fact"]["evidence"]["search"]
+    _edit(
+        evidence / s2,
+        lambda d: d["result"].update(
+            {tool.RECEIPT_CANONICALIZATION: tool.SELECTOR_CANONICALIZATION_V2}
+        ),
+    )
+    _edit(
+        evidence / "capabilities.json",
+        lambda d: d["result"].update(
+            {tool.CAPABILITY_CANONICALIZATION: tool.SELECTOR_CANONICALIZATION_V1}
+        ),
+    )
+    assert _failed(tool.validate(plan, evidence)) == [
+        "capabilities advertise selector canonicalization v2",
+        "1 author read claude-code finds cursor",
+        "2 campaign fact in two namespaces, one tagged search",
+    ]
+
+
+def test_m_d_warning_names_match_the_merged_code() -> None:
+    from l9_graphite_memory import mcp_tools
+    from l9_graphite_memory.services import memory_service
+
+    assert tool.TRUST_CLAMPED_WARNING == memory_service.TRUST_CLAMPED_WARNING
+    assert tool.SURFACE_CLAIM_WARNING == mcp_tools.SURFACE_CLAIM_WARNING
+    assert tool.AGENT_TRUST_CAP == memory_service.AGENT_TRUST_CAP
