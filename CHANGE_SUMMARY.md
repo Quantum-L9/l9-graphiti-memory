@@ -13,12 +13,13 @@ updated: 2026-12-01
 
 ## Release
 
-`3.1.0` is the release candidate on `main` (`pyproject.toml` says `3.1.0`). It is untagged, and its admission receipt `docs/receipts/l9-memory-release-3.1.0.md` is pending: writing and merging that receipt is the operator's decision (ADR-094). The 3.1.0 entry at the end of this file lists what the release carries.
+`3.2.0` is the release candidate on `main` (`pyproject.toml` says `3.2.0`). It is untagged, and its admission receipt is pending: writing and merging that receipt is the operator's decision (ADR-094). The 3.2.0 entry at the end of this file lists what the release carries and its deploy precondition.
 
-`3.0.0` and `3.0.1` are published, each admitted by a receipt under `docs/receipts/`:
+`3.0.0`, `3.0.1` and `3.1.0` are published, each admitted by a receipt under `docs/receipts/`:
 
 - `v3.0.0` (annotated, on `d8b3387`) is a GitHub Release with wheel and sdist, and the container release the hosted C1 service runs. Its public `https://memory.quantumaipartners.com/healthz` reported `package_version` `3.0.0` on 2026-12-01. PyPI has no 3.0.0.
 - `v3.0.1` (annotated, on `96ed99e`) is the PyPI package. It is not deployed.
+- `v3.1.0` (annotated, on `e9ce2ef`) is a GitHub Release (2026-12-01T21:32Z) and the PyPI package, admitted by `docs/receipts/l9-memory-release-3.1.0.md`. It is not deployed: C1 skips it, because it refuses Cursor-Governance's hosted hook writes (fixed in 3.2.0, #226).
 
 Entries below run oldest first.
 
@@ -353,5 +354,6 @@ Pending in 3.2.0: #215 (M-C1) and #218 (D-MAINT). This entry's PR merges after b
 
 ### Not in 3.2.0
 
+- #232 (credentials blocked at review, credentialed URLs redacted, `memory-admission/v4`; decisions D44, D49) is 3.3.0. 3.2.0's admission policy stays `memory-admission/v3` (#214).
+- #219 (M-G hydrate sections and attribution), #230 (M-C2 `memory.list`) and #231 (M-E corrections) are 3.3.0.
 - GRAPH-ON (c), the Graphiti projection and Neo4j graph backend on by default in the hosted profile, is 3.3.0. The carrier guard (`Dockerfile:100-107`) refuses both backends, so it needs a decision on that protected file.
-- M-C2 `list`, M-G hydrate extension and M-E correction are 3.3.0 (EXECUTABLE_SPEC §3).
