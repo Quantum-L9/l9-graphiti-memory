@@ -5,8 +5,8 @@ path: docs/graph-intelligence/QUALIFICATION.md
 layer: documentation
 owner: memory-control-plane
 status: active
-version: 2.5.0
-updated: 2026-07-22
+version: 2.6.0
+updated: 2026-12-01
 /L9_META -->
 
 # Graph Intelligence Live Qualification (GI-080)
@@ -21,34 +21,95 @@ Decision: ADR-091. Suite: `tests/qualification/test_graphiti_live_qualification.
 | Neo4j | 5.26.31 Community | real |
 | Neo4j GDS | 2.13.13 | real |
 | `neo4j` Python driver | 6.3.1 | real |
-| LLM | OpenAI `gpt-5.5` (`MODEL_NAME`), small `gpt-5.6-luna` (`SMALL_MODEL_NAME`) | real |
-| Embedder | `text-embedding-3-large`, 3072 dims, read from `config/projections/facts-v8.yaml` | real |
-| Cross-encoder | `OpenAIRerankerClient` on the small model | real |
+| LLM | configured; default DeepSeek `deepseek-v4-pro` (`MODEL_NAME`), small `deepseek-flash` (`SMALL_MODEL_NAME`) | real |
+| Embedder | `text-embedding-3-large`, 3072 dims, read from `config/projections/facts-v8.yaml`; endpoint configured (default OpenAI) | real |
+| Cross-encoder | `OpenAIRerankerClient`; endpoint and model configured (default OpenAI `gpt-5.6-luna`) | real |
 | MCP transport | `GraphitiCoreTransport` (test only) | substituted: calls `graphiti_core` in process using the official tool names, replies and swallowed-failure semantics |
 
-The model stack is the one settled by the GAR intelligence harvest (ADR-093):
-the Graphiti deployment's OpenAI provider, with `gpt-4o-mini` replaced by
-graphiti-core 0.30.2's own defaults, and the embedder the projection manifest
-pins. There are no stand-in models.
+The model stack is configuration, not code (ADR-093, amendment 2026-11-30).
+The embedder is always the one the projection manifest pins. There are no
+stand-in models.
 
 The production code under test is unmodified: `GraphitiProjection`,
 `OutboxWorker`, `MemoryService`, `SQLiteRecordStore`,
 `Neo4jGraphIntelligence` and `GraphIntelligenceService`.
 
-## Model route and credentials
+## Model port
 
-`L9_QUAL_MODEL_ROUTE` selects how the same OpenAI models are reached:
+`tests/qualification/graphiti_harness.py` names no provider, model, endpoint
+or credential (`test_model_port_config.py` asserts this). Each of Graphiti's
+three model roles is bound from the environment. The workflow fills models,
+protocol and effort from repository variables. Credentials and hosts are not
+configuration (ADR-093 amendment 2026-12-01): each role's Actions secret is
+named statically in the workflow, and its endpoint must be `https` on the exact
+host allow-listed for that secret, or the run fails before any credential is
+used. Moving a role to another provider is a reviewed workflow edit.
 
-| Route | Endpoint | Credential (Infisical / Actions secret) |
+| Role | Repository variables → env | Fixed in the workflow | Default |
+|---|---|---|---|
+| LLM | `L9_QUAL_LLM_BASE_URL` (host must be `api.deepseek.com`), `L9_QUAL_LLM_PROTOCOL`, `L9_QUAL_MODEL_NAME` → `MODEL_NAME` (deep), `L9_QUAL_SMALL_MODEL_NAME` → `SMALL_MODEL_NAME` (small), optional `L9_QUAL_REASONING_EFFORT`, `L9_QUAL_STRUCTURED_OUTPUT` | secret `DEEPSEEK_API_KEY` | `https://api.deepseek.com`, `responses`, `deepseek-v4-pro`, `deepseek-flash`, effort unset |
+| Embedder | `L9_QUAL_EMBEDDER_BASE_URL` (host must be `api.openai.com`); model and dimension from the manifest | secret `OPENAI_API_KEY` | `https://api.openai.com/v1` |
+| Reranker | `L9_QUAL_RERANKER_BASE_URL` (host must be `api.openai.com`), `L9_QUAL_RERANKER_MODEL` | secret `OPENAI_API_KEY` | `https://api.openai.com/v1`, `gpt-5.6-luna` |
+
+`L9_QUAL_LLM_PROTOCOL` picks the graphiti-core 0.30.2 client class. The
+choice is data, not a provider branch:
+
+| Protocol | Client | Behavior (read from the 0.30.2 source) |
 |---|---|---|
-| `openai` (default) | api.openai.com | `OPENAI_API_KEY` |
-| `openrouter` | OpenRouter's OpenAI-compatible API, models prefixed `openai/` | `OPENROUTER_API_KEY` |
+| `responses` | `OpenAIClient` | `POST /responses` via `responses.parse` (JSON Schema structured output). It sends the small model on small prompts. It sends `reasoning.effort` only when the model id starts `gpt-5`, `o1` or `o3`. |
+| `chat_completions` | `OpenAIGenericClient` | `POST /chat/completions` with `response_format` of `L9_QUAL_STRUCTURED_OUTPUT` (`json_schema` or `json_object`, required). It sends every prompt to `MODEL_NAME`. |
 
-The route is explicit and recorded in the run's model-stack receipt; one route
-never falls back to the other. A missing credential fails the run. Keys are
-read from the environment (CI imports the Actions secret) or bound in-process
-(`tests.qualification.graphiti_harness.KEY_PROVIDER`), never logged or
-written to a file.
+Example: a Chat-Completions-only provider (for example Mistral's
+OpenAI-compatible API) is a workflow edit (the LLM role's secret name and host
+allow-list), then the variables `L9_QUAL_LLM_BASE_URL`,
+`L9_QUAL_LLM_PROTOCOL=chat_completions`, `L9_QUAL_STRUCTURED_OUTPUT` and the
+two model ids.
+
+Every value is explicit. The run's model-stack receipt records all of them
+except credential values: the job summary and the
+`graph-qualification-model-stack` artifact, written before the tests run.
+`L9_QUAL_REASONING_EFFORT` is recorded as requested. graphiti-core 0.30.2
+forwards it only on `responses`, and only for model ids starting `gpt-5`,
+`o1` or `o3`. It is refused on `chat_completions`, whose client cannot send
+it. A missing value fails the run, and nothing
+falls back. A credential is a vault name. Its value is bound in-process
+(`graphiti_harness.KEY_PROVIDER`), or read from the role's carrier
+`L9_QUAL_<ROLE>_API_KEY` (CI maps `secrets[<credential name>]` into it), or
+from the variable the name itself names. It is never logged and never written
+to a file.
+
+### DeepSeek API facts the defaults rest on
+
+Read from https://api-docs.deepseek.com on 2026-11-30:
+
+| Fact | Source |
+|---|---|
+| Model ids: `deepseek-flash` (DeepSeek-V4.1-Flash-1017) and `deepseek-v4-pro` (DeepSeek-V4-Pro-0813). Legacy `deepseek-v4-flash` maps to Flash. | Models & Pricing (`/quick_start/pricing`) |
+| OpenAI-format base URL: `https://api.deepseek.com`. The Anthropic format is at `/anthropic`. | Quick start (`/`) |
+| Both models support thinking and non-thinking modes. Thinking is the default, at effort `high`. | Models & Pricing, Thinking Mode (`/guides/thinking_mode`) |
+| Endpoints: `POST /chat/completions` and `POST /responses` (OpenAI Responses format, stateless; `text.format` takes `text`, `json_object` or `json_schema`; `reasoning.effort` takes `none`, `low`, `high` or `max`). | `/api/create-chat-completion`, `/api/create-response` |
+| Chat Completions `response_format` takes only `text` or `json_object` (no `json_schema`). JSON mode requires "json" in the prompt. | `/api/create-chat-completion`, JSON Output (`/guides/json_mode`) |
+| Chat Completions thinking control: `thinking: {type: enabled/disabled}` (extra body) or `reasoning_effort` (`none` disables thinking). Thinking mode ignores `temperature`, `presence_penalty` and `frequency_penalty`. | `/api/create-chat-completion`, `/guides/thinking_mode` |
+| `logprobs` (bool) and `top_logprobs` (0 to 20) are request parameters. Neither page states whether they work in thinking mode. | `/api/create-chat-completion` |
+| No embeddings API is documented. | Quick start, Models & Pricing |
+
+The `responses` protocol is the default because it is the only one through
+which graphiti-core 0.30.2 uses both roles: the deep model on full prompts and
+the small model on small ones. On `chat_completions`, `OpenAIGenericClient`
+never uses the small model. Because `OpenAIClient` sends no effort to a
+`deepseek-*` id, both DeepSeek models run in their documented default
+(thinking, `high`).
+
+### Reranker role
+
+`OpenAIRerankerClient.rank` calls `chat.completions.create` with
+`max_tokens=1`, `logprobs=True`, `top_logprobs=2` and a fixed `logit_bias` of
+OpenAI tokenizer ids. It sends no thinking or reasoning-effort field. On a
+DeepSeek model whose default is thinking, a one-token budget is not shown to
+yield a `True`/`False` content token with log-probabilities, and DeepSeek's
+docs do not state logprobs support in thinking mode. The reranker therefore
+stays on the previously settled endpoint and model until that is proven. It is
+one variable change (`L9_QUAL_RERANKER_*`), not a code change.
 
 ## What passed (15 tests)
 
@@ -66,7 +127,7 @@ written to a file.
 | `test_entity_node_search_binds_canonical_support_on_real_graphiti` | `graph.search` entity hits bind to the tenant's records (ADR-093) |
 | `test_supersession_and_verified_erasure_remove_real_episodes` | supersession withdraws, and verified erasure removes, the real episode; no edge still cites it |
 | `test_graphiti_process_restart_recovers_and_keeps_the_projection` | a new Graphiti process keeps the projection and keeps projecting |
-| `test_the_qualified_model_stack_is_the_harvested_one` | receipt of the model stack and route the run used |
+| `test_the_qualified_model_stack_is_the_configured_one` | receipt of the model stack, endpoints and protocol the run used |
 
 Real extraction is not deterministic, so assertions are properties (scoping,
 provenance, support, lifecycle), never exact graphs. The suite ran green three
@@ -83,12 +144,14 @@ group, pinned and locked in `uv.lock`):
 ```bash
 uv sync --frozen --no-install-project --no-build --extra dev --group qualification
 PYTHONPATH=src:. L9_MEMORY_TEST_NEO4J_URI=bolt://127.0.0.1:7687 \
-  L9_MEMORY_TEST_NEO4J_PASSWORD=... L9_QUAL_MODEL_ROUTE=openai \
+  L9_MEMORY_TEST_NEO4J_PASSWORD=... <the L9_QUAL_* / MODEL_NAME variables above> \
   .venv/bin/python -m pytest tests/qualification
 ```
 
-Without `graphiti_core` or `L9_MEMORY_TEST_NEO4J_URI` the suite skips
-locally; CI fails on that skip.
+Without `graphiti_core` or `L9_MEMORY_TEST_NEO4J_URI` the live suite skips
+locally; CI fails on that skip. `test_model_port_config.py` needs no network
+and no Neo4j: it builds the clients from two unrelated provider
+configurations with the same code.
 
 ## What this does not qualify
 
