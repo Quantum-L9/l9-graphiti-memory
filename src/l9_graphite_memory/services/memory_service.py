@@ -647,6 +647,26 @@ class MemoryService:
         effective_supersedes = request.supersedes if state is MemoryState.ACTIVE else ()
         if request.supersedes and state is MemoryState.QUARANTINED:
             warnings.append("supersession deferred until the quarantined candidate is approved")
+        # Same-digest hint (MEM-STATE-01 M-H2): advisory only. An active record
+        # with this normalized digest already exists in the namespace. It never
+        # changes admission (ADR-071); it is a warning string, not a receipt
+        # field. Named only to a writer that may also read the namespace, so a
+        # write-only principal learns nothing about records it cannot read, and
+        # never for a record this write supersedes.
+        same_digest = self.store.find_by_digest(
+            principal.tenant_id, request.namespace, normalization.normalized_digest
+        )
+        if (
+            same_digest is not None
+            and same_digest.record_id not in effective_supersedes
+            and self.namespace_policy.evaluate(
+                principal, AuthorizationAction.READ, request.namespace
+            ).allowed
+        ):
+            warnings.append(
+                f"same_digest_active_record: record {same_digest.record_id} in this "
+                "namespace has the same normalized digest (advisory; admission unchanged)"
+            )
 
         status_events: list[MemoryStatusEvent] = []
         for record_id in effective_supersedes:
