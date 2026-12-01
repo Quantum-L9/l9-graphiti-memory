@@ -5,8 +5,8 @@
 #   layer: repository
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-22
+#   version: 2.3.0
+#   updated: 2026-12-01
 
 from __future__ import annotations
 
@@ -113,6 +113,7 @@ def static_checks() -> list[Check]:
         "rejected_approach",
         "context_requirement",
         "artifact_lineage",
+        "session_continuation",
     }
     supported = set(manifest["candidate_ingress"]["supported_classes"])
 
