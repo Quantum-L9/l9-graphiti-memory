@@ -116,6 +116,7 @@ from l9_graphite_memory.projections.runtime import (
 )
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
 from l9_graphite_memory.retrieval import ContextBudgetAllocator, RetrievalPlanner
+from l9_graphite_memory.services.corrections import validate_correction
 from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION, PACKAGE_VERSION
 
 #: Lifecycle states a new record may supersede. A record in review, or one a
@@ -490,6 +491,14 @@ class MemoryService:
         idempotency_key = self._operation_identity(request)
         # A denied principal learns nothing from the store: the lookup runs only
         # once authorization allows the write (F12).
+        if authorization.allowed:
+            validate_correction(
+                tenant_id=principal.tenant_id,
+                namespace=request.namespace,
+                tags=request.tags,
+                references=request.references,
+                lookup=self.store.get_record_for_tenant,
+            )
         existing = (
             self.store.find_by_idempotency(
                 principal.tenant_id,

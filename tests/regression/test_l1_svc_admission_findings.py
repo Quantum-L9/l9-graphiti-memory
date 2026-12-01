@@ -174,6 +174,30 @@ def test_write_only_principal_cannot_retire_records(service, store) -> None:
     assert _records(store) == 1
 
 
+def test_write_only_principal_correction_retires_nothing(service, store) -> None:
+    """M-E: a correction is a WRITE; it names the record, it does not retire it."""
+
+    writer = _principal()
+    first = service.write(writer, _request("old value"))
+    assert first.status is WriteStatus.ADMITTED
+
+    receipt = service.write(
+        writer,
+        _request(
+            "corrected value",
+            references=(first.record_id,),
+            tags=(f"corrects:{first.record_id}",),
+        ),
+    )
+
+    assert receipt.status is WriteStatus.ADMITTED
+    assert receipt.superseded_record_ids == ()
+    assert receipt.authorization.action is AuthorizationAction.WRITE
+    prior = store.get_record(first.record_id)
+    assert prior is not None and prior.state is MemoryState.ACTIVE
+    assert _records(store) == 2
+
+
 def test_write_only_principal_cannot_defer_a_retirement_through_quarantine(service, store) -> None:
     """The rule is on the request: a quarantined successor names a retirement too."""
 
