@@ -825,3 +825,57 @@ def test_claude_writes_and_a_granted_cursor_reader_reads_back(cross_agent_client
 
     stranger_token = issuer.access_token(sub=STRANGER, azp=CURSOR_CLIENT)
     _assert_refused_read(cross_agent_client, stranger_token, receipt["record_id"], nonce)
+
+
+# --- M-D: a seeded credential is stored redacted on the OAuth and hook doors ---
+# MEM-STATE-01 slice M-D (lane L5). Fixture convention (DOC-2): the token is
+# assembled at runtime from a split prefix, so no literal token shape sits in
+# this source and the value is not a real credential.
+
+SEEDED_GITHUB_TOKEN = "g" + "hp_" + "Placeholdr" * 4
+
+
+def _assert_stored_redacted(response: Any, service: MemoryService) -> None:
+    assert response.status_code == 200, response.text
+    assert SEEDED_GITHUB_TOKEN not in response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None
+    assert SEEDED_GITHUB_TOKEN not in record.content
+    assert "[SECRET_REDACTED]" in record.content
+    assert record.metadata["pii_types"] == ["github_token"]
+
+
+def test_a_seeded_github_token_is_stored_redacted_on_the_oauth_door(
+    bound_client, issuer, service
+) -> None:
+    response = _post(
+        bound_client,
+        tool(
+            "memory.write_agent",
+            {
+                "namespace": HOME_NAMESPACE,
+                "content": f"ci pushes with {SEEDED_GITHUB_TOKEN} on the oauth door",
+            },
+        ),
+        token=issuer.access_token(),
+    )
+    _assert_stored_redacted(response, service)
+
+
+def test_a_seeded_github_token_is_stored_redacted_on_the_hook_door(
+    hook_client, issuer, service
+) -> None:
+    response = _post(
+        hook_client,
+        tool(
+            "memory.ingest",
+            {
+                "namespace": HOME_NAMESPACE,
+                "content": f"hook close note: ci pushes with {SEEDED_GITHUB_TOKEN}",
+            },
+        ),
+        token=_hook_token(issuer),
+    )
+    _assert_stored_redacted(response, service)
