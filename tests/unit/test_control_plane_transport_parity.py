@@ -250,14 +250,24 @@ def _pre_m0_capabilities_model() -> type[Any]:
     return create_model("PreM0ControlPlaneCapabilities", __config__=strict, **fields)
 
 
-def test_a_strict_pre_m0_client_validates_this_capability_receipt(
+#: Capability fields added after M-0 (3.1.0). Pre-M-0 clients refuse them.
+_POST_M0_CAPABILITY_FIELDS = frozenset({"search_selector_canonicalization"})
+
+
+def test_pre_m0_clients_are_unsupported_against_3_2_0_capability_receipts(
     cli_env: Path, capsys: pytest.CaptureFixture[str], memory_service, principal
 ) -> None:
-    """Regression (auditor F1 on #208): M-0 adds no capability field.
+    """D31: pre-M-0 (3.0.x) clients are unsupported against a >=3.2.0 server.
 
-    Every pre-M-0 client validates the receipt with ``extra="forbid"`` in
-    ``connect()``, so a new field would break it on the 3.1.0 deploy.
+    Supersedes the #208 guard that kept the receipt to the pre-M-0 field set
+    (auditor F1 on #208): 3.2.0 adds ``search_selector_canonicalization``
+    (D22). A pre-M-0 client validates the receipt with ``extra="forbid"`` and
+    refuses exactly that field; nothing it knows was removed or changed. The
+    C1 deploy precondition (RUNBOOK) is that every consumer pins >=3.1.0, whose
+    M-0 parsing drops the field (tests/unit/test_remote_client.py).
     """
+
+    from pydantic import ValidationError
 
     model = _pre_m0_capabilities_model()
     code, cli_payload = _run(capsys, ["capabilities"])
@@ -268,9 +278,23 @@ def test_a_strict_pre_m0_client_validates_this_capability_receipt(
         .model_dump(mode="json")
     )
     for payload in (cli_payload, mcp_payload):
-        assert set(payload) == _PRE_M0_CAPABILITY_FIELDS
-        model.model_validate(payload)
-    assert set(ControlPlaneCapabilities.model_fields) == _PRE_M0_CAPABILITY_FIELDS
+        # Every pre-M-0 field is still there; only the post-M-0 field is added.
+        assert set(payload) == _PRE_M0_CAPABILITY_FIELDS | _POST_M0_CAPABILITY_FIELDS
+        with pytest.raises(ValidationError) as refused:
+            model.model_validate(payload)
+        assert {
+            error["loc"][0]
+            for error in refused.value.errors()
+            if error["type"] == "extra_forbidden"
+        } == set(_POST_M0_CAPABILITY_FIELDS)
+        assert all(error["type"] == "extra_forbidden" for error in refused.value.errors())
+        # Without the post-M-0 field, the pre-M-0 shape still validates.
+        model.model_validate(
+            {key: value for key, value in payload.items() if key not in _POST_M0_CAPABILITY_FIELDS}
+        )
+    assert set(ControlPlaneCapabilities.model_fields) == (
+        _PRE_M0_CAPABILITY_FIELDS | _POST_M0_CAPABILITY_FIELDS
+    )
 
 
 def test_search_canonicalization_is_already_on_the_pre_m0_search_receipt(
