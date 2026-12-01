@@ -34,6 +34,11 @@ class RetentionPolicy:
         (MemoryClass.INSIGHT, 180.0),
         (MemoryClass.SEMANTIC, 365.0),
         (MemoryClass.META, 365.0),
+        # Decisions and constraints stay in force until superseded, so their
+        # recency weight fades over two years, not the 120-day default
+        # (ADR-040 amendment 2026-12-01).
+        (MemoryClass.DECISION, 730.0),
+        (MemoryClass.CONSTRAINT, 730.0),
     )
     never_archive_classes: tuple[MemoryClass, ...] = (
         MemoryClass.IDENTITY,
