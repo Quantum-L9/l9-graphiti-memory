@@ -151,3 +151,31 @@ def test_the_refresh_job_regenerates_detects_and_stages_both_mirrors() -> None:
         relative = mirror.relative_to(REPO_ROOT).as_posix()
         assert relative in runs[detect], f"refresh change detection ignores {relative}"
         assert relative in runs[stage], f"refresh does not stage {relative}"
+
+
+def test_only_the_pull_request_step_holds_the_gh_token_secret() -> None:
+    """GITHUB_TOKEN may not create pull requests here (enterprise policy), so the
+    one step that pushes the update branch and opens the projection PR uses the
+    organization secret GH_TOKEN; every other step runs with a read-only
+    GITHUB_TOKEN, and a missing secret fails with a named error first."""
+
+    text = (REPO_ROOT / ".github" / "workflows" / "l9-repository-corpus-projection.yml").read_text()
+    workflow = yaml.safe_load(text)
+    job = workflow["jobs"]["refresh"]
+    assert job["permissions"] == {"contents": "read"}
+    steps = job["steps"]
+    names = [step.get("name") for step in steps]
+    guard = names.index("Require the GH_TOKEN organization secret")
+    opener = names.index("Open projection pull request")
+    assert guard < opener
+    assert "secrets.GH_TOKEN" in str(steps[guard]["env"])
+    assert steps[opener]["env"]["GH_TOKEN"] == "${{ secrets.GH_TOKEN }}"
+    for index, step in enumerate(steps):
+        if index in (guard, opener):
+            continue
+        assert "secrets.GH_TOKEN" not in yaml.safe_dump(step), step.get("name")
+    assert "push" in steps[opener]["run"] and "gh pr create" in steps[opener]["run"]
+    branch = steps[[step.get("id") for step in steps].index("branch")]
+    assert "git push" not in branch["run"]
+    assert "create-github-app-token" not in text
+    assert "secrets: inherit" not in text
