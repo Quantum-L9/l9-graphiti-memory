@@ -237,3 +237,38 @@ def test_a_list_under_another_canonicalization_is_refused() -> None:
     with pytest.raises(RemoteMemoryError) as caught:
         client.list_page(MemoryListRequest(namespaces=("repo-a",)))
     assert caught.value.kind is RemoteFailureKind.CONTRACT_MISMATCH
+
+
+#: The operations a 3.1.0 RemoteMemoryClient binds in ``connect()``: the
+#: ADR-082 lifecycle set plus the two agent write doors, frozen as released.
+_CLIENT_3_1_0_BINDING = {
+    "health": "memory.health",
+    "capabilities": "memory.capabilities",
+    "hydrate": "memory.hydrate",
+    "search": "memory.search",
+    "get": "memory.get",
+    "ingest": "memory.ingest",
+    "ingest_governed_candidate": "memory.ingest_governed_candidate",
+    "close": "memory.close",
+    "conflicts": "memory.conflicts",
+    "phase_lock": "memory.phase_lock",
+    "verify_phase_lock": "memory.verify_phase_lock",
+    "write_agent": "memory.write_agent",
+    "write_governed": "memory.write_governed",
+}
+
+
+def test_a_pinned_3_1_0_client_still_connects_to_a_server_offering_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D22/D27: adding ``list`` changes no binding a 3.1.0 client makes."""
+
+    from l9_graphite_memory import remote_client
+
+    assert dict(REMOTE_OPERATION_TOOLS) == _CLIENT_3_1_0_BINDING
+    monkeypatch.setattr(remote_client, "REMOTE_OPERATION_TOOLS", dict(_CLIENT_3_1_0_BINDING))
+    capabilities = _capabilities()
+    mcp = next(t for t in capabilities["transports"] if t["transport"] == "mcp")
+    assert mcp["operations"]["list"] == "memory.list"  # the server offers it
+    bound = _client_for(capabilities).connect()
+    assert bound.contract_version == capabilities["contract_version"]
