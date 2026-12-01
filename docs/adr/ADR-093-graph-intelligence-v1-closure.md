@@ -376,7 +376,7 @@ key to an arbitrary host. Narrowed, fail-closed:
 - Models, protocol, structured output and reasoning effort stay repository
   variables. Moving a role to another provider is a reviewed edit of the
   workflow (secret name plus allow-list), not a variable change.
-- Test: `tests/qualification/test_graph_qualification_workflow.py` asserts
+- Test (stacked child of #192, ADR-0052): `tests/qualification/test_graph_qualification_workflow.py` asserts
   the static secret names and their scope, and runs the endpoint check from
   the workflow text against the defaults and every refused shape.
 - Contract impact: none; qualification configuration only.
