@@ -45,7 +45,7 @@
 		},
 		{
 			"node_id": "tests/unit/test_remote_client.py::test_a_server_outside_the_contract_is_refused[overrides4]",
-			"reason": "Behaviour inverted by M-0 (MEM-STATE-01 EXECUTABLE_SPEC section 4, correction X1; decision D13): a capability receipt carrying an unknown field is now tolerated, not refused. The replacement case test_a_capability_receipt_with_an_unknown_field_binds (same file) asserts that such a receipt binds; test_a_nested_unknown_field_is_dropped_not_refused covers nested fields."
+			"reason": "Behaviour inverted by M-0 (MEM-STATE-01 EXECUTABLE_SPEC section 4, correction X1; decisions D13, D18): a capability or response receipt carrying an unknown field now binds instead of being refused. Replacement asserting the new contract: tests/unit/test_remote_client.py::test_a_capability_receipt_with_an_unknown_field_binds (also tests/unit/test_remote_client.py::test_a_nested_unknown_field_is_dropped_not_refused and tests/unit/test_remote_client.py::test_a_search_response_with_extra_fields_parses). Paired guard, so unknown input is still refused on the request side: tests/unit/test_mcp_unknown_arguments.py::test_an_unknown_search_selector_is_refused_not_ignored (UnknownToolArgumentsError)."
 		}
 	]
 }
