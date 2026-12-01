@@ -23,6 +23,11 @@ def test_l2_r_partial_fit_reports_the_dropped_count() -> None:
     kept = sum(len(section.record_ids) for section in result.sections)
     assert kept == 1
     assert any("3 of 4" in warning and "omitted" in warning for warning in result.warnings)
+    # M-G: the omitted records are named, per section, not only counted.
+    dropped = [rid for section in result.sections for rid in section.dropped_record_ids]
+    assert len(dropped) == 3
+    served = {rid for section in result.sections for rid in section.record_ids}
+    assert served.isdisjoint(dropped)
 
 
 def test_l2_r_a_complete_fit_carries_no_truncation_warning() -> None:
@@ -34,3 +39,4 @@ def test_l2_r_a_complete_fit_carries_no_truncation_warning() -> None:
     )
     assert sum(len(section.record_ids) for section in result.sections) == 1
     assert result.warnings == ()
+    assert all(section.dropped_record_ids == () for section in result.sections)

@@ -29,6 +29,7 @@ from l9_graphite_memory.contracts import (
 from l9_graphite_memory.ports import ProjectionAdapter, ProjectionHit, RecordStore
 from l9_graphite_memory.projections.runtime import ProjectionRuntime
 
+from .deadline import DeadlineExceeded, deadline_expired
 from .query_classifier import QueryClassifier
 from .ranking import RankingPolicy
 
@@ -193,6 +194,11 @@ class RetrievalPlanner:
             strategies_attempted = [
                 strategy for strategy in strategies_attempted if strategy != "temporal-filter"
             ]
+        # M-G: True once an active retrieval deadline has expired. Work stops
+        # at the next stage boundary and the receipt is DEFERRED, carrying what
+        # was served before expiry; an expired deadline is never a failure of
+        # the store and never an empty success (L9-UNKNOWN-001).
+        deferred = False
         try:
             window = self.store.search_record_window(tenant_id, request, namespaces)
             window_truncated = window.truncated
@@ -202,6 +208,9 @@ class RetrievalPlanner:
                 strategies_succeeded.append("temporal-filter")
         except Exception as exc:  # noqa: BLE001
             records = []
+            if isinstance(exc, DeadlineExceeded) or deadline_expired():
+                deferred = True
+                exc = DeadlineExceeded("store query")
             stores_failed[self.store.name] = str(exc)
             # Lexical ranking scores the store's window; without the window it
             # never ran.
@@ -221,6 +230,10 @@ class RetrievalPlanner:
             for strategy in classification.strategies:
                 if strategy not in adapter.capabilities:
                     continue
+                if deferred or deadline_expired():
+                    # Out of time: no further strategy is started.
+                    deferred = True
+                    break
                 store_label = f"{binding.identity}:{strategy}"
                 stores_attempted.append(store_label)
                 try:
@@ -258,7 +271,7 @@ class RetrievalPlanner:
                         tuple(hit.record_id for hit in strategy_hits),
                     )
                 )
-        if self.shadow_measurement:
+        if self.shadow_measurement and not deferred:
             for binding in self.projections.shadow_targets():
                 adapter = binding.adapter
                 assert adapter is not None
@@ -294,12 +307,21 @@ class RetrievalPlanner:
             for strategy in strategies_attempted
             if strategy not in {"graph-search", "semantic-search"} or strategy in served
         ]
-        if projection_scores and self.store.name not in stores_failed:
-            records = self._hydrate_projection_hits(
-                tenant_id, request, namespaces, records, projection_scores, now=now
-            )
+        if projection_scores and self.store.name not in stores_failed and not deferred:
+            try:
+                records = self._hydrate_projection_hits(
+                    tenant_id, request, namespaces, records, projection_scores, now=now
+                )
+            except Exception:
+                if not deadline_expired():
+                    raise
+                # The window's own records stay served; projection hits the
+                # deadline cut off before they were read are not.
+                deferred = True
 
-        if self.store.name in stores_failed or failed_required:
+        if deferred:
+            status = OperationStatus.DEFERRED
+        elif self.store.name in stores_failed or failed_required:
             status = OperationStatus.FAILED
         elif stores_failed or strategies_failed:
             status = OperationStatus.PARTIAL
