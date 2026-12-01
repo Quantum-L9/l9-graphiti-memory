@@ -211,6 +211,9 @@ jobs:
             echo "ci_analysis=off" >> "$GITHUB_OUTPUT"
             echo "::warning::SonarQube Cloud Automatic Analysis is still enabled for Quantum-L9_l9-graphiti-memory; CI-based scan skipped (project Administration -> Analysis Method -> Automatic Analysis off to switch)"
           fi
+      # The scanner waits for SonarCloud's background task and quality gate
+      # (D50), so a server-side processing failure is printed in this job's
+      # log instead of only in the SonarCloud UI, and fails this step.
       - name: SonarQube Cloud analysis (CI-based, coverage-aware)
         if: steps.sonar_mode.outputs.ci_analysis == 'on'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
@@ -222,6 +225,8 @@ jobs:
             -Dsonar.tests=tests
             -Dsonar.python.version=3.12
             -Dsonar.python.coverage.reportPaths=coverage.xml
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
 
   # RP-001/RP-002 bind this package to the authoritative TransportPacket and
   # Gate client, but the `validate` matrix omits the `constellation` group, so
