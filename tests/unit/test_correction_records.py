@@ -30,6 +30,7 @@ from l9_graphite_memory.services.corrections import (
     CORRECTS_TAG_PREFIX,
     corrected_record_ids,
     corrects_tag,
+    pending_corrections,
     validate_correction,
 )
 from tests.conftest import STORE_BACKENDS, make_store
@@ -258,7 +259,7 @@ def test_correction_ranks_above_a_more_relevant_corrected_record(service, store)
     ranked = service.search(_writer(), request)
     ids = [hit.record.record_id for hit in ranked.hits]
     assert ids.index(correction.record_id) < ids.index(original)
-    pending = {hit.record.record_id: hit.superseded_pending_by for hit in ranked.hits}
+    pending = {hit.record.record_id: pending_corrections(hit.matched_by) for hit in ranked.hits}
     assert pending[original] == (correction.record_id,)
     assert pending[correction.record_id] == ()
     # Scores are not rewritten: ranking moves position only. The two searches
@@ -286,7 +287,7 @@ def test_a_retired_correction_no_longer_marks_its_target(service, store) -> None
     assert retired.superseded_record_ids == (correction,)
 
     receipt = service.search(_writer(), MemorySearchRequest(query="region", namespaces=("repo-a",)))
-    pending = {hit.record.record_id: hit.superseded_pending_by for hit in receipt.hits}
+    pending = {hit.record.record_id: pending_corrections(hit.matched_by) for hit in receipt.hits}
     assert pending[original] == ()
 
 
@@ -305,4 +306,77 @@ def test_correction_in_another_namespace_marks_nothing(service, store) -> None:
     receipt = service.search(
         _writer(), MemorySearchRequest(query="cache ttl", namespaces=("repo-a",))
     )
-    assert all(hit.superseded_pending_by == () for hit in receipt.hits)
+    assert all(pending_corrections(hit.matched_by) == () for hit in receipt.hits)
+
+
+# -- compatibility: pinned 3.0.1 / 3.1.0 clients parse marked responses -------
+
+#: Response field sets as released in v3.0.1 and v3.1.0 (identical in both:
+#: ``git show v3.0.1:src/l9_graphite_memory/contracts/receipts.py``). Those
+#: clients validate these models with ``extra="forbid"`` and, before M-0, drop
+#: nothing, so any new field breaks them (D22). The M-E marks must fit inside.
+PINNED_RESPONSE_FIELDS = {
+    "SearchHit": ("record", "score", "factors", "matched_by"),
+    "ContextSection": (
+        "memory_class",
+        "content",
+        "record_ids",
+        "tokens_estimated",
+        "highest_score",
+    ),
+    "HydrationResult": (
+        "receipt_id",
+        "status",
+        "task",
+        "sections",
+        "token_budget",
+        "tokens_used",
+        "search_receipt_id",
+        "result_digest",
+        "warnings",
+        "created_at",
+    ),
+}
+
+
+def _pinned_model(name: str):
+    from typing import Any as _Any
+
+    from pydantic import ConfigDict, create_model
+
+    fields: dict[str, Any] = {field: (_Any, ...) for field in PINNED_RESPONSE_FIELDS[name]}
+    return create_model(f"Pinned{name}", __config__=ConfigDict(extra="forbid"), **fields)
+
+
+def test_marked_responses_parse_under_pinned_client_models(service, store) -> None:
+    from l9_graphite_memory.contracts import HydrationRequest, MemorySearchRequest
+
+    original = _write(service, _request("the build runs on node 18", tags=("decision:node",)))
+    correction = _write(
+        service,
+        _correction(
+            original, "the build runs on node 22", tags=("decision:node", corrects_tag(original))
+        ),
+    )
+    search = service.search(
+        _writer(), MemorySearchRequest(query="build node", namespaces=("repo-a",))
+    ).model_dump(mode="json")
+    marked = [hit for hit in search["hits"] if hit["record"]["record_id"] == str(original)]
+    assert marked and f"superseded-pending:{correction}" in marked[0]["matched_by"]
+    for hit in search["hits"]:
+        _pinned_model("SearchHit").model_validate(hit)
+
+    hydrated = service.hydrate(
+        _writer(), HydrationRequest(task="build node", namespaces=("repo-a",))
+    ).model_dump(mode="json")
+    assert any(str(original) in warning for warning in hydrated["warnings"])
+    _pinned_model("HydrationResult").model_validate(hydrated)
+    for section in hydrated["sections"]:
+        _pinned_model("ContextSection").model_validate(section)
+
+
+def test_response_models_carry_no_field_beyond_the_pinned_clients() -> None:
+    from l9_graphite_memory.contracts.receipts import ContextSection, HydrationResult, SearchHit
+
+    for model in (SearchHit, ContextSection, HydrationResult):
+        assert tuple(model.model_fields) == PINNED_RESPONSE_FIELDS[model.__name__]

@@ -74,9 +74,6 @@ class ContextBudgetAllocator:
                     record_ids=tuple(hit.record.record_id for hit in hits),
                     tokens_estimated=sum(self.estimate_tokens(part) for part in text_parts),
                     highest_score=max(hit.score for hit in hits),
-                    superseded_pending_record_ids=tuple(
-                        hit.record.record_id for hit in hits if hit.superseded_pending_by
-                    ),
                 )
             )
 

@@ -36,6 +36,10 @@ from l9_graphite_memory.errors import AdmissionError
 CORRECTS_TAG_PREFIX = "corrects:"
 #: Tag prefixes of a stable key whose chain has a current view (``<prefix>:<id>``).
 STABLE_KEY_PREFIXES = frozenset({"decision", "constraint"})
+#: ``SearchHit.matched_by`` entry naming one active correction of the hit.
+#: Carried in an existing response field, so a client pinned before M-0
+#: (3.0.1, strict response models) parses the receipt unchanged (D22).
+SUPERSEDED_PENDING_PREFIX = "superseded-pending:"
 
 
 def corrected_record_ids(tags: Iterable[str]) -> tuple[str, ...]:
@@ -102,6 +106,26 @@ def validate_correction(
     return tuple(corrected)
 
 
+def superseded_pending_mark(correction_id: UUID) -> str:
+    """The ``matched_by`` entry that marks a hit as corrected by ``correction_id``."""
+
+    return f"{SUPERSEDED_PENDING_PREFIX}{correction_id}"
+
+
+def pending_corrections(matched_by: Iterable[str]) -> tuple[UUID, ...]:
+    """The correction ids a hit's ``matched_by`` marks it superseded-pending by.
+
+    Empty means the record is current. Only entries this module wrote are
+    read; anything else in ``matched_by`` is a retrieval strategy name.
+    """
+
+    return tuple(
+        UUID(entry[len(SUPERSEDED_PENDING_PREFIX) :])
+        for entry in matched_by
+        if entry.startswith(SUPERSEDED_PENDING_PREFIX)
+    )
+
+
 def is_active_correction(record: MemoryRecord, corrected: UUID, *, recorded_by: datetime) -> bool:
     """True when ``record`` is an active correction of ``corrected`` as read at ``recorded_by``.
 
@@ -150,9 +174,12 @@ def correction_distances(pending: Mapping[UUID, tuple[UUID, ...]]) -> dict[UUID,
 __all__ = [
     "CORRECTS_TAG_PREFIX",
     "STABLE_KEY_PREFIXES",
+    "SUPERSEDED_PENDING_PREFIX",
     "corrected_record_ids",
     "correction_distances",
     "corrects_tag",
     "is_active_correction",
+    "pending_corrections",
+    "superseded_pending_mark",
     "validate_correction",
 ]

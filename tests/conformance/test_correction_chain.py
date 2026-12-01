@@ -30,7 +30,7 @@ from l9_graphite_memory.contracts import (
     WriteStatus,
 )
 from l9_graphite_memory.services import MemoryService
-from l9_graphite_memory.services.corrections import corrects_tag
+from l9_graphite_memory.services.corrections import corrects_tag, pending_corrections
 from tests.conftest import STORE_BACKENDS, make_store
 
 STABLE_KEY = "decision:deploy-day"
@@ -200,7 +200,7 @@ def _read_side(backend: str, tmp_path: Path) -> dict[str, object]:
         )
         order = [name[hit.record.record_id] for hit in receipt.hits]
         marks = {
-            name[hit.record.record_id]: [name[item] for item in hit.superseded_pending_by]
+            name[hit.record.record_id]: [name[item] for item in pending_corrections(hit.matched_by)]
             for hit in receipt.hits
         }
         stamps = [store.get_record(record_id).temporal.recorded_at for record_id in ids]
@@ -218,8 +218,11 @@ def _read_side(backend: str, tmp_path: Path) -> dict[str, object]:
         )
         pending_in_sections = sorted(
             name[record_id]
-            for section in hydrated.sections
-            for record_id in section.superseded_pending_record_ids
+            for record_id in ids
+            if any(
+                warning.startswith(f"superseded-pending: record {record_id} ")
+                for warning in hydrated.warnings
+            )
         )
         return {
             "order": order,

@@ -122,6 +122,8 @@ from l9_graphite_memory.services.corrections import (
     STABLE_KEY_PREFIXES,
     correction_distances,
     is_active_correction,
+    pending_corrections,
+    superseded_pending_mark,
     validate_correction,
 )
 from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION, PACKAGE_VERSION
@@ -1396,7 +1398,9 @@ class MemoryService:
         """Mark superseded-pending hits and rank each correction above what it corrects (M-E).
 
         One reverse lookup per namespace finds the active corrections naming
-        the hits. A hit named by one is marked with their ids; hits are then
+        the hits. A hit named by one gets a ``superseded-pending:<correction>``
+        entry in ``matched_by`` per correction (no new response field, so a
+        pre-M-0 client parses it, D22); hits are then
         stably ordered by their distance from the head of their correction
         chain, so a correction precedes the record it corrects and scores are
         unchanged. Nothing is retired here: that stays with maintenance.
@@ -1421,7 +1425,14 @@ class MemoryService:
         marks = {record_id: tuple(ids) for record_id, ids in pending.items()}
         distances = correction_distances(marks)
         marked = [
-            hit.model_copy(update={"superseded_pending_by": marks[hit.record.record_id]})
+            hit.model_copy(
+                update={
+                    "matched_by": (
+                        *hit.matched_by,
+                        *(superseded_pending_mark(item) for item in marks[hit.record.record_id]),
+                    )
+                }
+            )
             if hit.record.record_id in marks
             else hit
             for hit in receipt.hits
@@ -1464,7 +1475,7 @@ class MemoryService:
                 recorded_before=recorded_before,
             ),
         )
-        current = [hit.record for hit in receipt.hits if not hit.superseded_pending_by]
+        current = [hit.record for hit in receipt.hits if not pending_corrections(hit.matched_by)]
         if not current:
             return None
         return max(current, key=lambda record: (record.temporal.recorded_at, str(record.record_id)))
@@ -1489,8 +1500,11 @@ class MemoryService:
                 idempotency_key=request.idempotency_key,
             )
             search = self._search(principal, search_request)
-            result = self.budget_allocator.allocate(
-                search, task=request.task, token_budget=request.token_budget
+            result = self._warn_pending(
+                self.budget_allocator.allocate(
+                    search, task=request.task, token_budget=request.token_budget
+                ),
+                search,
             )
             outcome = "served"
             return result
@@ -1514,6 +1528,26 @@ class MemoryService:
                 ),
                 receipt_id=result.receipt_id if result is not None else None,
             )
+
+    @staticmethod
+    def _warn_pending(result: HydrationResult, search: SearchReceipt) -> HydrationResult:
+        """Name each served superseded-pending record in the hydrate warnings (M-E).
+
+        Warnings are an existing response field outside ``result_digest``, so
+        the mark reaches a pre-M-0 client and the digest still covers exactly
+        the sections it was computed over.
+        """
+
+        served = {record_id for section in result.sections for record_id in section.record_ids}
+        notes = [
+            f"superseded-pending: record {hit.record.record_id} is corrected by "
+            + ", ".join(str(item) for item in pending)
+            for hit in search.hits
+            if hit.record.record_id in served and (pending := pending_corrections(hit.matched_by))
+        ]
+        if not notes:
+            return result
+        return result.model_copy(update={"warnings": (*result.warnings, *notes)})
 
     @staticmethod
     def _overlaps(left: MemoryRecord, right: MemoryRecord) -> bool:
