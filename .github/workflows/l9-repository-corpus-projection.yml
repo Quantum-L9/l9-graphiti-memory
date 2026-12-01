@@ -281,11 +281,14 @@ jobs:
           AUTHORITY_SHA: ${{ steps.branch.outputs.authority_sha }}
         shell: bash
         run: |
-          # The checkout persisted the read-only GITHUB_TOKEN; push with GH_TOKEN.
-          git config --local --unset-all http.https://github.com/.extraheader || true
+          # The checkout persisted the read-only GITHUB_TOKEN as an extra header
+          # (in an included config file, not the local one). An empty value
+          # resets that header list for this command, so the push sends only
+          # the GH_TOKEN header (git-config http.extraHeader).
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::${auth}"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+          git -c "http.https://github.com/.extraheader=" \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
             push --force-with-lease origin "$BRANCH"
           existing="$(
             gh pr list \
