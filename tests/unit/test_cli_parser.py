@@ -79,3 +79,25 @@ def test_remote_url_is_a_global_option() -> None:
     args = build_parser().parse_args(["--remote-url", "https://memory.example/mcp", "health"])
     assert args.remote_url == "https://memory.example/mcp"
     assert build_parser().parse_args(["health"]).remote_url is None
+
+
+def test_search_and_hydrate_accept_the_m_c1_selectors() -> None:
+    for command in (["search", "q"], ["hydrate", "task"]):
+        args = build_parser().parse_args(
+            [
+                *command,
+                "--author",
+                "agent-a",
+                "--recorded-after",
+                "2026-12-01T00:00:00Z",
+                "--idempotency-key",
+                "op-1",
+            ]
+        )
+        assert (args.author, args.recorded_after, args.idempotency_key) == (
+            "agent-a",
+            "2026-12-01T00:00:00Z",
+            "op-1",
+        )
+        unset = build_parser().parse_args(command)
+        assert (unset.author, unset.recorded_after, unset.idempotency_key) == (None, None, None)
