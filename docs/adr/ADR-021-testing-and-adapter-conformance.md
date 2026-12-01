@@ -105,10 +105,10 @@ of scope for test authors and are not changed to make a fixture pass.
 **Check (follow-on).** The mechanical check is a unit test,
 `tests/unit/test_fixture_secret_shapes.py`, that scans every text file under
 `tests/` for the forbidden literal shapes and credentialed URLs and fails with
-`file:line`, with no allowlist. It lands separately: on 2026-12-01 the test tree
-still holds 16 credentialed-URL literals in 10 files (no token-shape literals),
-which are migrated to runtime construction first. Until then this amendment is
-the convention and review enforces it.
+`file:line`, with no allowlist. It follows in lane DOC-2B, which first migrates
+the existing literals to runtime construction: on 2026-12-01 the test tree held
+16 credentialed-URL literals in 10 files and no token-shape literals. Until
+DOC-2B lands, this amendment is the convention and review enforces it.
 
 **Rollback.** Revert the amendment; it changes no product code or scanner
 configuration.
