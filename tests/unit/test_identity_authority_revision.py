@@ -25,6 +25,7 @@ import pytest
 from l9_graphite_memory.authz.signed_assertion import (
     IdentityAuthorityReceipt,
     identity_assertion_hmac,
+    load_identity_authority_receipt,
     local_assertion_digest,
     verify_canonical_identity_assertion,
 )
@@ -37,6 +38,7 @@ from l9_graphite_memory.contracts.identity import (
     MEMORY_PRODUCT_REF,
 )
 from l9_graphite_memory.errors import AuthenticationError
+from tests.unit.test_signed_assertion import canonical_authority_receipt_env
 
 #: Committed copy of the consumer's ``l9.projection-receipt/v1``.
 CANONICAL_IDENTITY_RECEIPT: dict[str, Any] = {
@@ -159,6 +161,32 @@ def test_no_built_in_authority_revision_remains() -> None:
     assert not hasattr(identity_contract, "GLOBAL_IDENTITY_AUTHORITY_REVISION")
 
 
+def test_pin_equals_the_canonical_receipt_source_revision() -> None:
+    """The receipt the suite pins names the revision the canonical receipt names.
+
+    ``tests/conftest.py`` pins ``canonical_authority_receipt_env()`` for every
+    test. If that fixture drifts from the consumer's receipt copied above, the
+    door tests would prove acceptance against a revision no consumer uses.
+    """
+
+    pinned = load_identity_authority_receipt(canonical_authority_receipt_env())
+    assert (
+        pinned.global_identity_authority_revision
+        == (CANONICAL_IDENTITY_RECEIPT["projection"]["source_revision"])
+    )
+
+
+def test_missing_revision_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _pin(monkeypatch, CANONICAL_IDENTITY_RECEIPT)
+    body = _assertion()
+    del body["governing_coordinates"]["global_identity_authority_revision"]
+    with pytest.raises(
+        AuthenticationError,
+        match="governing coordinate global_identity_authority_revision is missing",
+    ):
+        _verify(body)
+
+
 # --- the pinned receipt binds all four coordinates --------------------------
 
 
@@ -179,7 +207,7 @@ def test_receipt_yields_the_four_bound_coordinates() -> None:
     assert set(bound.model_dump()) == set(BOUND_COORDINATES)
 
 
-def test_assertion_matching_the_pinned_receipt_is_accepted(
+def test_assertion_built_from_the_canonical_receipt_is_accepted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _pin(monkeypatch, CANONICAL_IDENTITY_RECEIPT)
