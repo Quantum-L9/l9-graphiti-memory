@@ -60,7 +60,9 @@ from l9_graphite_memory.errors import (
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
+    REFERENCE_LOOKUP_LIMIT,
     SearchCandidateWindow,
+    require_reference_lookup,
     search_candidate_window,
 )
 from l9_graphite_memory.ports.service_capability import (
@@ -1022,6 +1024,34 @@ class PostgresRecordStore:
             )
             row = cursor.fetchone()
         return self._row_to_record(row) if row else None
+
+    def list_referencing_records(
+        self,
+        tenant_id: str,
+        namespace: str,
+        record_ids: tuple[UUID, ...],
+        *,
+        limit: int = REFERENCE_LOOKUP_LIMIT,
+    ) -> list[MemoryRecord]:
+        require_reference_lookup(record_ids, limit)
+        if not record_ids:
+            return []
+        # Each id becomes a one-element JSON array; ``@> ANY`` over them is
+        # answered from the GIN index ``idx_records_references``.
+        probes = [_json([str(item)]) for item in record_ids]
+        with self._cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT record_json FROM memory_records
+                WHERE tenant_id = %s AND namespace = %s
+                  AND references_json::jsonb @> ANY (%s::jsonb[])
+                ORDER BY recorded_at DESC, record_id DESC
+                LIMIT %s
+                """,
+                (tenant_id, namespace, probes, limit),
+            )
+            rows = cursor.fetchall()
+        return [self._row_to_record(row) for row in rows]
 
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str

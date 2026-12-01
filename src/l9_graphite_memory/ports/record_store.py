@@ -53,6 +53,23 @@ from .service_capability import ServiceWriteCapability
 SEARCH_CANDIDATE_WINDOW_FACTOR: Final[int] = 20
 
 
+#: Most ids one reverse lookup may name (M-E). A search page asks for its hits.
+REFERENCE_LOOKUP_MAX_IDS = 500
+#: Most referencing records one reverse lookup returns.
+REFERENCE_LOOKUP_LIMIT = 1_000
+
+
+def require_reference_lookup(record_ids: tuple[UUID, ...], limit: int) -> None:
+    """Refuse a reverse lookup outside the port's bounds, on every store alike."""
+
+    if len(record_ids) > REFERENCE_LOOKUP_MAX_IDS:
+        raise ValueError(
+            f"reverse lookup names {len(record_ids)} ids; at most {REFERENCE_LOOKUP_MAX_IDS}"
+        )
+    if limit < 1:
+        raise ValueError("reverse lookup limit must be at least 1")
+
+
 def search_candidate_window(limit: int) -> int:
     """Number of most-recent candidates a store returns for ``limit`` hits."""
 
@@ -160,6 +177,23 @@ class RecordStore(Protocol):
         lower bound on ``recorded_at``, and ``idempotency_key`` equals the
         record's key. The window is ``search_candidate_window(request.limit)``
         on every store.
+        """
+
+    def list_referencing_records(
+        self,
+        tenant_id: str,
+        namespace: str,
+        record_ids: tuple[UUID, ...],
+        *,
+        limit: int = REFERENCE_LOOKUP_LIMIT,
+    ) -> list[MemoryRecord]:
+        """Records in one tenant and namespace whose ``references`` name any id.
+
+        The reverse of ``MemoryRecord.references`` (MEM-STATE-01 M-E): every
+        lifecycle state, most recently recorded first, at most ``limit``
+        records. ``record_ids`` is at most ``REFERENCE_LOOKUP_MAX_IDS`` ids;
+        an empty tuple returns ``[]``. Postgres answers from the GIN index
+        ``idx_records_references``; SQLite reads ``json_each``.
         """
 
     def list_records(

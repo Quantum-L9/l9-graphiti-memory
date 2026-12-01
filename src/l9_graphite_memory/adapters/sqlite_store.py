@@ -59,7 +59,9 @@ from l9_graphite_memory.errors import (
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
+    REFERENCE_LOOKUP_LIMIT,
     SearchCandidateWindow,
+    require_reference_lookup,
     search_candidate_window,
 )
 from l9_graphite_memory.ports.service_capability import (
@@ -783,6 +785,36 @@ class SQLiteRecordStore:
             .fetchone()
         )
         return self._row_to_record(row) if row else None
+
+    def list_referencing_records(
+        self,
+        tenant_id: str,
+        namespace: str,
+        record_ids: tuple[UUID, ...],
+        *,
+        limit: int = REFERENCE_LOOKUP_LIMIT,
+    ) -> list[MemoryRecord]:
+        require_reference_lookup(record_ids, limit)
+        if not record_ids:
+            return []
+        # One literal "?" per id; the ids themselves are bound parameters.
+        placeholders = ", ".join("?" for _ in record_ids)
+        statement = (
+            "SELECT record_json FROM memory_records "
+            "WHERE tenant_id = ? AND namespace = ? AND EXISTS ("
+            "SELECT 1 FROM json_each(memory_records.references_json) "
+            f"WHERE json_each.value IN ({placeholders})"
+            ") ORDER BY recorded_at DESC, record_id DESC LIMIT ?"
+        )
+        rows = (
+            self._connection()
+            .execute(
+                statement,
+                (tenant_id, namespace, *(str(item) for item in record_ids), limit),
+            )
+            .fetchall()
+        )
+        return [self._row_to_record(row) for row in rows]
 
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -142,3 +142,40 @@ def test_every_backend_stores_the_same_chain(tmp_path: Path) -> None:
     reference = shapes["memory"]
     for backend, shape in shapes.items():
         assert shape == reference, backend
+
+
+# -- reverse lookup: records referencing an id (port method) ------------------
+
+
+@pytest.mark.parametrize("backend", STORE_BACKENDS)
+def test_reverse_lookup_agrees_on_every_backend(tmp_path: Path, backend: str) -> None:
+    from l9_graphite_memory.ports.record_store import REFERENCE_LOOKUP_MAX_IDS
+
+    store = make_store(backend, tmp_path)
+    store.initialize()
+    try:
+        service = MemoryService(store, NullProjection(), clock=SteppingClock())
+        original, first, second = _build_chain(service)
+
+        def contents(ids: tuple[UUID, ...], **kwargs: object) -> list[str]:
+            return [
+                record.content
+                for record in store.list_referencing_records("tenant-a", "repo-a", ids, **kwargs)
+            ]
+
+        assert contents((original,)) == ["deploys run on monday"]
+        assert contents((first,)) == ["deploys run on tuesday"]
+        assert contents((second,)) == []
+        # Batched, most recently recorded first, bounded by ``limit``.
+        assert contents((original, first)) == ["deploys run on tuesday", "deploys run on monday"]
+        assert contents((original, first), limit=1) == ["deploys run on tuesday"]
+        assert contents(()) == []
+        # Tenant and namespace are part of the predicate.
+        assert store.list_referencing_records("tenant-b", "repo-a", (original,)) == []
+        assert store.list_referencing_records("tenant-a", "repo-b", (original,)) == []
+        with pytest.raises(ValueError, match="at most"):
+            store.list_referencing_records(
+                "tenant-a", "repo-a", tuple(uuid4() for _ in range(REFERENCE_LOOKUP_MAX_IDS + 1))
+            )
+    finally:
+        store.close()

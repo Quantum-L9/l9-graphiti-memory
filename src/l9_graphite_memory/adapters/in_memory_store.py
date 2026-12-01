@@ -52,7 +52,9 @@ from l9_graphite_memory.errors import (
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
+    REFERENCE_LOOKUP_LIMIT,
     SearchCandidateWindow,
+    require_reference_lookup,
     search_candidate_window,
 )
 from l9_graphite_memory.ports.service_capability import (
@@ -258,6 +260,30 @@ class InMemoryRecordStore:
     def get_record_for_tenant(self, tenant_id: str, record_id: UUID) -> MemoryRecord | None:
         record = self.records.get(record_id)
         return record if record is not None and record.tenant_id == tenant_id else None
+
+    def list_referencing_records(
+        self,
+        tenant_id: str,
+        namespace: str,
+        record_ids: tuple[UUID, ...],
+        *,
+        limit: int = REFERENCE_LOOKUP_LIMIT,
+    ) -> list[MemoryRecord]:
+        require_reference_lookup(record_ids, limit)
+        wanted = set(record_ids)
+        if not wanted:
+            return []
+        matches = [
+            record
+            for record in self.records.values()
+            if record.tenant_id == tenant_id
+            and record.namespace == namespace
+            and wanted.intersection(record.references)
+        ]
+        matches.sort(
+            key=lambda item: (item.temporal.recorded_at, str(item.record_id)), reverse=True
+        )
+        return matches[:limit]
 
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str
