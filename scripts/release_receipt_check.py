@@ -166,6 +166,33 @@ def decide_tag(
     return "reuse", []
 
 
+def tag_state(tag: str, ref: Any, tag_object: Any) -> tuple[str | None, str | None, list[str]]:
+    """(object type, peeled commit, failures) from the ``gh api`` documents.
+
+    ``ref`` is ``GET git/ref/tags/<tag>`` (None when absent); ``tag_object`` is
+    ``GET git/tags/<sha>`` for an annotated tag.
+    """
+
+    if ref is None:
+        return None, None, []
+    if not isinstance(ref, dict) or not isinstance(ref.get("object"), dict):
+        return None, None, ["the tag ref document is malformed"]
+    if ref.get("ref") != f"refs/tags/{tag}":
+        return None, None, [f"the tag ref document names {ref.get('ref')!r}, not refs/tags/{tag}"]
+    ref_type = ref["object"].get("type")
+    if ref_type != "tag":
+        return str(ref_type), None, []
+    if not isinstance(tag_object, dict) or not isinstance(tag_object.get("object"), dict):
+        return "tag", None, ["the annotated tag object was not read"]
+    if tag_object.get("sha") != ref["object"].get("sha"):
+        return "tag", None, ["the tag object read is not the one the ref points at"]
+    if tag_object.get("tag") != tag:
+        return "tag", None, [f"the tag object is named {tag_object.get('tag')!r}, not {tag!r}"]
+    if tag_object["object"].get("type") != "commit":
+        return "tag", None, ["the annotated tag does not point at a commit"]
+    return "tag", tag_object["object"].get("sha"), []
+
+
 def decide_pypi(
     rows: dict[str, str], document: dict[str, Any] | None
 ) -> tuple[str | None, list[str]]:
@@ -236,7 +263,11 @@ def plan(args: argparse.Namespace, rows: dict[str, str]) -> tuple[dict[str, str]
 
     tag = f"v{args.version}"
     failures = check_receipt(rows, args.version, args.admitted_commit)
-    tag_action, tag_failures = decide_tag(args.tag_type, args.tag_peeled, args.admitted_commit)
+    ref_doc, ref_read = _load_json(args.tag_ref_json)
+    object_doc, object_read = _load_json(args.tag_object_json)
+    ref_type, peeled, tag_read = tag_state(tag, ref_doc, object_doc)
+    tag_action, tag_failures = decide_tag(ref_type, peeled, args.admitted_commit)
+    tag_failures = ref_read + object_read + tag_read + tag_failures
     pypi_doc, pypi_read = _load_json(args.pypi_json)
     release_doc, release_read = _load_json(args.release_json)
     failures += tag_failures + pypi_read + release_read
@@ -281,8 +312,12 @@ def main(argv: list[str] | None = None) -> int:
     pypi.add_argument("--pypi-json", type=Path, required=True)
     planner = sub.add_parser("plan", help="decide each idempotent release step")
     planner.add_argument("--admitted-commit", required=True)
-    planner.add_argument("--tag-type", help="object type of refs/tags/v<version>; omit if absent")
-    planner.add_argument("--tag-peeled", help="commit the annotated tag peels to")
+    planner.add_argument(
+        "--tag-ref-json", type=Path, help="gh api git/ref/tags/v<version>; omit if absent"
+    )
+    planner.add_argument(
+        "--tag-object-json", type=Path, help="gh api git/tags/<sha> for an annotated tag"
+    )
     planner.add_argument("--pypi-json", type=Path, help="PyPI version document; omit if absent")
     planner.add_argument("--release-json", type=Path, help="GitHub Release; omit if absent")
     planner.add_argument("--release-assets", type=Path, help="downloaded assets of that Release")

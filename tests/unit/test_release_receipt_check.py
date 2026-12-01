@@ -374,12 +374,63 @@ def test_the_build_epoch_comes_from_the_receipt_or_the_default() -> None:
     assert CHECK.build_epoch({}) == "1784592000"
 
 
+def _tag_docs(kind: str, peeled: str, name: str = TAG) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The two ``gh api`` documents for refs/tags/<name> as GitHub returns them."""
+
+    object_sha = "e" * 40 if kind == "tag" else peeled
+    ref = {"ref": f"refs/tags/{name}", "object": {"type": kind, "sha": object_sha}}
+    tag_object = {"sha": object_sha, "tag": name, "object": {"type": "commit", "sha": peeled}}
+    return ref, tag_object
+
+
+@pytest.mark.parametrize(
+    ("ref", "tag_object", "expected", "reason"),
+    [
+        (None, None, (None, None), None),
+        (*_tag_docs("tag", COMMIT), ("tag", COMMIT), None),
+        (*_tag_docs("commit", COMMIT), ("commit", None), None),
+        (_tag_docs("tag", COMMIT)[0], None, ("tag", None), "was not read"),
+        (*_tag_docs("tag", COMMIT, name="v9.9.9"), (None, None), "names 'refs/tags/v9.9.9'"),
+        (
+            _tag_docs("tag", COMMIT)[0],
+            {"sha": "1" * 40, "tag": TAG, "object": {}},
+            ("tag", None),
+            "not the one",
+        ),
+        ({"ref": f"refs/tags/{TAG}"}, None, (None, None), "malformed"),
+    ],
+    ids=[
+        "absent",
+        "annotated",
+        "lightweight",
+        "object-unread",
+        "other-name",
+        "other-object",
+        "malformed",
+    ],
+)
+def test_the_tag_state_is_read_from_the_gh_api_documents(
+    ref: Any, tag_object: Any, expected: tuple[Any, Any], reason: str | None
+) -> None:
+    kind, peeled, failures = CHECK.tag_state(TAG, ref, tag_object)
+    assert (kind, peeled) == expected
+    assert (reason is None) == (failures == [])
+    if reason:
+        assert reason in failures[0]
+
+
 def _plan_argv(root: Path, tmp_path: Path, **state: Any) -> list[str]:
     argv = ["plan", "--receipt-root", str(root), "--version", VERSION]
     argv += ["--admitted-commit", COMMIT, "--github-output", str(tmp_path / "out")]
     if state.get("tag"):
-        argv += ["--tag-type", state["tag"][0], "--tag-peeled", state["tag"][1]]
-    for key, flag in (("pypi", "--pypi-json"), ("release", "--release-json")):
+        kind, peeled = state["tag"]
+        state["ref"], state["object"] = _tag_docs(kind, peeled)
+    for key, flag in (
+        ("ref", "--tag-ref-json"),
+        ("object", "--tag-object-json"),
+        ("pypi", "--pypi-json"),
+        ("release", "--release-json"),
+    ):
         if key in state:
             path = tmp_path / f"{key}.json"
             path.write_text(json.dumps(state[key]), encoding="utf-8")

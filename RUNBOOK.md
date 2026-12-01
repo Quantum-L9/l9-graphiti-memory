@@ -1216,28 +1216,31 @@ from that commit, the digests are not admissible.
 
 ## Package release (automated, `release.yml`)
 
-The receipt decides the release, and a person approves it once. Nobody runs git, `gh release` or a PyPI upload by hand. There is no deploy step: the C1 deploy is separate (`release-dispatch.yml`).
+The receipt decides the release. The only human action is the existing `release` environment approval on **Publish** (`publish.yml`), which stays the only PyPI publisher. Nobody runs git, `gh release` or a PyPI upload by hand. There is no deploy step: the C1 deploy is separate (`release-dispatch.yml`).
 
 1. **Admit.** The operator merges `docs/receipts/l9-memory-release-<version>.md` to `main` (ADR-094).
-2. **Start.** Dispatch **Release** on `main`, with `version` = `<version>` and `admitted_commit` = the receipt's `Admitted source`.
-3. **Approve.** Approve the `release` environment once. A run that uploads to PyPI asks on the `publish.yml` job. A run with nothing to upload asks on `approve`.
+2. **Dispatch.** Run **Release** on `main` with `version` = `<version>` and `admitted_commit` = the receipt's `Admitted source`.
+   - **3.2.0 and later:** the run creates the tag and dispatches Publish on it. Approve `release` on that Publish run, once. The Release follows when Publish succeeds.
+   - **3.1.0 backfill:** the tag exists and PyPI already holds the receipt's digests. The run creates only the Release, with no approval.
 
-`plan` observes the tag, PyPI and the Release. `scripts/release_receipt_check.py plan` then decides each step, or refuses the whole run before anything is written:
+`scripts/release_receipt_check.py plan` decides each step from the observed state, or refuses the whole run before anything is written:
 
 | Step | Observed | Decision |
 |---|---|---|
-| tag `v<version>` | absent | `create`: annotated, at `admitted_commit` (`tag` job, `contents: write`) |
-| | annotated, peels to `admitted_commit` | `reuse`; it is never moved or re-created |
+| tag `v<version>` | absent | `create`: annotated, at `admitted_commit`, through REST |
+| | annotated, peels to `admitted_commit` | `reuse`: never moved or re-created |
 | | lightweight, or peels elsewhere | refuse |
-| PyPI `<version>` | absent | `publish`: `publish.yml` via `workflow_call` (rebuild, validation, receipt-digest gate, `release` approval) |
+| PyPI `<version>` | absent | `publish`: dispatch `publish.yml` on the tag (one `release` approval) |
 | | wheel and sdist digests equal to the receipt | `skip` |
 | | anything else | refuse |
-| GitHub Release | absent | `create`: rebuild at `admitted_commit` with the receipt's `SOURCE_DATE_EPOCH`; require bytes equal to the receipt; attach wheel, sdist and `SHA256SUMS` (`github-release` job, `contents: write`) |
-| | bound to the tag, assets equal to the receipt | `verify`; it is never changed |
+| GitHub Release | absent | `create`: rebuild at `admitted_commit` with the receipt's `SOURCE_DATE_EPOCH`; require bytes equal to the receipt and to PyPI; attach wheel, sdist and `SHA256SUMS` |
+| | bound to the tag, assets equal to the receipt | `verify`: never changed |
 | | anything else | refuse |
 
-The plan also refuses when PyPI or a Release already holds the version but the tag is absent. `verify` then checks every outcome against the receipt: the tag peels to `admitted_commit`, PyPI's JSON digests match, and the Release assets match. A re-run with the same inputs is always safe, and a finished release re-runs as verification only.
+The plan also refuses when PyPI or a Release holds the version but the tag is absent. The receipt must admit `<version>` at `admitted_commit`, and that commit must be an ancestor of `main`. The final `verify` job requires that a fresh plan would change nothing. Every step is idempotent, so a fresh dispatch with the same inputs is always safe: it reuses the tag, skips PyPI and verifies the Release.
 
-**Backfill.** For a version already on PyPI and tagged, such as `3.1.0`, the plan is `reuse`, `skip`, `create`. It takes one approval and creates only the Release.
-
-**One-time PyPI setup for uploads.** PyPI matches a trusted publisher on the calling workflow: "Reusable workflows cannot currently be used as the workflow in a Trusted Publisher" ([PyPI](https://docs.pypi.org/trusted-publishers/troubleshooting/)). Before the first run that uploads, the `l9-graphite-memory` PyPI project needs a trusted publisher for repository `Quantum-L9/l9-graphiti-memory`, workflow `release.yml`, environment `release`. A backfill does not upload, so it does not need this.
+| Job | Permissions |
+|---|---|
+| `tag` | `contents: write` (tag), `actions: write` (dispatch Publish) |
+| `github-release` | `contents: write`, `actions: read` (wait for Publish) |
+| `verify` | `contents: read` |

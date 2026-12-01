@@ -8,43 +8,45 @@
 #   version: 3.2.0
 #   updated: 2026-12-01
 
-# Package release, from an admitted commit to a verified GitHub Release.
+# Package release from an admitted commit to a verified GitHub Release.
 #
-# The operator merges the admission receipt
-# docs/receipts/l9-memory-release-<version>.md (ADR-094). That merge is the
-# release decision. This workflow is started on the default branch with the
-# version and the receipt's admitted commit. Its one human gate is the
-# `release` environment, approved once per run. There is no deploy step (D29):
-# it never calls release-dispatch.yml or anything C1-facing.
+# Admission is the receipt docs/receipts/l9-memory-release-<version>.md on the
+# default branch (ADR-094), merged by the operator. This workflow is dispatched
+# on the default branch with the version and the receipt's admitted commit.
+# The one human action is the existing `release` environment approval on
+# publish.yml, which stays the only PyPI publisher: its trusted publisher and
+# its environment are unchanged. A run with nothing to upload (the 3.1.0
+# backfill) needs no approval. There is no deploy step (D29).
 #
-# Every step is idempotent. `plan` observes the tag, PyPI and the Release, and
-# scripts/release_receipt_check.py decides each step or refuses the run:
+#   tag ---------> github-release ---------> verify
+#   contents:w     contents:w                contents:read
+#   actions:w      actions:read
 #
-#   plan -+- tag             tag_action=create: annotated v<version> at the commit
-#         +- publish         pypi_action=publish: publish.yml (workflow_call); its
-#         |                  `release` environment is the run's one approval
-#         +- approve         pypi_action=skip and release_action=create: the one
-#         |                  `release` approval when nothing is uploaded (backfill)
-#         +- github-release  release_action=create: rebuild at the admitted commit,
-#         |                  require receipt-equal bytes, create the Release
-#         +- verify          always: tag, PyPI and Release equal the receipt
+# - tag: refuses unless the receipt admits <version> at admitted_commit and
+#   admitted_commit is an ancestor of the default branch. It then observes the
+#   tag, PyPI and the Release, and scripts/release_receipt_check.py `plan`
+#   decides every step or refuses. tag=create makes the annotated tag over REST;
+#   reuse leaves it untouched; it is never moved or forced. pypi=publish
+#   dispatches publish.yml on the tag; skip means PyPI already holds the
+#   receipt's digests. Different digests refuse the run.
+# - github-release: waits for the dispatched publish.yml run, if any, and
+#   requires its success. It requires PyPI's digests to equal the receipt's.
+#   release=create rebuilds at admitted_commit with the receipt's
+#   SOURCE_DATE_EPOCH, requires bytes equal to the receipt (so equal to PyPI),
+#   and creates the Release with the wheel, sdist and SHA256SUMS.
+#   release=verify changes nothing.
+# - verify: the tag peels to admitted_commit; PyPI and the Release equal the
+#   receipt.
 #
-# - A tag that exists and peels to the admitted commit is reused, never moved.
-#   Any other existing tag refuses the run.
-# - PyPI already holding the admitted digests skips publication. PyPI holding
-#   other digests refuses the run.
-# - A Release that exists is verified and never changed.
+# GitHub documents that events triggered by GITHUB_TOKEN create no new workflow
+# run, "with the following exceptions": workflow_dispatch and repository_dispatch
+# (docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/
+# trigger-a-workflow, "Triggering a workflow from a workflow"). The dispatch
+# below therefore starts publish.yml, as release-dispatch.yml relies on for
+# release-container.yml. The docs read do not confirm that `workflow_run` fires
+# for such a run, so the release job polls the dispatched run instead.
 #
-# Permissions: contents: write only on `tag` and `github-release`. publish.yml
-# gets contents: read and id-token: write. Everything else is read-only.
 # Inputs reach the shell through env, never through inline expressions.
-#
-# Docs: a tag created with GITHUB_TOKEN starts no push-triggered run (GitHub,
-# "Triggering a workflow"), so publish.yml is called. In a called workflow the
-# `github` context is the caller's, and the caller job's permissions are the
-# ceiling (GitHub, "Reusing workflow configurations"). PyPI matches a trusted
-# publisher on the calling workflow: "Reusable workflows cannot currently be
-# used as the workflow in a Trusted Publisher" (docs.pypi.org/trusted-publishers).
 name: Release
 
 on:
@@ -73,17 +75,18 @@ env:
   PACKAGE: l9-graphite-memory
 
 jobs:
-  plan:
-    name: Decide each step from the receipt and the observed state
+  tag:
+    name: Admit, tag, and dispatch publish.yml when PyPI lacks the version
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
+      actions: write
     outputs:
-      tag_action: ${{ steps.plan.outputs.tag_action }}
       pypi_action: ${{ steps.plan.outputs.pypi_action }}
       release_action: ${{ steps.plan.outputs.release_action }}
       epoch: ${{ steps.plan.outputs.epoch }}
+      publish_run: ${{ steps.dispatch.outputs.run_id }}
     env:
       GH_TOKEN: ${{ github.token }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -96,7 +99,7 @@ jobs:
             exit 1
           fi
       # The receipt and the checker come from the protected default branch.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -105,7 +108,7 @@ jobs:
           set -euo pipefail
           python3 scripts/release_receipt_check.py receipt \
             --receipt-root . --version "$VERSION" --admitted-commit "$ADMITTED_COMMIT"
-      - name: Require the admitted commit to be on the default branch
+      - name: Refuse unless the admitted commit is an ancestor of the default branch
         run: |
           set -euo pipefail
           status="$(gh api "repos/$GH_REPO/compare/$ADMITTED_COMMIT...$DEFAULT_BRANCH" --jq '.status')"
@@ -118,13 +121,12 @@ jobs:
         run: |
           set -euo pipefail
           args=()
-          if ref="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" 2>/dev/null)"; then
-            type="$(jq -r '.object.type' <<<"$ref")"
-            peeled=""
-            if [[ "$type" == tag ]]; then
-              peeled="$(gh api "repos/$GH_REPO/git/tags/$(jq -r '.object.sha' <<<"$ref")" --jq '.object.sha')"
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" > tag-ref.json 2>/dev/null; then
+            args+=(--tag-ref-json tag-ref.json)
+            if [[ "$(jq -r '.object.type' tag-ref.json)" == tag ]]; then
+              gh api "repos/$GH_REPO/git/tags/$(jq -r '.object.sha' tag-ref.json)" > tag-object.json
+              args+=(--tag-object-json tag-object.json)
             fi
-            args+=(--tag-type "$type" --tag-peeled "$peeled")
           fi
           code="$(curl -sS -o pypi.json -w '%{http_code}' --retry 5 --retry-all-errors \
             "https://pypi.org/pypi/$PACKAGE/$VERSION/json")"
@@ -140,19 +142,8 @@ jobs:
           python3 scripts/release_receipt_check.py plan \
             --receipt-root . --version "$VERSION" --admitted-commit "$ADMITTED_COMMIT" \
             --github-output "$GITHUB_OUTPUT" "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  tag:
-    name: Create the annotated tag at the admitted commit
-    needs: plan
-    if: needs.plan.outputs.tag_action == 'create'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Create v<version> at the admitted commit (never forced)
+      - name: Create the annotated tag (tag_action=create; never forced)
+        if: steps.plan.outputs.tag_action == 'create'
         run: |
           set -euo pipefail
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
@@ -164,83 +155,94 @@ jobs:
             -f object="$ADMITTED_COMMIT" -f type=commit --jq '.sha')"
           gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" >/dev/null
           echo "created refs/tags/$TAG -> tag object $object -> $ADMITTED_COMMIT"
-
-  publish:
-    name: Publish to PyPI through publish.yml
-    needs: [plan, tag]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      needs.plan.outputs.pypi_action == 'publish' &&
-      (needs.tag.result == 'success' || needs.tag.result == 'skipped')
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/publish.yml
-    with:
-      release_tag: v${{ inputs.version }}
-    secrets: inherit
-
-  approve:
-    name: Approve the release (nothing to upload)
-    needs: plan
-    if: needs.plan.outputs.pypi_action == 'skip' && needs.plan.outputs.release_action == 'create'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: release
-    permissions: {}
-    steps:
-      - name: Record the approval
-        run: echo "release approved for $TAG at $ADMITTED_COMMIT"
+      - name: Dispatch publish.yml on the tag (pypi_action=publish)
+        id: dispatch
+        if: steps.plan.outputs.pypi_action == 'publish'
+        run: |
+          set -euo pipefail
+          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run publish.yml --ref "$TAG" -f release_tag="$TAG"
+          run_id=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            run_id="$(gh api "repos/$GH_REPO/actions/workflows/publish.yml/runs?event=workflow_dispatch&branch=$TAG&per_page=20" \
+              --jq "[.workflow_runs[] | select(.created_at >= \"$since\")] | sort_by(.created_at) | last | .id // empty")"
+            [[ -n "$run_id" ]] && break
+          done
+          if [[ -z "$run_id" ]]; then
+            echo "no publish.yml run appeared for $TAG" >&2
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "publish.yml: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id (approve \`release\`)" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
   github-release:
-    name: Create the GitHub Release from receipt-equal rebuilt bytes
-    needs: [plan, tag, publish, approve]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      needs.plan.outputs.release_action == 'create' &&
-      (needs.tag.result == 'success' || needs.tag.result == 'skipped') &&
-      (needs.publish.result == 'success' || needs.approve.result == 'success')
+    name: Create the GitHub Release from receipt-equal bytes
+    needs: tag
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Waits for the person approving `release` on the dispatched publish run.
+    timeout-minutes: 360
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}
+      PUBLISH_RUN: ${{ needs.tag.outputs.publish_run }}
+      RELEASE_ACTION: ${{ needs.tag.outputs.release_action }}
+      SOURCE_DATE_EPOCH: ${{ needs.tag.outputs.epoch }}
     steps:
+      - name: Wait for the dispatched publish.yml run and require success
+        if: needs.tag.outputs.pypi_action == 'publish'
+        run: |
+          set -euo pipefail
+          [[ -n "$PUBLISH_RUN" ]] || { echo "no publish run id" >&2; exit 1; }
+          gh run watch "$PUBLISH_RUN" --exit-status --interval 30
+      - name: Check out the receipt and checker (default branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: main
+          persist-credentials: false
+      - name: Require PyPI's digests to equal the receipt's
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 10 --retry-delay 30 --retry-all-errors \
+            "https://pypi.org/pypi/$PACKAGE/$VERSION/json" -o pypi.json
+          python3 main/scripts/release_receipt_check.py pypi \
+            --receipt-root main --version "$VERSION" --pypi-json pypi.json
       - name: Check out the admitted commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        if: env.RELEASE_ACTION == 'create'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.admitted_commit }}
           path: source
           fetch-depth: 0
           persist-credentials: false
-      - name: Check out the receipt and checker (default branch)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          path: main
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - if: env.RELEASE_ACTION == 'create'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.13"
       - name: Rebuild the wheel and sdist with the repository's one build recipe
+        if: env.RELEASE_ACTION == 'create'
         working-directory: source
         run: |
           set -euo pipefail
           uv sync --frozen --no-install-project --no-build --extra dev
           PYTHON=.venv/bin/python bash scripts/build_release_artifacts.sh "$GITHUB_WORKSPACE/dist"
-      - name: Require bytes equal to the receipt, then write SHA256SUMS
+      - name: Require bytes equal to the receipt (and so to PyPI), then write SHA256SUMS
+        if: env.RELEASE_ACTION == 'create'
         run: |
           set -euo pipefail
           python3 main/scripts/release_receipt_check.py assets \
             --receipt-root main --version "$VERSION" --dir dist --write-sums
           (cd dist && sha256sum --check --strict SHA256SUMS)
-      - name: Create the Release on the existing tag
+      - name: Create the Release on the tag
+        if: env.RELEASE_ACTION == 'create'
         run: |
           set -euo pipefail
           if gh api "repos/$GH_REPO/releases/tags/$TAG" >/dev/null 2>&1; then
-            echo "a Release for $TAG appeared after the plan; verify checks it"
+            echo "a Release for $TAG appeared after the plan; verify checks it and nothing changes"
             exit 0
           fi
           object="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')"
@@ -252,7 +254,7 @@ jobs:
             echo "- Admission receipt: $GITHUB_SERVER_URL/$GH_REPO/blob/main/docs/receipts/l9-memory-release-$VERSION.md"
             echo "- PyPI: https://pypi.org/project/$PACKAGE/$VERSION/"
             echo
-            echo "SHA256 (rebuilt at the admitted commit, equal to the receipt):"
+            echo "SHA256 (rebuilt at the admitted commit; equal to the receipt and to PyPI):"
             echo
             echo '```'
             cat dist/SHA256SUMS
@@ -263,10 +265,7 @@ jobs:
 
   verify:
     name: Verify the tag, PyPI and the Release against the receipt
-    needs: [plan, tag, publish, approve, github-release]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      !contains(needs.*.result, 'failure')
+    needs: github-release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -274,32 +273,26 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: The tag is annotated and peels to the admitted commit
+      - name: Every step's state equals the receipt
         run: |
           set -euo pipefail
-          ref="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG")"
-          [[ "$(jq -r '.object.type' <<<"$ref")" == tag ]] || { echo "$TAG is not annotated" >&2; exit 1; }
-          target="$(gh api "repos/$GH_REPO/git/tags/$(jq -r '.object.sha' <<<"$ref")" --jq '.object.sha')"
-          [[ "$target" == "$ADMITTED_COMMIT" ]] || { echo "$TAG peels to $target, not $ADMITTED_COMMIT" >&2; exit 1; }
-          echo "PASS: $TAG peels to $ADMITTED_COMMIT"
-      - name: PyPI's digests are the admitted digests
-        run: |
-          set -euo pipefail
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" > tag-ref.json
+          gh api "repos/$GH_REPO/git/tags/$(jq -r '.object.sha' tag-ref.json)" > tag-object.json
           curl -fsSL --retry 10 --retry-delay 30 --retry-all-errors \
             "https://pypi.org/pypi/$PACKAGE/$VERSION/json" -o pypi.json
-          python3 scripts/release_receipt_check.py pypi \
-            --receipt-root . --version "$VERSION" --pypi-json pypi.json
-      - name: The Release is bound to the tag and carries exactly the admitted assets
-        run: |
-          set -euo pipefail
           gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
           gh release download "$TAG" --dir release-assets
           python3 scripts/release_receipt_check.py plan \
             --receipt-root . --version "$VERSION" --admitted-commit "$ADMITTED_COMMIT" \
-            --tag-type tag --tag-peeled "$ADMITTED_COMMIT" --pypi-json pypi.json \
-            --release-json release.json --release-assets release-assets \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+            --tag-ref-json tag-ref.json --tag-object-json tag-object.json \
+            --pypi-json pypi.json --release-json release.json --release-assets release-assets \
+            --github-output verified.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          # A finished release plans to change nothing.
+          grep -qx 'tag_action=reuse' verified.txt
+          grep -qx 'pypi_action=skip' verified.txt
+          grep -qx 'release_action=verify' verified.txt
+          echo "PASS: $TAG, PyPI and the Release equal the receipt" | tee -a "$GITHUB_STEP_SUMMARY"
