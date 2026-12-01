@@ -26,7 +26,7 @@ from l9_graphite_memory.contracts import MemoryClass, MemoryPrincipal
 from l9_graphite_memory.errors import AuthenticationError, AuthorizationError
 from l9_graphite_memory.mcp_tools import (
     ALIASES,
-    HOOK_SURFACE_RELAYED_WARNING,
+    SURFACE_CLAIM_WARNING,
     MCPToolApplication,
     tool_definitions,
 )
@@ -476,66 +476,75 @@ def test_every_door_has_a_cap_and_an_unknown_door_fails_closed(auth_method, cap)
     assert door_trust_cap(principal) == cap
 
 
-@pytest.mark.parametrize(
-    "tag",
-    [
-        "surface:cursor-ide",
-        "actor:cursor",
-        "ACTOR:cursor",
-        "relayed-hook-surface:cursor",
-    ],
-)
-def test_a_signed_agent_cannot_supply_a_server_reserved_tag(
-    monkeypatch, memory_service, tag
-) -> None:
-    principal = _signed_agent_principal(monkeypatch)
-    with pytest.raises(AuthorizationError, match="the server stamps it"):
-        MCPToolApplication(memory_service).call(
-            principal,
-            "memory.write_agent",
-            {"namespace": "repo-a", "content": "forged", "tags": [tag]},
-        )
-
-
-def test_the_operator_door_cannot_supply_a_server_reserved_tag(memory_service, principal) -> None:
-    with pytest.raises(AuthorizationError, match="the server stamps it"):
-        MCPToolApplication(memory_service).call(
-            principal,
-            "memory.ingest",
-            {"namespace": "repo-a", "content": "forged", "tags": ["surface:x"]},
-        )
-
-
 # ---------------------------------------------------------------------------
-# A caller hook-surface: tag from a non-hook door is relayed (decision D23)
+# Caller surface tags on doors with no server surface (decision D23)
 # ---------------------------------------------------------------------------
 
-_GOVERNANCE_RELAY_TAGS = ["decision", "carrier:hosted", "hook-surface:claude-code-web"]
 
-
-def _relayed_write(service, principal, tool: str = "memory.write_agent"):
+def _tagged_write(service, principal, tags, tool: str = "memory.write_agent"):
     receipt = MCPToolApplication(service).call(
-        principal,
-        tool,
-        {"namespace": "repo-a", "content": "relayed hook record", "tags": _GOVERNANCE_RELAY_TAGS},
+        principal, tool, {"namespace": "repo-a", "content": "tag probe", "tags": tags}
     )
     record = service.store.get_record(receipt.record_id)
     assert record is not None
     return receipt, record
 
 
-def _assert_relayed(receipt, record) -> None:
-    assert "relayed-hook-surface:claude-code-web" in record.tags
-    assert not any(tag.startswith("hook-surface:") for tag in record.tags)
-    assert {"decision", "carrier:hosted"} <= set(record.tags)
-    assert any(warning.startswith(HOOK_SURFACE_RELAYED_WARNING) for warning in receipt.warnings)
+def _claimed(receipt) -> list[str]:
+    return [warning for warning in receipt.warnings if warning.startswith(SURFACE_CLAIM_WARNING)]
 
 
-def test_a_signed_agent_hook_surface_tag_is_relayed_with_a_warning(
+@pytest.mark.parametrize("prefix", ["surface:", "hook-surface:"])
+def test_a_signed_agent_surface_claim_is_stored_as_claimed(
+    monkeypatch, memory_service, prefix
+) -> None:
+    receipt, record = _tagged_write(
+        memory_service, _signed_agent_principal(monkeypatch), [f"{prefix}cursor-ide"]
+    )
+    assert f"claimed-{prefix}cursor-ide" in record.tags
+    assert not any(tag.startswith(("surface:", "hook-surface:")) for tag in record.tags)
+    assert len(_claimed(receipt)) == 1
+
+
+@pytest.mark.parametrize("prefix", ["surface:", "hook-surface:"])
+def test_an_operator_surface_claim_is_stored_as_claimed(memory_service, principal, prefix) -> None:
+    receipt, record = _tagged_write(
+        memory_service, principal, [f"{prefix}cursor-ide"], tool="memory.ingest"
+    )
+    assert f"claimed-{prefix}cursor-ide" in record.tags
+    assert len(_claimed(receipt)) == 1
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "actor:cursor",
+        "ACTOR:cursor",
+        "claimed-surface:cursor-ide",
+        "claimed-hook-surface:cursor",
+        " Claimed-Surface:x",
+    ],
+)
+def test_a_signed_agent_cannot_send_actor_or_claimed_tags(monkeypatch, memory_service, tag) -> None:
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _tagged_write(memory_service, _signed_agent_principal(monkeypatch), [tag])
+
+
+@pytest.mark.parametrize("tag", ["actor:cursor", "claimed-surface:cursor-ide"])
+def test_the_operator_cannot_send_actor_or_claimed_tags(memory_service, principal, tag) -> None:
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _tagged_write(memory_service, principal, [tag], tool="memory.ingest")
+
+
+def test_the_governance_agent_write_shape_passes_on_the_signed_agent_door(
     monkeypatch, memory_service
 ) -> None:
-    _assert_relayed(*_relayed_write(memory_service, _signed_agent_principal(monkeypatch)))
+    """Cursor-Governance agent_write tags: agent:<id>, surface:<id>, <topic>."""
 
-
-def test_an_operator_hook_surface_tag_is_relayed_with_a_warning(memory_service, principal) -> None:
-    _assert_relayed(*_relayed_write(memory_service, principal, tool="memory.ingest"))
+    receipt, record = _tagged_write(
+        memory_service,
+        _signed_agent_principal(monkeypatch),
+        ["agent:cursor", "surface:cursor-ide", "decision"],
+    )
+    assert {"agent:cursor", "decision", "claimed-surface:cursor-ide"} <= set(record.tags)
+    assert len(_claimed(receipt)) == 1

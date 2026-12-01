@@ -696,72 +696,83 @@ def _hook_provenance_evidence(principal: MemoryPrincipal) -> EvidenceRef | None:
     )
 
 
-#: Tag prefixes only the server writes (ADR-044 amendment 2026-12-01). The
-#: surface and the actor are server-derived coordinates, so a caller on any
-#: door that names one in a tag is refused, never silently stripped.
+#: Tag prefixes only the server stamps (ADR-044 amendment 2026-12-01). The
+#: surface is a server-derived coordinate: a caller tag that equals this
+#: principal's own server stamp is that stamp; any other caller value is kept
+#: as a ``claimed-`` tag with a receipt warning (decision D23), so it can never
+#: equal or impersonate a server stamp.
 SURFACE_TAG_PREFIX = "surface:"
-#: A caller ``hook-surface:<s>`` tag from a non-hook door is rewritten to this
-#: prefix (decision D23): the Cursor-Governance relay stamps its carrier tag
-#: client-side, and the rewrite keeps it from impersonating a server stamp.
-RELAYED_HOOK_SURFACE_PREFIX = "relayed-hook-surface:"
-SERVER_RESERVED_TAG_PREFIXES: tuple[str, ...] = (
+SERVER_STAMPED_TAG_PREFIXES: tuple[str, ...] = (
     SURFACE_TAG_PREFIX,
-    "actor:",
-    RELAYED_HOOK_SURFACE_PREFIX,
+    HOOK_SURFACE_PROVENANCE_PREFIX,
 )
-#: Receipt warning prefix for a caller ``hook-surface:`` tag that was rewritten.
-HOOK_SURFACE_RELAYED_WARNING = "hook_surface_tag_relayed"
+#: Prefix a caller surface or hook-surface claim is rewritten under.
+CLAIMED_TAG_PREFIX = "claimed-"
+#: Caller tags refused on every door: the actor is server-derived, and the
+#: ``claimed-`` forms are written only by the server.
+CALLER_REFUSED_TAG_PREFIXES: tuple[str, ...] = (
+    "actor:",
+    *(f"{CLAIMED_TAG_PREFIX}{prefix}" for prefix in SERVER_STAMPED_TAG_PREFIXES),
+)
+#: Receipt warning prefix for a caller surface claim stored as ``claimed-``.
+SURFACE_CLAIM_WARNING = "surface_tag_claimed"
+
+
+def _server_surface_stamps(principal: MemoryPrincipal) -> tuple[str, ...]:
+    """The surface tags the server stamps for this principal on this door."""
+
+    envelope = principal.hook_envelope
+    if principal.principal_type == HOOK_PRINCIPAL_TYPE and envelope is not None:
+        return (envelope.provenance,)
+    if principal.auth_method == OAUTH_AUTH_METHOD and principal.surface_ref:
+        return (f"{SURFACE_TAG_PREFIX}{principal.surface_ref}",)
+    return ()
 
 
 def _write_tags(
     principal: MemoryPrincipal, args: dict[str, Any]
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Caller tags plus the server-stamped surface tag, and receipt warnings.
+    """Caller tags plus the server's surface stamp, and receipt warnings.
 
     The server stamps ``hook-surface:<surface>`` from a hook envelope and
     ``surface:<surface_ref>`` from an OAuth actor binding when one was bound.
-    A caller ``surface:``, ``actor:`` or ``relayed-hook-surface:`` tag is
-    refused on every door. A caller ``hook-surface:`` tag is accepted from a
-    hook only when it equals the envelope stamp (and is then that stamp); from
-    any other door it is rewritten to ``relayed-hook-surface:<s>`` with a
-    warning, so it can never equal a server stamp (decision D23).
+    On every door a caller ``surface:`` or ``hook-surface:`` tag equal to that
+    stamp is dropped as its duplicate; any other value, including one on a door
+    with no server surface, is stored as ``claimed-<prefix><value>`` with a
+    warning. A caller ``actor:``, ``claimed-surface:`` or
+    ``claimed-hook-surface:`` tag is refused. ``agent:`` is not reserved.
     """
 
-    envelope = principal.hook_envelope if principal.principal_type == HOOK_PRINCIPAL_TYPE else None
+    stamps = _server_surface_stamps(principal)
     tags: list[str] = []
     warnings: list[str] = []
     for value in args.get("tags", []):
         tag = str(value)
-        folded = tag.strip().lower()
-        reserved = next(
-            (prefix for prefix in SERVER_RESERVED_TAG_PREFIXES if folded.startswith(prefix)),
+        stripped = tag.strip()
+        folded = stripped.lower()
+        refused = next(
+            (prefix for prefix in CALLER_REFUSED_TAG_PREFIXES if folded.startswith(prefix)),
             None,
         )
-        if reserved is not None:
-            raise AuthorizationError(
-                f"tags cannot set {reserved}* provenance; the server stamps it"
-            )
-        if not folded.startswith(HOOK_SURFACE_PROVENANCE_PREFIX):
+        if refused is not None:
+            raise AuthorizationError(f"tags cannot set {refused}*; the server stamps it")
+        stamped = next(
+            (prefix for prefix in SERVER_STAMPED_TAG_PREFIXES if folded.startswith(prefix)),
+            None,
+        )
+        if stamped is None:
             tags.append(tag)
             continue
-        if envelope is not None:
-            if tag.strip() != envelope.provenance:
-                raise AuthorizationError(
-                    f"tags cannot set {HOOK_SURFACE_PROVENANCE_PREFIX}* provenance other than "
-                    "this hook's own; the server stamps it"
-                )
-            continue  # a duplicate of the server stamp added below
-        surface = tag.strip()[len(HOOK_SURFACE_PROVENANCE_PREFIX) :]
-        relayed = f"{RELAYED_HOOK_SURFACE_PREFIX}{surface}"
-        tags.append(relayed)
+        canonical = f"{stamped}{stripped[len(stamped) :]}"
+        if canonical in stamps:
+            continue  # the server stamp below is this tag
+        claimed = f"{CLAIMED_TAG_PREFIX}{canonical}"
+        tags.append(claimed)
         warnings.append(
-            f"{HOOK_SURFACE_RELAYED_WARNING}: caller tag {tag.strip()!r} stored as "
-            f"{relayed!r}; only a hook principal's server stamp is hook-surface (ADR-044)"
+            f"{SURFACE_CLAIM_WARNING}: caller tag {stripped!r} is not this principal's "
+            f"server-derived surface; stored as {claimed!r} (ADR-044)"
         )
-    if envelope is not None:
-        tags.append(envelope.provenance)
-    elif principal.auth_method == OAUTH_AUTH_METHOD and principal.surface_ref:
-        tags.append(f"{SURFACE_TAG_PREFIX}{principal.surface_ref}")
+    tags.extend(stamps)
     return tuple(dict.fromkeys(tags)), tuple(warnings)
 
 

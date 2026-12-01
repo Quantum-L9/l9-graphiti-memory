@@ -104,10 +104,9 @@ the deletion tombstone carry their principal's cap.
 **Surface stamp.** The server writes the surface as a server-reserved tag:
 `surface:<surface_ref>` from the OAuth actor binding when the operator bound
 one (unknown stays unstamped), and `hook-surface:<surface>` from a hook
-envelope, as before. A caller tag that starts with `surface:`, `actor:` or
-`relayed-hook-surface:` (case-insensitive) is refused on every MCP door; a
-caller `hook-surface:` tag follows the transition rule below. No provenance
-field is added and no schema version moves.
+envelope, as before. A caller `actor:` tag is refused on every MCP door; a
+caller `surface:` or `hook-surface:` tag follows the transition rule below. No
+provenance field is added and no schema version moves.
 
 **Why this does not collapse the separation above.** Trust still grants no
 namespace access and still does not mean truth; authority still decides what
@@ -119,24 +118,28 @@ reads trust exactly as before.
 **Rollback.** Remove the clamp; stored records keep the capped values, which
 are valid `source_trust` values under every earlier release.
 
-### Transition: caller `hook-surface:` tags (2026-12-01, decision D23)
+### Transition: caller surface tags (2026-12-01, decision D23)
 
-The pinned Cursor-Governance client stamps `hook-surface:<s>` on its own
-writes, both on the hosted carrier (`memory.ingest` as the hook principal)
-and on the relay (`memory.write_agent` through the account connector, an
-OAuth agent). Refusing every caller `hook-surface:` tag would refuse every
-hook-lane write, so until that client stops stamping:
+The pinned Cursor-Governance client stamps surface tags on its own writes:
+its agent-write builder sends `agent:<id>` and `surface:<surface_id>`, and its
+hook lane sends `hook-surface:<s>` on both the hosted carrier
+(`memory.ingest` as the hook principal) and the relay (`memory.write_agent`
+through the account connector, an OAuth agent). Refusing those tags would
+refuse every write that client makes, so until it stops sending them, on
+every MCP door:
 
-- **Hook principal:** a caller `hook-surface:<s>` tag is accepted only when
-  it equals the server's own envelope stamp, and it is then that stamp (no
-  second copy). Any other value is refused.
-- **Every other door** (OAuth agent, signed agent, operator): a caller
-  `hook-surface:<s>` tag is not refused. It is stored as
-  `relayed-hook-surface:<s>` and the receipt carries a
-  `hook_surface_tag_relayed` warning, so it can never equal or impersonate a
-  server stamp.
-- `relayed-hook-surface:` is itself reserved: a caller tag that already uses
-  it is refused.
+- A caller `surface:` or `hook-surface:` tag **equal** to the surface the
+  server stamps for that principal on that door is dropped as its duplicate;
+  the server stamp is stored once.
+- Any other caller value, including one on a door with no server-derived
+  surface (signed agent, operator, an OAuth principal with no bound surface,
+  `surface:` on the hook door, `hook-surface:` on any non-hook door), is
+  stored as `claimed-surface:<s>` / `claimed-hook-surface:<s>` and the receipt
+  carries a `surface_tag_claimed` warning. A claimed tag can never equal or
+  impersonate a server stamp.
+- A caller `claimed-surface:` or `claimed-hook-surface:` tag is refused (the
+  server alone writes them). A caller `actor:` tag is refused. `agent:` is not
+  reserved and is stored as sent.
 
-A later release turns this neutralisation into refusal once Cursor-Governance
-drops the client-side stamp.
+A later release refuses caller `surface:` and `hook-surface:` tags outright,
+once Cursor-Governance pins a release that no longer sends them.

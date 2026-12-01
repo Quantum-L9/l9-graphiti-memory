@@ -33,8 +33,8 @@ from l9_graphite_memory.errors import (
     ConfigurationError,
 )
 from l9_graphite_memory.mcp_tools import (
-    HOOK_SURFACE_RELAYED_WARNING,
     OAUTH_SUBJECT_CONSENT_EVIDENCE,
+    SURFACE_CLAIM_WARNING,
     MCPToolApplication,
     oauth_hosted_coordinates,
 )
@@ -386,35 +386,66 @@ def test_the_oauth_surface_is_stamped_from_the_binding(issuer, service) -> None:
     assert "deploy" in record.tags
 
 
+def _tagged(service, principal, tags):
+    receipt = _write(service, principal, tags=tags)
+    assert receipt.status is WriteStatus.ADMITTED
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    claims = [w for w in receipt.warnings if w.startswith(SURFACE_CLAIM_WARNING)]
+    return record, claims
+
+
+def test_an_oauth_surface_tag_equal_to_the_binding_is_its_stamp(issuer, service) -> None:
+    record, claims = _tagged(service, _principal(issuer), [f"surface:{SURFACE_REF}"])
+    assert [tag for tag in record.tags if "surface:" in tag] == [f"surface:{SURFACE_REF}"]
+    assert claims == []
+
+
+def test_an_oauth_surface_tag_other_than_the_binding_is_claimed(issuer, service) -> None:
+    record, claims = _tagged(service, _principal(issuer), ["surface:claude-code-web"])
+    assert "claimed-surface:claude-code-web" in record.tags
+    assert f"surface:{SURFACE_REF}" in record.tags
+    assert len(claims) == 1
+
+
+def test_an_oauth_hook_surface_tag_has_no_server_value_and_is_claimed(issuer, service) -> None:
+    record, claims = _tagged(service, _principal(issuer), ["hook-surface:claude-code-web"])
+    assert "claimed-hook-surface:claude-code-web" in record.tags
+    assert not any(tag.startswith("hook-surface:") for tag in record.tags)
+    assert len(claims) == 1
+
+
 @pytest.mark.parametrize(
     "tag",
-    [
-        f"surface:{SURFACE_REF}",
-        "surface:l9.surface-registry/global@1#cursor-ide",
-        "relayed-hook-surface:claude-code",
-        "actor:l9.actor-registry/global@1#cursor",
-        "  Surface:forged",
-    ],
+    ["actor:l9.actor-registry/global@1#cursor", "claimed-surface:x", "claimed-hook-surface:x"],
 )
-def test_an_oauth_caller_cannot_supply_a_server_reserved_tag(issuer, service, tag) -> None:
+def test_an_oauth_caller_cannot_send_actor_or_claimed_tags(issuer, service, tag) -> None:
     principal = _principal(issuer)
     with pytest.raises(AuthorizationError, match="the server stamps it"):
         _write(service, principal, tags=[tag])
     assert service.store.list_records(principal.tenant_id, NAMESPACE) == []
 
 
-def test_the_governance_relay_tag_shape_is_relayed_on_the_oauth_door(issuer, service) -> None:
-    """Cursor-Governance's relay: memory.write_agent through the account connector (D23)."""
+def test_an_agent_tag_is_not_reserved(issuer, service) -> None:
+    record, claims = _tagged(service, _principal(issuer), ["agent:claude-code"])
+    assert "agent:claude-code" in record.tags
+    assert claims == []
 
-    receipt = _write(
-        service,
-        _principal(issuer),
-        tags=["decision", "carrier:hosted", "hook-surface:claude-code-web"],
+
+def test_the_governance_agent_write_shape_passes_on_the_oauth_door(issuer, service) -> None:
+    record, _ = _tagged(
+        service, _principal(issuer), ["agent:claude-code", f"surface:{SURFACE_REF}", "decision"]
     )
-    assert receipt.status is WriteStatus.ADMITTED
-    record = service.store.get_record(receipt.record_id)
-    assert record is not None
-    assert "relayed-hook-surface:claude-code-web" in record.tags
-    assert f"surface:{SURFACE_REF}" in record.tags
-    assert not any(tag.startswith("hook-surface:") for tag in record.tags)
-    assert any(warning.startswith(HOOK_SURFACE_RELAYED_WARNING) for warning in receipt.warnings)
+    assert {"agent:claude-code", "decision", f"surface:{SURFACE_REF}"} <= set(record.tags)
+
+
+def test_the_governance_relay_shape_passes_on_the_oauth_door(issuer, service) -> None:
+    """The relay: memory.write_agent through the account connector (D23)."""
+
+    record, claims = _tagged(
+        service, _principal(issuer), ["decision", "carrier:hosted", "hook-surface:claude-code-web"]
+    )
+    assert {"decision", "carrier:hosted", "claimed-hook-surface:claude-code-web"} <= set(
+        record.tags
+    )
+    assert len(claims) == 1
