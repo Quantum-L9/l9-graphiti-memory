@@ -1,0 +1,6 @@
+# False positives only, as exact fingerprints. Each names a field called idempotency_key in archived
+# campaign documentation (docs/campaigns/Memory_Layers_1-3_Repair_2026-11-30), not a credential.
+47fe66c84cb65afa0aab88993042c38a03e7825f:docs/campaigns/Memory_Layers_1-3_Repair_2026-11-30/layer1/lane-briefs/LANE_ADM.md:generic-api-key:95
+47fe66c84cb65afa0aab88993042c38a03e7825f:docs/campaigns/Memory_Layers_1-3_Repair_2026-11-30/layer1/lane-briefs/LANE_CON.md:generic-api-key:97
+47fe66c84cb65afa0aab88993042c38a03e7825f:docs/campaigns/Memory_Layers_1-3_Repair_2026-11-30/layer1/lane-briefs/LANE_SVC.md:generic-api-key:98
+47fe66c84cb65afa0aab88993042c38a03e7825f:docs/campaigns/Memory_Layers_1-3_Repair_2026-11-30/layer1/repro/repro_a1.py.txt:generic-api-key:29
