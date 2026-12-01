@@ -102,11 +102,13 @@ of scope for test authors and are not changed to make a fixture pass.
    the shape, for example `"gh" + "p_" + "A" * 36` or
    `"AK" + "IA" + "Z" * 16`.
 
-**Check.** `tests/unit/test_fixture_secret_shapes.py` scans every text file
-under `tests/` for the forbidden literal shapes and for credentialed URLs and
-fails with `file:line` for each hit. It carries no allowlist; a hit is fixed in
-the fixture. The check also proves each pattern detects a runtime-built sample
-and passes the placeholder and credential-free URLs.
+**Check (follow-on).** The mechanical check is a unit test,
+`tests/unit/test_fixture_secret_shapes.py`, that scans every text file under
+`tests/` for the forbidden literal shapes and credentialed URLs and fails with
+`file:line`, with no allowlist. It lands separately: on 2026-12-01 the test tree
+still holds 16 credentialed-URL literals in 10 files (no token-shape literals),
+which are migrated to runtime construction first. Until then this amendment is
+the convention and review enforces it.
 
-**Rollback.** Revert the amendment and the check together; neither changes
-product code or scanner configuration.
+**Rollback.** Revert the amendment; it changes no product code or scanner
+configuration.

@@ -25,8 +25,7 @@ updated: 2026-12-01
 6. Include migration and rollback notes in the pull request.
 7. Test fixtures carry no secret shapes: no `user:password@` URLs, fake secrets
    use `l9-test-placeholder-<purpose>`, and a redaction test builds any real
-   token shape at runtime. See the ADR-021 amendment of 2026-12-01; the check is
-   `tests/unit/test_fixture_secret_shapes.py`. Never allowlist a scanner finding
-   to make a fixture pass.
+   token shape at runtime. See the ADR-021 amendment of 2026-12-01. Never
+   allowlist a scanner finding to make a fixture pass.
 
 Direct canonical-store writes outside approved storage internals are rejected by CI. New public modules must have a consumer, entrypoint, or explicit design status.
