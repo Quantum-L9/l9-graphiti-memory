@@ -613,12 +613,13 @@ The receipt is server-side configuration only. Neither door reads it from the
 assertion, its HMAC, or a request header. A member named like a receipt inside
 an assertion is ignored, as unknown assertion keys already are.
 
-The check runs where the assertion is verified, per request on the HTTP
-signed-agent door and per door resolution on stdio. Neither door refuses to
-start without the receipt in this change, because the startup paths
-(`server.py`, `authz/remote_agent.py`) are outside this lane. Until a startup
-check is added, a missing receipt shows up as an authentication refusal on the
-first agent request, not as a startup error.
+The check runs where the assertion is verified: per request on the HTTP
+signed-agent door, and once per door resolution on stdio. Both refuse earlier,
+at startup. `create_http_app` loads the receipt when signed-agent mode is
+configured and stops with `ConfigurationError` ("signed-agent identity cannot
+start: …"). The stdio agents door already resolves its principal when the
+process starts, so a stdio server spawned with `L9_MEMORY_AGENTS_DOOR_SECRET`
+and no valid receipt refuses before it serves.
 
 ### Trust
 
@@ -655,9 +656,12 @@ same change that moves the consumer's assertions.
 ### Tests
 
 `tests/unit/test_identity_authority_revision.py` (four-coordinate binding,
-superseded revisions, unset and malformed receipts, receipt smuggled into the
-assertion, constant removed) and `tests/unit/test_signed_assertion.py` (golden
-vector verified against a pinned test receipt).
+superseded revisions, receipt smuggled into the assertion, constant removed),
+`tests/unit/test_identity_authority_receipt.py` (unset and malformed receipts,
+signed-agent HTTP startup refusal and start), `tests/unit/test_signed_assertion.py`
+(golden vector verified against a pinned test receipt) and
+`tests/integration/remote_mcp_harness.py` (the integration server environment
+pins the receipt).
 
 ### Rollback condition
 
