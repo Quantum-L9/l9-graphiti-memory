@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -41,7 +42,9 @@ from l9_graphite_memory.remote_client import (
 )
 
 NOW = 1_800_000_000
-TOKEN = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LXBheWxvYWQ.c2lnbmF0dXJl"
+# A fresh random value per run: no credential literal lives in the source, and
+# every "never appears" assertion checks a value nothing else could contain.
+TOKEN = secrets.token_urlsafe(32)
 URL = "https://memory.example"
 AGENT_ENV = {
     AGENT_ASSERTION_ENV: f"cursor.{NOW + 600}.{'ab' * 16}.{'cd' * 32}",
