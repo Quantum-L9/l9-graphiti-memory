@@ -1511,7 +1511,7 @@ class MemoryService:
                 candidates = self.store.list_referencing_records(tenant_id, namespace, chunk)
                 states_then: dict[UUID, MemoryState] = {}
                 if as_of is not None and candidates:
-                    states_then = self.store.record_states_as_of(
+                    states_then = self.store.get_record_states_as_of(
                         tenant_id, tuple(item.record_id for item in candidates), as_of
                     )
                 for candidate in candidates:

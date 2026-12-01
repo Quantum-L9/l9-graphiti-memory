@@ -213,7 +213,7 @@ class RecordStore(Protocol):
         on every store.
         """
 
-    def record_states_as_of(
+    def get_record_states_as_of(
         self,
         tenant_id: str,
         record_ids: tuple[UUID, ...],

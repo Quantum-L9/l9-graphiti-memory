@@ -266,7 +266,7 @@ class InMemoryRecordStore:
         events = [item for item in self.status_events if item.record_id == record.record_id]
         return state_as_of(events, record.state, at)
 
-    def record_states_as_of(
+    def get_record_states_as_of(
         self,
         tenant_id: str,
         record_ids: tuple[UUID, ...],

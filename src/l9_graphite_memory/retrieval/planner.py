@@ -57,7 +57,7 @@ def _matches_selectors(record: MemoryRecord, request: MemorySearchRequest) -> bo
     if request.idempotency_key is not None and record.idempotency_key != request.idempotency_key:
         return False
     # The record-level half of ``as_of``; its state at ``as_of`` comes from
-    # the store's status events (``RecordStore.record_states_as_of``).
+    # the store's status events (``RecordStore.get_record_states_as_of``).
     if request.as_of is not None and record.temporal.recorded_at > request.as_of:
         return False
     return not (
@@ -168,7 +168,7 @@ class RetrievalPlanner:
             # A projection hit read back by id is held to the same as-of rule
             # the store applied to its window: its state *then* is admitted.
             added = tuple(record.record_id for record in hydrated[len(records) :])
-            states = self.store.record_states_as_of(tenant_id, added, request.as_of)
+            states = self.store.get_record_states_as_of(tenant_id, added, request.as_of)
             admitted = set(request.as_of_states)
             hydrated = hydrated[: len(records)] + [
                 record

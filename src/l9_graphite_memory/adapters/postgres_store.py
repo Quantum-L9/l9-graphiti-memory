@@ -1076,7 +1076,7 @@ class PostgresRecordStore:
             row = cursor.fetchone()
         return self._row_to_record(row) if row else None
 
-    def record_states_as_of(
+    def get_record_states_as_of(
         self,
         tenant_id: str,
         record_ids: tuple[UUID, ...],
