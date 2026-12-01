@@ -342,8 +342,8 @@ def enforce_hook_envelope(
     """Refuse a call outside the principal's envelope.
 
     ``tool`` is the canonical tool name. Operation, record class, record count
-    and byte size are checked; a caller cannot claim hook provenance itself,
-    because the server stamps it.
+    and byte size are checked. Caller tags, including hook provenance, are
+    judged by ``mcp_tools._write_tags``, never here.
     """
 
     envelope = principal.hook_envelope
@@ -381,13 +381,12 @@ def enforce_hook_envelope(
             f"hook envelope (surface={envelope.surface}) allows {envelope.max_bytes} bytes "
             f"per request; this request is {size}"
         )
-    tags = arguments.get("tags") or []
-    if isinstance(tags, list) and any(
-        str(tag).startswith(HOOK_SURFACE_PROVENANCE_PREFIX) for tag in tags
-    ):
-        raise AuthorizationError(
-            f"tags cannot set {HOOK_SURFACE_PROVENANCE_PREFIX}* provenance; the server stamps it"
-        )
+    # Caller tags are not judged here. The one place that judges them is
+    # mcp_tools._write_tags (ADR-044 amendment 2026-12-01, decision D25), on
+    # every door: a hook-surface: tag equal to this envelope's stamp is that
+    # stamp, any other surface claim is stored as claimed-*, and actor: or
+    # claimed-* tags are refused. ingest_candidate and close take no caller
+    # tags (their tags are server-built).
 
 
 __all__ = [

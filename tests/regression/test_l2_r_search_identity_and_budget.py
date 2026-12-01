@@ -189,3 +189,83 @@ def test_l2_r_the_item_own_delivery_body_still_resolves() -> None:
         ]
     )
     assert extract({"content": rendered}) == own
+
+
+# ---------------------------------------------------------------------------
+# M-C1: Graphiti hits pass the read selectors, and the request identity binds them
+# ---------------------------------------------------------------------------
+
+
+def test_l2_r_graphiti_hits_are_admitted_only_under_the_read_selectors(
+    principal, monkeypatch
+) -> None:
+    """Two records the store window has moved past, both returned by the
+    official Graphiti dialect. The canonical record behind each hit must pass
+    ``author``, ``idempotency_key`` and ``recorded_after`` exactly as the store
+    predicate would, and each selector gets its own request digest."""
+
+    from datetime import timedelta
+
+    from l9_graphite_memory.adapters import InMemoryRecordStore, NullProjection
+    from l9_graphite_memory.contracts import MemorySearchRequest, MemoryWriteRequest, Provenance
+    from l9_graphite_memory.ports.record_store import SearchCandidateWindow
+    from l9_graphite_memory.services import MemoryService
+
+    store = InMemoryRecordStore()
+    writer = MemoryService(store, NullProjection())
+    writer.initialize()
+    written = {}
+    for agent, key in (("agent-a", "op-a"), ("agent-b", "op-b")):
+        receipt = writer.write(
+            principal.model_copy(update={"tenant_id": TENANT}),
+            MemoryWriteRequest(
+                namespace="repo-a",
+                content=f"falcon fact by {agent}",
+                provenance=Provenance(source="t", source_agent_id=agent),
+                idempotency_key=key,
+            ),
+        )
+        written[agent] = receipt.record_id
+    group = _group("repo-a")
+    transport = OfficialTransport({group: [_fact(group, rid) for rid in written.values()]})
+    service = MemoryService(store, GraphitiProjection(transport))
+    monkeypatch.setattr(
+        store,
+        "search_record_window",
+        lambda *_a, **_k: SearchCandidateWindow(records=(), window=20, truncated=True),
+    )
+    reader = principal.model_copy(update={"tenant_id": TENANT})
+    recorded_a = store.get_record(written["agent-a"]).temporal.recorded_at
+
+    def search(**selectors):
+        return service.search(
+            reader,
+            MemorySearchRequest(query="falcon fact", namespaces=("repo-a",), **selectors),
+        )
+
+    assert {hit.record.record_id for hit in search().hits} == set(written.values())
+    by_a = search(author="agent-a")
+    assert [hit.record.record_id for hit in by_a.hits] == [written["agent-a"]]
+    assert [hit.record.record_id for hit in search(idempotency_key="op-b").hits] == [
+        written["agent-b"]
+    ]
+    assert {
+        hit.record.record_id
+        for hit in search(recorded_after=recorded_a - timedelta(microseconds=1)).hits
+    } >= {written["agent-a"]}
+    assert written["agent-a"] not in {
+        hit.record.record_id for hit in search(recorded_after=recorded_a).hits
+    }
+    assert search(author="agent-a", idempotency_key="op-b").hits == ()
+
+    digests = {
+        search(**selectors).request_digest
+        for selectors in (
+            {},
+            {"author": "agent-a"},
+            {"author": "agent-b"},
+            {"idempotency_key": "op-a"},
+            {"recorded_after": recorded_a},
+        )
+    }
+    assert len(digests) == 5

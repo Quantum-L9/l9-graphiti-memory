@@ -550,6 +550,8 @@ with `du -h`.
 
 Run on C1 as `root`. Stop at the first check that fails.
 
+- [ ] **Precondition for the C1 deploy:** every Python consumer of the memory client pins l9-graphite-memory ≥3.1.0 (Cursor-Governance CG-PIN at minimum). From 3.2.0 a pre-M-0 (3.0.x) client refuses the capability receipt (D31).
+
 1. **[not run on C1]** Docker answers:
 
    ```bash
@@ -1213,3 +1215,34 @@ sha256sum ../release-dist/*
 
 The script prints the source commit; if it warns that the working tree differs
 from that commit, the digests are not admissible.
+
+## Package release (automated, `release.yml`)
+
+The receipt decides the release. The only human action is the existing `release` environment approval on **Publish** (`publish.yml`), which stays the only PyPI publisher. Nobody runs git, `gh release` or a PyPI upload by hand. There is no deploy step: the C1 deploy is separate (`release-dispatch.yml`).
+
+1. **Admit.** The operator merges `docs/receipts/l9-memory-release-<version>.md` to `main` (ADR-094).
+2. **Dispatch.** Run **Release** on `main` with `version` = `<version>` and `admitted_commit` = the receipt's `Admitted source`.
+   - **3.2.0 and later:** the run creates the tag and dispatches Publish on it. Approve `release` on that Publish run, once. The Release follows when Publish succeeds.
+   - **3.1.0 backfill:** the tag exists and PyPI already holds the receipt's digests. The run creates only the Release, with no approval.
+
+`scripts/release_receipt_check.py plan` decides each step from the observed state, or refuses the whole run before anything is written:
+
+| Step | Observed | Decision |
+|---|---|---|
+| tag `v<version>` | absent | `create`: annotated, at `admitted_commit`, through REST |
+| | annotated, peels to `admitted_commit` | `reuse`: never moved or re-created |
+| | lightweight, or peels elsewhere | refuse |
+| PyPI `<version>` | absent | `publish`: dispatch `publish.yml` on the tag (one `release` approval) |
+| | wheel and sdist digests equal to the receipt | `skip` |
+| | anything else | refuse |
+| GitHub Release | absent | `create`: rebuild at `admitted_commit` with the receipt's `SOURCE_DATE_EPOCH`; require bytes equal to the receipt and to PyPI; attach wheel, sdist and `SHA256SUMS` |
+| | bound to the tag, assets equal to the receipt | `verify`: never changed |
+| | anything else | refuse |
+
+The plan also refuses when PyPI or a Release holds the version but the tag is absent. The receipt must admit `<version>` at `admitted_commit`, and that commit must be an ancestor of `main`. The final `verify` job requires that a fresh plan would change nothing. Every step is idempotent, so a fresh dispatch with the same inputs is always safe: it reuses the tag, skips PyPI and verifies the Release.
+
+| Job | Permissions |
+|---|---|
+| `tag` | `contents: write` (tag), `actions: write` (dispatch Publish) |
+| `github-release` | `contents: write`, `actions: read` (wait for Publish) |
+| `verify` | `contents: read` |

@@ -88,6 +88,7 @@ from tests.integration.remote_mcp_harness import (
     tool,
     tool_payload,
 )
+from tests.secret_fixtures import credentialed_url
 
 IMAGE_ENV = "L9_MEMORY_TEST_CARRIER_IMAGE"
 IMAGE = os.environ.get(IMAGE_ENV, "").strip()
@@ -638,7 +639,9 @@ def test_unauthenticated_probes_disclose_no_count_or_store_coordinate(
 
 def _unusable_dsns(database: Database) -> dict[str, str]:
     return {
-        "a malformed URI": f"postgresql://postgres:{database.password}@[{database.container}",
+        "a malformed URI": credentialed_url(
+            "postgresql", "postgres", database.password, f"[{database.container}"
+        ),
         "a malformed keyword DSN": (
             f"host={database.container} user=postgres password={database.password} dbname"
         ),

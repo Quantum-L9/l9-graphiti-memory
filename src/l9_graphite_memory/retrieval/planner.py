@@ -17,7 +17,6 @@ from uuid import UUID
 
 from l9_graphite_memory.admission.normalization import canonical_json, sha256_text
 from l9_graphite_memory.contracts import (
-    SEARCH_SELECTOR_CANONICALIZATION,
     MemoryRecord,
     MemorySearchRequest,
     MemoryState,
@@ -440,7 +439,7 @@ class RetrievalPlanner:
             author=request.author,
             recorded_after=request.recorded_after,
             idempotency_key=request.idempotency_key,
-            selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION,
+            selector_canonicalization=request.selector_canonicalization,
             request_digest=request_digest,
             hits=tuple(hits),
             query_pattern=classification.pattern,

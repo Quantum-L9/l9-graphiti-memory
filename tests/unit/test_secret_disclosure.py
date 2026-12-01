@@ -41,6 +41,7 @@ from l9_graphite_memory.redaction import (
 )
 from l9_graphite_memory.runtime import MemoryRuntime
 from l9_graphite_memory.services.memory_service import MemoryService
+from tests.secret_fixtures import credentialed_url
 
 # A host that cannot resolve (RFC 6761 .invalid), so a real driver fails fast
 # without a server and without touching the network beyond the resolver.
@@ -63,14 +64,21 @@ HOSTILE_DSNS: dict[str, tuple[str, tuple[str, ...]]] = {
         ("Hunter2Bare", HOST, USER, DB),
     ),
     "uri, password with : and encoded @, query secret": (
-        (
-            f"postgresql://{USER}:S3cr%40t:Uri@{HOST}:6543/{DB}"
-            "?connect_timeout=1&sslpassword=QuerySecret9"
+        credentialed_url(
+            "postgresql",
+            USER,
+            "S3cr%40t:Uri",
+            f"{HOST}:6543/{DB}?connect_timeout=1&sslpassword=QuerySecret9",
         ),
         ("S3cr%40t:Uri", "S3cr@t:Uri", "QuerySecret9", HOST, USER, DB),
     ),
     "uri, percent-encoded host and database": (
-        f"postgresql://{USER}:EncodedPw7@l9%2Du011%2Dnowhere.invalid/memdb%5Fu011%2Dprod",
+        credentialed_url(
+            "postgresql",
+            USER,
+            "EncodedPw7",
+            "l9%2Du011%2Dnowhere.invalid/memdb%5Fu011%2Dprod",
+        ),
         (
             "EncodedPw7",
             "l9%2Du011%2Dnowhere.invalid",
@@ -81,7 +89,7 @@ HOSTILE_DSNS: dict[str, tuple[str, tuple[str, ...]]] = {
         ),
     ),
     "uri, broken (unterminated IPv6 host)": (
-        f"postgresql://{USER}:BrokenUriPw@[{HOST}",
+        credentialed_url("postgresql", USER, "BrokenUriPw", f"[{HOST}"),
         ("BrokenUriPw", HOST, USER),
     ),
     "keyword, broken (missing '=')": (
@@ -193,7 +201,7 @@ class _LeakyStore(InMemoryRecordStore):
             "healthy": self._healthy and self.initialized,
             "records": RECORD_COUNT,
             "path": "/var/lib/secret-path",
-            "error": f"postgresql://{USER}:LeakPw@{HOST}:6543/{DB}",
+            "error": credentialed_url("postgresql", USER, "LeakPw", f"{HOST}:6543/{DB}"),
             "reason": "Not A Code: password=LeakPw",
         }
 
@@ -322,8 +330,8 @@ def test_no_secret_shaped_settings_field_is_repr_visible() -> None:
 
 def test_settings_repr_prints_no_configured_secret() -> None:
     settings = MemorySettings(
-        postgres_dsn=f"postgresql://{USER}:ReprPw@{HOST}/{DB}",
-        graphiti_mcp_url="https://u:UrlPw@graphiti.example/mcp",
+        postgres_dsn=credentialed_url("postgresql", USER, "ReprPw", f"{HOST}/{DB}"),
+        graphiti_mcp_url=credentialed_url("https", "u", "UrlPw", "graphiti.example/mcp"),
         graphiti_mcp_token="ReprToken",
         zep_api_key="ReprZepKey",
         graph_neo4j_password="ReprNeo",
@@ -382,3 +390,75 @@ def test_rollback_of_a_connection_the_server_closed_does_not_mask_the_store_erro
     store = _postgres_store("host=unused")
     store._rollback(_ClosedConnection())
     store._rollback(_DroppedDuringRollback())
+
+
+# -- server-side credential redaction (MEM-STATE-01 M-D) ------------------------
+# Fixture convention (DOC-2): every token is assembled at runtime from split
+# prefixes, so no literal token shape sits in this source and none is real.
+def _b64url(value: str) -> str:
+    import base64
+
+    return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+
+_SEEDED_CREDENTIALS: dict[str, str] = {
+    "github_token": "g" + "hp_" + "Placeholdr" * 4,
+    "github_pat": "git" + "hub_pat_" + "11PLACEHOLD" * 2 + "_" + "q" * 59,
+    "aws_access_key": "AK" + "IA" + "PLACEHOLDER" + "0" * 5,
+    "slack_token": "xo" + "xb-" + "0" * 10 + "-" + "0" * 10 + "-placeholder0",
+    "jwt": ".".join(
+        (
+            _b64url('{"alg":"HS256"}'),
+            _b64url('{"sub":"l9-test-placeholder-jwt"}'),
+            _b64url("signature"),
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize("pii_type", _SEEDED_CREDENTIALS, ids=_SEEDED_CREDENTIALS.keys())
+def test_a_written_credential_never_reaches_the_store_or_the_receipt(
+    pii_type: str, tmp_path: Path
+) -> None:
+    from l9_graphite_memory.adapters import SQLiteRecordStore
+    from l9_graphite_memory.contracts import (
+        MemoryPrincipal,
+        MemoryWriteRequest,
+        Provenance,
+        WriteStatus,
+    )
+
+    token = _SEEDED_CREDENTIALS[pii_type]
+    database = tmp_path / "secrets.sqlite3"
+    store = SQLiteRecordStore(database)
+    service = MemoryService(store, NullProjection())
+    service.initialize()
+    principal = MemoryPrincipal(
+        principal_id="tester",
+        tenant_id="tenant-a",
+        read_namespaces=("repo-a",),
+        write_namespaces=("repo-a",),
+    )
+    receipt = service.write(
+        principal,
+        MemoryWriteRequest(
+            namespace="repo-a",
+            content=f"the deploy job authenticates with {token}",
+            provenance=Provenance(source="test", tool="m-d-secrets"),
+        ),
+    )
+    store.close()
+
+    # The default policy admits PII redacted (``quarantine_on_pii`` is off);
+    # the receipt names the credential type, never the value.
+    assert receipt.status is WriteStatus.ADMITTED
+    assert any(pii_type in warning for warning in receipt.admission.warnings)
+    assert token not in receipt.model_dump_json()
+    record = SQLiteRecordStore(database).get_record(receipt.record_id)
+    assert record is not None
+    assert token not in record.content
+    assert "[SECRET_REDACTED]" in record.content
+    assert record.metadata["pii_types"] == [pii_type]
+    # Nothing the store persisted (row, index, journal) carries the token.
+    for path in tmp_path.iterdir():
+        assert token.encode() not in path.read_bytes(), path.name
