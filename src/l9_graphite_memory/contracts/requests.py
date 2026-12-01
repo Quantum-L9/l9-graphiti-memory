@@ -131,6 +131,23 @@ class MemorySearchRequest(BaseModel):
         return normalize_tag_selector(value)
 
     @property
+    def selector_canonicalization(self) -> str:
+        """The canonicalization this request's selectors need (D27, F1 option c).
+
+        A request that uses only the selectors 3.1.0 knew is identified, and
+        answered, under v1 exactly as before, so a pinned 3.1.0 client keeps
+        working unchanged. A request using any M-C1 selector is v2.
+        """
+
+        if (
+            self.author is not None
+            or self.recorded_after is not None
+            or self.idempotency_key is not None
+        ):
+            return SEARCH_SELECTOR_CANONICALIZATION_V2
+        return SEARCH_SELECTOR_CANONICALIZATION_V1
+
+    @property
     def has_identity_selector(self) -> bool:
         """True when the caller named records by an explicit selector.
 
@@ -163,8 +180,8 @@ class MemorySearchRequest(BaseModel):
         part of what was asked for.
         """
 
-        return {
-            "canonicalization": SEARCH_SELECTOR_CANONICALIZATION,
+        identity: dict[str, Any] = {
+            "canonicalization": self.selector_canonicalization,
             "query": self.query,
             "namespaces": list(self.namespaces),
             "tags": sorted(set(self.tags)),
@@ -177,20 +194,32 @@ class MemorySearchRequest(BaseModel):
             "include_superseded": self.include_superseded,
             "include_archived": self.include_archived,
             "min_confidence": round(self.min_confidence, 8),
-            # v2 (M-C1). Present and ``None`` when unset, so every v2 identity
-            # has one shape and an absent selector is distinguishable from an
-            # empty one.
-            "author": self.author,
-            "recorded_after": (
-                None if self.recorded_after is None else self.recorded_after.isoformat()
-            ),
-            "idempotency_key": self.idempotency_key,
         }
+        if self.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1:
+            # Exactly the 3.1.0 identity, so its digest is unchanged (D27).
+            return identity
+        # v2 (M-C1) carries all three keys, ``None`` when unset, so every v2
+        # identity has one shape.
+        identity.update(
+            {
+                "author": self.author,
+                "recorded_after": (
+                    None if self.recorded_after is None else self.recorded_after.isoformat()
+                ),
+                "idempotency_key": self.idempotency_key,
+            }
+        )
+        return identity
 
 
 #: Stamped into every selector identity so a change to *this* normalization can
-#: never be read as a change to the request itself.
-SEARCH_SELECTOR_CANONICALIZATION = "memory.search-selectors/v2"
+#: never be read as a change to the request itself. v1 is the 3.1.0 selector
+#: set; v2 adds the M-C1 selectors. A request is identified and answered under
+#: the lowest canonicalization its selectors need (D27).
+SEARCH_SELECTOR_CANONICALIZATION_V1 = "memory.search-selectors/v1"
+SEARCH_SELECTOR_CANONICALIZATION_V2 = "memory.search-selectors/v2"
+#: The highest canonicalization this package serves.
+SEARCH_SELECTOR_CANONICALIZATION = SEARCH_SELECTOR_CANONICALIZATION_V2
 
 
 def normalize_tag_selector(value: tuple[str, ...]) -> tuple[str, ...]:

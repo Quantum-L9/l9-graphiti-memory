@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from l9_graphite_memory.client_config.mcp_probe import redact_stderr
+from tests.secret_fixtures import credentialed_url, placeholder
 
 
 def test_named_secret_values_are_redacted() -> None:
@@ -21,11 +22,11 @@ def test_named_secret_values_are_redacted() -> None:
 
 
 def test_url_userinfo_is_redacted_even_when_the_variable_name_is_innocent() -> None:
-    text = "ConnectionError: rediss://cache-user:S3cretPw@redis.internal:6380/0 refused"
-    redacted = redact_stderr(
-        text, {"REDIS_URL": "rediss://cache-user:S3cretPw@redis.internal:6380/0"}
-    )
-    assert "S3cretPw" not in redacted
+    password = placeholder("redis-password")
+    url = credentialed_url("rediss", "cache-user", password, "redis.internal:6380/0")
+    text = f"ConnectionError: {url} refused"
+    redacted = redact_stderr(text, {"REDIS_URL": url})
+    assert password not in redacted
     assert "cache-user" not in redacted
     assert "rediss://[REDACTED]@redis.internal:6380/0" in redacted
 

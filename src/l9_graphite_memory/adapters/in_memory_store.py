@@ -265,6 +265,19 @@ class InMemoryRecordStore:
         record_id = self.idempotency.get((tenant_id, namespace, idempotency_key))
         return self.records.get(record_id) if record_id else None
 
+    def find_by_digest(
+        self, tenant_id: str, namespace: str, normalized_digest: str
+    ) -> MemoryRecord | None:
+        matches = [
+            record
+            for record in self.records.values()
+            if record.tenant_id == tenant_id
+            and record.namespace == namespace
+            and record.normalized_digest == normalized_digest
+            and record.state is MemoryState.ACTIVE
+        ]
+        return min(matches, key=lambda r: (r.created_at, str(r.record_id)), default=None)
+
     def search_records(
         self,
         tenant_id: str,

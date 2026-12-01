@@ -74,6 +74,53 @@ _PII_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "[SSN_REDACTED]",
     ),
     ("openai_key", re.compile(r"\bsk-[A-Za-z0-9_\-]{20,}\b"), "[SECRET_REDACTED]"),
+    # Server-side credential redaction (MEM-STATE-01 M-D). Each pattern is the
+    # vendor's published token shape, bounded on both sides by a character
+    # that cannot belong to the token, so a longer identifier never matches.
+    (
+        # GitHub classic personal (ghp_), OAuth (gho_), user-to-server (ghu_),
+        # installation (ghs_) and refresh (ghr_) tokens, by the prefixes GitHub
+        # publishes. GitHub publishes no length; 36 body characters is the
+        # classic shape. The body admits ``_ . -`` because installation tokens
+        # move to a stateless ``ghs_<app id>_<JWT>`` shape (GitHub docs).
+        "github_token",
+        re.compile(
+            r"(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9][A-Za-z0-9_.\-]{35,}(?![A-Za-z0-9_.\-])"
+        ),
+        "[SECRET_REDACTED]",
+    ),
+    (
+        # GitHub fine-grained personal access token.
+        "github_pat",
+        re.compile(r"(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{22,}(?![A-Za-z0-9_])"),
+        "[SECRET_REDACTED]",
+    ),
+    (
+        # AWS access key id by its published prefixes: long-term (AKIA) or
+        # temporary STS (ASIA). AWS publishes no length; 20 upper-case
+        # alphanumerics is the issued shape.
+        "aws_access_key",
+        re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"),
+        "[SECRET_REDACTED]",
+    ),
+    (
+        # Slack bot (xoxb-), user (xoxp-), app-level (xapp-), rotating
+        # app-level (xoxe.xapp-) and workflow (xwfp-) tokens, by the prefixes
+        # Slack publishes, plus the other ``xox?-`` legacy forms.
+        "slack_token",
+        re.compile(r"(?<![A-Za-z0-9.])(?:xoxe\.xapp|xox[a-z]|xapp|xwfp)-[A-Za-z0-9\-]{10,}"),
+        "[SECRET_REDACTED]",
+    ),
+    (
+        # JWT-shaped: base64url header and payload that both open a JSON
+        # object (``eyJ`` is ``{"``), then a signature segment, which may be
+        # empty for an unsecured token.
+        "jwt",
+        re.compile(
+            r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*"
+        ),
+        "[SECRET_REDACTED]",
+    ),
     (
         "bearer",
         re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+\-/=]{20,}"),

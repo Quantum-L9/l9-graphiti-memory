@@ -24,6 +24,7 @@ from collections.abc import Iterable
 from pydantic import BaseModel, ConfigDict, Field
 
 from l9_graphite_memory.contracts.generated_data import SUPPORTED_CLASSES, VISIBILITY_TEMPLATES
+from l9_graphite_memory.contracts.requests import SEARCH_SELECTOR_CANONICALIZATION
 from l9_graphite_memory.version import (
     CONTROL_PLANE_CONTRACT_VERSION,
     HTTP_MCP_PROTOCOL_VERSIONS,
@@ -146,6 +147,11 @@ class ControlPlaneCapabilities(BaseModel):
     exit_codes: dict[str, int] = Field(default_factory=lambda: dict(CLI_EXIT_CODES))
     generated_data_classes: tuple[str, ...] = ()
     candidate_visibilities: tuple[str, ...] = ()
+    # The highest search-selector canonicalization this server applies
+    # (M-0/M-C1), so a consumer can bind the selectors it relies on, not only
+    # operation names. Each search is answered under the lowest one its
+    # selectors need (D27). Additive: a client older than this field drops it.
+    search_selector_canonicalization: str = SEARCH_SELECTOR_CANONICALIZATION
 
     def missing_operations(self) -> dict[str, tuple[str, ...]]:
         """Operations a transport declares but does not expose, by transport."""
