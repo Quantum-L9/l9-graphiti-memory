@@ -101,7 +101,7 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.lineage import LineageReplay, LineageReplayer
-from l9_graphite_memory.observability.access_log import log_read
+from l9_graphite_memory.observability.logging import log_read
 from l9_graphite_memory.ports import (
     SERVICE_WRITE_CAPABILITY,
     Clock,

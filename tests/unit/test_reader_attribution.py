@@ -26,8 +26,7 @@ from l9_graphite_memory.contracts import (
 )
 from l9_graphite_memory.errors import AuthorizationError
 from l9_graphite_memory.mcp_tools import MCPToolApplication
-from l9_graphite_memory.observability.access_log import ACCESS_LOGGER_NAME, READ_EVENT
-from l9_graphite_memory.observability.logging import JsonFormatter
+from l9_graphite_memory.observability.logging import ACCESS_LOGGER_NAME, READ_EVENT, JsonFormatter
 from l9_graphite_memory.services import MemoryService
 
 NAMESPACE = "repo-a"
