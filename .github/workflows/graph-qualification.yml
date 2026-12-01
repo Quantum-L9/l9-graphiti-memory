@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.1
-#   updated: 2026-11-30
+#   version: 2.6.0
+#   updated: 2026-12-01
 
 # Real-model live qualification (GI-080, ADR-093): graphiti-core 0.30.2 with
 # real LLM extraction, embeddings and reranking against Neo4j 5.26 + GDS 2.13.
@@ -48,14 +48,19 @@ jobs:
       L9_MEMORY_TEST_NEO4J_URI: bolt://localhost:7687
       L9_MEMORY_TEST_NEO4J_USER: neo4j
       L9_MEMORY_TEST_NEO4J_PASSWORD: l9-qual-${{ github.run_id }}
-      # Model port (ADR-093, amendment 2026-11-30). Every role is configuration:
-      # switching provider means setting repository variables, never editing code
-      # (tests/qualification/graphiti_harness.py names no provider). The values
-      # after `||` are the defaults; each is recorded in the run's receipt.
+      # Model port (ADR-093, amendments 2026-11-30 and 2026-12-01). Models,
+      # protocol and effort are repository variables (tests/qualification/
+      # graphiti_harness.py names no provider). Credentials and hosts are not:
+      # each role's Actions secret is named here, statically, and each role's
+      # endpoint must be on that role's host allow-list (the "Check model
+      # endpoints" step), so no variable can route a secret to another host or
+      # select a different secret. Moving a role to another provider is a
+      # reviewed edit of this file. The values after `||` are the defaults;
+      # each is recorded in the run's receipt.
       # LLM: DeepSeek over its Responses API. Deep role deepseek-v4-pro, small
       # role deepseek-flash (api-docs.deepseek.com, read 2026-11-30).
       L9_QUAL_LLM_BASE_URL: ${{ vars.L9_QUAL_LLM_BASE_URL || 'https://api.deepseek.com' }}
-      L9_QUAL_LLM_CREDENTIAL: ${{ vars.L9_QUAL_LLM_CREDENTIAL || 'DEEPSEEK_API_KEY' }}
+      L9_QUAL_LLM_CREDENTIAL: DEEPSEEK_API_KEY
       L9_QUAL_LLM_PROTOCOL: ${{ vars.L9_QUAL_LLM_PROTOCOL || 'responses' }}
       L9_QUAL_STRUCTURED_OUTPUT: ${{ vars.L9_QUAL_STRUCTURED_OUTPUT }}
       MODEL_NAME: ${{ vars.L9_QUAL_MODEL_NAME || 'deepseek-v4-pro' }}
@@ -66,18 +71,12 @@ jobs:
       # Embedder: the manifest's text-embedding-3-large / 3072 (DeepSeek
       # documents no embeddings API).
       L9_QUAL_EMBEDDER_BASE_URL: ${{ vars.L9_QUAL_EMBEDDER_BASE_URL || 'https://api.openai.com/v1' }}
-      L9_QUAL_EMBEDDER_CREDENTIAL: ${{ vars.L9_QUAL_EMBEDDER_CREDENTIAL || 'OPENAI_API_KEY' }}
+      L9_QUAL_EMBEDDER_CREDENTIAL: OPENAI_API_KEY
       # Reranker: one-token log-probability ranking over Chat Completions; kept
       # on the settled endpoint and model (see QUALIFICATION.md, reranker role).
       L9_QUAL_RERANKER_BASE_URL: ${{ vars.L9_QUAL_RERANKER_BASE_URL || 'https://api.openai.com/v1' }}
-      L9_QUAL_RERANKER_CREDENTIAL: ${{ vars.L9_QUAL_RERANKER_CREDENTIAL || 'OPENAI_API_KEY' }}
+      L9_QUAL_RERANKER_CREDENTIAL: OPENAI_API_KEY
       L9_QUAL_RERANKER_MODEL: ${{ vars.L9_QUAL_RERANKER_MODEL || 'gpt-5.6-luna' }}
-      # Each role's credential is the repository Actions secret its credential
-      # name selects (a mirror of the Infisical name), carried in a fixed
-      # variable. Never echoed, never written to a file.
-      L9_QUAL_LLM_API_KEY: ${{ secrets[vars.L9_QUAL_LLM_CREDENTIAL || 'DEEPSEEK_API_KEY'] }}
-      L9_QUAL_EMBEDDER_API_KEY: ${{ secrets[vars.L9_QUAL_EMBEDDER_CREDENTIAL || 'OPENAI_API_KEY'] }}
-      L9_QUAL_RERANKER_API_KEY: ${{ secrets[vars.L9_QUAL_RERANKER_CREDENTIAL || 'OPENAI_API_KEY'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,6 +84,44 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: '3.13'
+      - name: Check model endpoints
+        # Fail closed before any credential can be used: every role's endpoint
+        # must be https on an exact host allow-listed for the secret that role
+        # carries, with no userinfo and no port. Exact host match only; a
+        # suffix, a subdomain or a look-alike is refused.
+        run: |
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          ALLOWED_HOSTS = {
+              "L9_QUAL_LLM_BASE_URL": {"api.deepseek.com"},
+              "L9_QUAL_EMBEDDER_BASE_URL": {"api.openai.com"},
+              "L9_QUAL_RERANKER_BASE_URL": {"api.openai.com"},
+          }
+          problems = []
+          for name, hosts in ALLOWED_HOSTS.items():
+              value = os.environ.get(name, "")
+              try:
+                  parts = urlsplit(value)
+                  port = parts.port
+              except ValueError:
+                  problems.append(f"{name} is not a valid URL")
+                  continue
+              if parts.scheme != "https":
+                  problems.append(f"{name} must use https")
+              elif parts.username is not None or parts.password is not None:
+                  problems.append(f"{name} must not carry userinfo")
+              elif port is not None:
+                  problems.append(f"{name} must not name a port")
+              elif parts.hostname not in hosts:
+                  problems.append(f"{name} host is not allow-listed for this role")
+              elif parts.query or parts.fragment:
+                  problems.append(f"{name} must not carry a query or fragment")
+          if problems:
+              raise SystemExit("model endpoint check failed: " + "; ".join(problems))
+          print("model endpoints: every role is on its allow-listed host")
+          PY
       - name: Sync the locked qualification environment
         # graphiti-core is a test-only dependency group, pinned to the qualified
         # version and resolved in uv.lock: installed frozen, from wheels only.
@@ -120,6 +157,13 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Run real-model qualification
+        # The only step that holds credentials: each role's key, by its static
+        # Actions secret name (a mirror of the Infisical name), in a fixed
+        # variable. Never echoed, never written to a file.
+        env:
+          L9_QUAL_LLM_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          L9_QUAL_EMBEDDER_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          L9_QUAL_RERANKER_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           PYTHONPATH=src:. .venv/bin/python -m pytest -rs -p no:cacheprovider \
             -W ignore::pytest.PytestConfigWarning --junitxml=graph-qualification.xml \

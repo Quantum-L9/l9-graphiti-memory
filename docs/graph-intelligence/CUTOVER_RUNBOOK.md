@@ -5,8 +5,8 @@ path: docs/graph-intelligence/CUTOVER_RUNBOOK.md
 layer: documentation
 owner: memory-control-plane
 status: active
-version: 2.5.0
-updated: 2026-11-30
+version: 2.6.0
+updated: 2026-12-01
 /L9_META -->
 
 # Graph Intelligence Cutover Runbook (GI-090)
@@ -83,7 +83,7 @@ deployment's secret owner):
 | `GRAPHITI_MCP_TOKEN` | l9-memory → Graphiti MCP server |
 | Graphiti's Neo4j **writer** credential | the Graphiti deployment only |
 | `L9_MEMORY_GRAPH_NEO4J_PASSWORD` (a separate **reader** credential) | l9-memory graph intelligence |
-| the credential each model role names (`L9_QUAL_LLM_CREDENTIAL`, `L9_QUAL_EMBEDDER_CREDENTIAL`, `L9_QUAL_RERANKER_CREDENTIAL`; defaults `DEEPSEEK_API_KEY` and `OPENAI_API_KEY`) | Graphiti extraction, embeddings and reranking |
+| each model role's credential, named statically in the qualification workflow: `DEEPSEEK_API_KEY` (LLM) and `OPENAI_API_KEY` (embedder, reranker) | Graphiti extraction, embeddings and reranking |
 
 Operator CLI context for every `l9-memory` command below:
 

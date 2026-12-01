@@ -5,8 +5,8 @@ path: docs/graph-intelligence/QUALIFICATION.md
 layer: documentation
 owner: memory-control-plane
 status: active
-version: 2.5.0
-updated: 2026-11-30
+version: 2.6.0
+updated: 2026-12-01
 /L9_META -->
 
 # Graph Intelligence Live Qualification (GI-080)
@@ -38,15 +38,18 @@ The production code under test is unmodified: `GraphitiProjection`,
 
 `tests/qualification/graphiti_harness.py` names no provider, model, endpoint
 or credential (`test_model_port_config.py` asserts this). Each of Graphiti's
-three model roles is bound from the environment, which the workflow fills from
-repository variables. Switching provider means setting variables. No file
-changes.
+three model roles is bound from the environment. The workflow fills models,
+protocol and effort from repository variables. Credentials and hosts are not
+configuration (ADR-093 amendment 2026-12-01): each role's Actions secret is
+named statically in the workflow, and its endpoint must be `https` on the exact
+host allow-listed for that secret, or the run fails before any credential is
+used. Moving a role to another provider is a reviewed workflow edit.
 
-| Role | Variables (repository variable → env) | Default |
-|---|---|---|
-| LLM | `L9_QUAL_LLM_BASE_URL`, `L9_QUAL_LLM_CREDENTIAL`, `L9_QUAL_LLM_PROTOCOL`, `L9_QUAL_MODEL_NAME` → `MODEL_NAME` (deep), `L9_QUAL_SMALL_MODEL_NAME` → `SMALL_MODEL_NAME` (small), optional `L9_QUAL_REASONING_EFFORT`, `L9_QUAL_STRUCTURED_OUTPUT` | `https://api.deepseek.com`, `DEEPSEEK_API_KEY`, `responses`, `deepseek-v4-pro`, `deepseek-flash`, effort unset |
-| Embedder | `L9_QUAL_EMBEDDER_BASE_URL`, `L9_QUAL_EMBEDDER_CREDENTIAL`; model and dimension from the manifest | `https://api.openai.com/v1`, `OPENAI_API_KEY` |
-| Reranker | `L9_QUAL_RERANKER_BASE_URL`, `L9_QUAL_RERANKER_CREDENTIAL`, `L9_QUAL_RERANKER_MODEL` | `https://api.openai.com/v1`, `OPENAI_API_KEY`, `gpt-5.6-luna` |
+| Role | Repository variables → env | Fixed in the workflow | Default |
+|---|---|---|---|
+| LLM | `L9_QUAL_LLM_BASE_URL` (host must be `api.deepseek.com`), `L9_QUAL_LLM_PROTOCOL`, `L9_QUAL_MODEL_NAME` → `MODEL_NAME` (deep), `L9_QUAL_SMALL_MODEL_NAME` → `SMALL_MODEL_NAME` (small), optional `L9_QUAL_REASONING_EFFORT`, `L9_QUAL_STRUCTURED_OUTPUT` | secret `DEEPSEEK_API_KEY` | `https://api.deepseek.com`, `responses`, `deepseek-v4-pro`, `deepseek-flash`, effort unset |
+| Embedder | `L9_QUAL_EMBEDDER_BASE_URL` (host must be `api.openai.com`); model and dimension from the manifest | secret `OPENAI_API_KEY` | `https://api.openai.com/v1` |
+| Reranker | `L9_QUAL_RERANKER_BASE_URL` (host must be `api.openai.com`), `L9_QUAL_RERANKER_MODEL` | secret `OPENAI_API_KEY` | `https://api.openai.com/v1`, `gpt-5.6-luna` |
 
 `L9_QUAL_LLM_PROTOCOL` picks the graphiti-core 0.30.2 client class. The
 choice is data, not a provider branch:
@@ -57,9 +60,10 @@ choice is data, not a provider branch:
 | `chat_completions` | `OpenAIGenericClient` | `POST /chat/completions` with `response_format` of `L9_QUAL_STRUCTURED_OUTPUT` (`json_schema` or `json_object`, required). It sends every prompt to `MODEL_NAME`. |
 
 Example: a Chat-Completions-only provider (for example Mistral's
-OpenAI-compatible API) is `L9_QUAL_LLM_BASE_URL`, `L9_QUAL_LLM_CREDENTIAL`,
-`L9_QUAL_LLM_PROTOCOL=chat_completions`, `L9_QUAL_STRUCTURED_OUTPUT`, and the
-two model ids, plus the Actions secret that credential name selects.
+OpenAI-compatible API) is a workflow edit (the LLM role's secret name and host
+allow-list), then the variables `L9_QUAL_LLM_BASE_URL`,
+`L9_QUAL_LLM_PROTOCOL=chat_completions`, `L9_QUAL_STRUCTURED_OUTPUT` and the
+two model ids.
 
 Every value is explicit. The run's model-stack receipt records all of them
 except credential values: the job summary and the

@@ -8,7 +8,7 @@ layer: adr
 owner: memory-control-plane
 status: active
 version: 2.5.0
-updated: 2026-07-22
+updated: 2026-12-01
 /L9_META -->
 
 
@@ -354,3 +354,31 @@ interchangeable without code change.
 - Contract impact: none; qualification configuration only.
 - Rollback: set the repository variables back to the previous values; no code
   change.
+
+## Amendment 2026-12-01: credentials and hosts are not configuration
+
+Auditor finding F1 on #192. The 2026-11-30 port let a repository variable pick
+which Actions secret each role received (`secrets[vars.L9_QUAL_*_CREDENTIAL]`)
+and point that role at any endpoint, so a variable change could send a model
+key to an arbitrary host. Narrowed, fail-closed:
+
+- Each role's Actions secret is named statically in
+  `.github/workflows/graph-qualification.yml`: LLM `DEEPSEEK_API_KEY`, embedder
+  and reranker `OPENAI_API_KEY`. No expression indexes `secrets[...]`. The
+  `L9_QUAL_*_CREDENTIAL` values are the same literals and are no longer
+  repository variables.
+- Credentials are present only in the "Run real-model qualification" step,
+  not in the job environment.
+- A "Check model endpoints" step runs first and refuses the run unless each
+  role's endpoint is `https` on an exact host allow-listed for that role's
+  secret (LLM `api.deepseek.com`; embedder and reranker `api.openai.com`),
+  with no userinfo, port, query or fragment.
+- Models, protocol, structured output and reasoning effort stay repository
+  variables. Moving a role to another provider is a reviewed edit of the
+  workflow (secret name plus allow-list), not a variable change.
+- Test: `tests/qualification/test_graph_qualification_workflow.py` asserts
+  the static secret names and their scope, and runs the endpoint check from
+  the workflow text against the defaults and every refused shape.
+- Contract impact: none; qualification configuration only.
+- Rollback: revert this amendment's workflow change; no code or data change.
+
