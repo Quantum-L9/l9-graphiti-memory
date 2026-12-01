@@ -81,6 +81,23 @@ def test_the_identity_covers_every_selector_the_planner_filters_on() -> None:
     assert identity["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
 
 
+def test_as_of_binds_under_v3_and_leaves_v2_identities_unchanged() -> None:
+    """M-E (D41/D45): ``as_of`` alone moves a request to v3 and adds one key."""
+
+    plain = MemorySearchRequest(query="task")
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    dated = plain.model_copy(update={"as_of": at})
+    assert "as_of" not in plain.selector_identity()
+    assert plain.selector_identity()["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
+    assert dated.selector_identity()["canonicalization"] == "memory.search-selectors/v3"
+    assert dated.selector_identity()["as_of"] == at.isoformat()
+    rest = {
+        k: v for k, v in dated.selector_identity().items() if k not in {"as_of", "canonicalization"}
+    }
+    base = {k: v for k, v in plain.selector_identity().items() if k != "canonicalization"}
+    assert rest == base
+
+
 def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None:
     """The rule "a filter added to search is added to the identity" was a
     comment, which is how MEM-P2-01 happened in the first place — ``tags``
@@ -98,6 +115,10 @@ def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None
         "token_budget",
     }
     identity = set(MemorySearchRequest(query="q").selector_identity())
+    # ``as_of`` is bound only under v3 (D41/D45), so every v1/v2 identity keeps
+    # its shape; the guard also reads the identity of a request that sets it.
+    dated = MemorySearchRequest(query="q", as_of=datetime(2026, 12, 1, tzinfo=timezone.utc))
+    identity |= set(dated.selector_identity())
     identity.discard("canonicalization")
     fields = set(MemorySearchRequest.model_fields)
     unaccounted = fields - identity - not_result_affecting
