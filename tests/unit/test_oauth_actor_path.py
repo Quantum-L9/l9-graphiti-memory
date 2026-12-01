@@ -34,10 +34,12 @@ from l9_graphite_memory.errors import (
 )
 from l9_graphite_memory.mcp_tools import (
     OAUTH_SUBJECT_CONSENT_EVIDENCE,
+    SURFACE_CLAIM_WARNING,
     MCPToolApplication,
     oauth_hosted_coordinates,
 )
 from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.memory_service import AGENT_TRUST_CAP, TRUST_CLAMPED_WARNING
 from tests.oauth_fakes import CLIENT_ID, ISSUER, SUBJECT, FakeIssuer
 
 NAMESPACE = "repo-a"
@@ -344,3 +346,106 @@ def test_consent_matching_the_subject_on_a_non_oauth_door_adds_nothing(service) 
         **_preference(SUBJECT, evidence=[{"kind": "explicit", "description": "trust me"}]),
     )
     assert receipt.status is WriteStatus.QUARANTINED
+
+
+# --- trust cap and surface stamp (ADR-044 amendment 2026-12-01) -------------
+
+
+def test_an_oauth_source_trust_above_the_cap_is_stored_at_the_cap_with_a_warning(
+    issuer, service
+) -> None:
+    receipt = _write(service, _principal(issuer), source_trust=1.0)
+    assert receipt.status is WriteStatus.ADMITTED
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == AGENT_TRUST_CAP == 0.8
+    assert any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_an_oauth_caller_may_lower_its_trust_without_a_warning(issuer, service) -> None:
+    receipt = _write(service, _principal(issuer), source_trust=0.3)
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == 0.3
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_an_omitted_oauth_source_trust_is_the_cap_without_a_warning(issuer, service) -> None:
+    receipt = _write(service, _principal(issuer))
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == AGENT_TRUST_CAP
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_the_oauth_surface_is_stamped_from_the_binding(issuer, service) -> None:
+    receipt = _write(service, _principal(issuer), tags=["deploy"])
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert f"surface:{SURFACE_REF}" in record.tags
+    assert "deploy" in record.tags
+
+
+def _tagged(service, principal, tags):
+    receipt = _write(service, principal, tags=tags)
+    assert receipt.status is WriteStatus.ADMITTED
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    claims = [w for w in receipt.warnings if w.startswith(SURFACE_CLAIM_WARNING)]
+    return record, claims
+
+
+def test_an_oauth_surface_tag_equal_to_the_binding_is_its_stamp(issuer, service) -> None:
+    record, claims = _tagged(service, _principal(issuer), [f"surface:{SURFACE_REF}"])
+    assert [tag for tag in record.tags if "surface:" in tag] == [f"surface:{SURFACE_REF}"]
+    assert claims == []
+
+
+def test_an_oauth_surface_tag_other_than_the_binding_is_claimed(issuer, service) -> None:
+    record, claims = _tagged(service, _principal(issuer), ["surface:claude-code-web"])
+    assert "claimed-surface:claude-code-web" in record.tags
+    assert f"surface:{SURFACE_REF}" in record.tags
+    assert len(claims) == 1
+
+
+def test_an_oauth_hook_surface_tag_has_no_server_value_and_is_claimed(issuer, service) -> None:
+    record, claims = _tagged(service, _principal(issuer), ["hook-surface:claude-code-web"])
+    assert "claimed-hook-surface:claude-code-web" in record.tags
+    assert not any(tag.startswith("hook-surface:") for tag in record.tags)
+    assert len(claims) == 1
+
+
+@pytest.mark.parametrize(
+    "tag",
+    ["actor:l9.actor-registry/global@1#cursor", "claimed-surface:x", "claimed-hook-surface:x"],
+)
+def test_an_oauth_caller_cannot_send_actor_or_claimed_tags(issuer, service, tag) -> None:
+    principal = _principal(issuer)
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _write(service, principal, tags=[tag])
+    assert service.store.list_records(principal.tenant_id, NAMESPACE) == []
+
+
+def test_an_agent_tag_is_not_reserved(issuer, service) -> None:
+    record, claims = _tagged(service, _principal(issuer), ["agent:claude-code"])
+    assert "agent:claude-code" in record.tags
+    assert claims == []
+
+
+def test_the_governance_agent_write_shape_passes_on_the_oauth_door(issuer, service) -> None:
+    record, _ = _tagged(
+        service, _principal(issuer), ["agent:claude-code", f"surface:{SURFACE_REF}", "decision"]
+    )
+    assert {"agent:claude-code", "decision", f"surface:{SURFACE_REF}"} <= set(record.tags)
+
+
+def test_the_governance_relay_shape_passes_on_the_oauth_door(issuer, service) -> None:
+    """The relay: memory.write_agent through the account connector (D25)."""
+
+    record, claims = _tagged(
+        service, _principal(issuer), ["decision", "carrier:hosted", "hook-surface:claude-code-web"]
+    )
+    assert {"decision", "carrier:hosted", "claimed-hook-surface:claude-code-web"} <= set(
+        record.tags
+    )
+    assert len(claims) == 1
