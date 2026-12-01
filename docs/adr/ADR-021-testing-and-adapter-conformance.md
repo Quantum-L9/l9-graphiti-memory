@@ -7,8 +7,8 @@ path: docs/adr/ADR-021-testing-and-adapter-conformance.md
 layer: adr
 owner: memory-control-plane
 status: active
-version: 2.2.0
-updated: 2026-07-22
+version: 2.3.0
+updated: 2026-12-01
 /L9_META -->
 
 
@@ -73,3 +73,40 @@ Revert the failing adapter while retaining the shared contracts and tests; no we
 Replaces disconnected shell and pytest validation.
 
 No later ADR supersedes this decision as of 2026-07-21.
+
+## Amendment — test fixtures carry no secret shapes (2026-12-01)
+
+Campaign `memory-last-mile-v1`, lane DOC-2-GITLEAKS-FIXTURES (operator request).
+The secret scanners on this repository (gitleaks, GitGuardian) stay quiet
+because the test tree contains nothing that looks like a credential, **not**
+because a finding is allowlisted. Scanner configuration and allowlists are out
+of scope for test authors and are not changed to make a fixture pass.
+
+**Convention.**
+
+1. **Fixture URLs carry no credentials.** A URL in a fixture or test has no
+   `user:password@` userinfo. A test that needs one (a DSN redaction test, a
+   refusal of credentialed URLs) builds it at runtime from separate parts, so
+   no credentialed URL appears literally in the source.
+2. **One placeholder for a fake secret.** A fake secret value is
+   `l9-test-placeholder-<purpose>`, where `<purpose>` is lower-case letters,
+   digits and hyphens (`l9-test-placeholder-github-token`,
+   `l9-test-placeholder-bearer`). It is obviously fake to a reader and matches
+   no scanner rule.
+3. **No literal token shapes.** No source file under `tests/` contains a
+   literal GitHub token (`gh[pousr]_…`, `github_pat_…`), AWS access key id
+   (`AKIA…`, `ASIA…`), Slack token (`xox[abprs]-…`) or JWT triple
+   (`eyJ….eyJ….…`).
+4. **Real shapes are built at runtime.** A redaction test that must prove a
+   real shape is caught constructs it from fragments that are not themselves
+   the shape, for example `"gh" + "p_" + "A" * 36` or
+   `"AK" + "IA" + "Z" * 16`.
+
+**Check.** `tests/unit/test_fixture_secret_shapes.py` scans every text file
+under `tests/` for the forbidden literal shapes and for credentialed URLs and
+fails with `file:line` for each hit. It carries no allowlist; a hit is fixed in
+the fixture. The check also proves each pattern detects a runtime-built sample
+and passes the placeholder and credential-free URLs.
+
+**Rollback.** Revert the amendment and the check together; neither changes
+product code or scanner configuration.
