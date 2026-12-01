@@ -332,3 +332,52 @@ def test_a_url_without_userinfo_is_neither_redacted_nor_typed(text: str) -> None
     result = normalize_candidate(text)
     assert result.redacted_content == text
     assert "credentialed_url" not in result.pii_types
+
+
+def test_the_userinfo_runs_to_the_last_at_sign_before_the_host() -> None:
+    """An unencoded "@" inside the password is redacted with the rest (auditor F1)."""
+
+    url = "postgresql:/" + "/memsvc:l9-test-placeholder-p" + "@ss@db.invalid/memdb"
+    result = normalize_candidate(f"dsn {url}")
+    assert result.redacted_content == "dsn postgresql:/" + "/[SECRET_REDACTED]@db.invalid/memdb"
+    assert "l9-test-placeholder-p" not in result.redacted_content
+    assert "ss@db" not in result.redacted_content
+    assert result.pii_types == ("credentialed_url",)
+
+
+def test_a_url_with_a_user_and_no_password_is_not_a_credential() -> None:
+    """scheme://user@host carries no secret, so it is never typed credentialed_url."""
+
+    result = normalize_candidate("open https:/" + "/deploy-bot@h.example.test/repo")
+    assert "credentialed_url" not in result.pii_types
+    assert "[SECRET_REDACTED]" not in result.redacted_content
+
+
+# -- D49: no secret value feeds a stored digest ----------------------------------
+
+
+def test_two_candidates_differing_only_in_the_secret_share_both_digests() -> None:
+    from tests.secret_fixtures import credentialed_url, placeholder
+
+    one = normalize_candidate(
+        "pull from " + credentialed_url("https", "u", placeholder("one"), "h.example.test/x")
+    )
+    two = normalize_candidate(
+        "pull from " + credentialed_url("https", "u", placeholder("two"), "h.example.test/x")
+    )
+    assert one.original_digest == two.original_digest
+    assert one.normalized_digest == two.normalized_digest
+
+
+def test_the_original_digest_is_taken_over_the_redacted_content_only() -> None:
+    import hashlib
+
+    from tests.secret_fixtures import credentialed_url, placeholder
+
+    secret = placeholder("digest-secret")
+    content = "pull from " + credentialed_url("https", "u", secret, "h.example.test/x")
+    result = normalize_candidate(content)
+    expected = hashlib.sha256(result.redacted_content.encode("utf-8")).hexdigest()
+    assert result.original_digest == expected
+    assert result.original_digest != hashlib.sha256(content.encode("utf-8")).hexdigest()
+    assert secret not in result.redacted_content

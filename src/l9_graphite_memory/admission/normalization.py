@@ -43,7 +43,10 @@ _PII_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
         # It also runs before the email pattern, which would otherwise read
         # "password@host" as an address.
         "credentialed_url",
-        re.compile(r"(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/?#@:]*:[^\s/?#@]+@"),
+        # The userinfo runs to the LAST "@" before the path, query, fragment
+        # or whitespace (RFC 3986: the host follows the final "@"), so an
+        # unencoded "@" inside the password is redacted with the rest.
+        re.compile(r"(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/?#@:]*:[^\s/?#]*@"),
         r"\1[SECRET_REDACTED]@",
     ),
     (
@@ -227,7 +230,8 @@ def normalize_candidate(
 
     # The digest is taken before undeclared tokens are masked, so two records
     # that differ only in an ambiguous value keep distinct digests. It is
-    # one-way, exactly as ``original_digest`` over the raw content already is.
+    # one-way. Redacted PII and secrets never reach it: it is built from the
+    # redacted text.
     digest_basis = _AMBIGUOUS_NUMERIC.sub(
         lambda match: _DECLARED_PII_REPLACEMENT.get(
             declarations.get(match.group(0), ""), match.group(0)
@@ -240,7 +244,12 @@ def normalize_candidate(
     return NormalizationResult(
         normalized_content=normalized,
         redacted_content=redacted,
-        original_digest=sha256_text(content),
+        # D49 (2026-12-01): taken over the fully redacted content, never the
+        # raw input. An unsalted digest of pre-redaction text that carries a
+        # password would let anyone holding it guess a weak password offline.
+        # No consumer needs a digest of the raw bytes: duplicate detection and
+        # the same-digest hint use normalized_digest.
+        original_digest=sha256_text(redacted),
         normalized_digest=sha256_text(canonical_json(digest_payload)),
         pii_types=tuple(sorted(set(pii_types))),
         safety_signals=signals,
