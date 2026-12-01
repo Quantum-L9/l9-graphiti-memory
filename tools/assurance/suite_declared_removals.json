@@ -42,6 +42,10 @@
 		{
 			"node_id": "tests/deployment/carrier/test_container_carrier.py::test_the_container_refuses_to_serve_without_a_hosted_door_or_store[a stale active-memory backend in runtime.env]",
 			"reason": "Renamed test function, same case: covered by tests/deployment/carrier/test_container_carrier.py::test_the_container_refuses_to_serve_a_misconfigured_store_or_door[a stale active-memory backend in runtime.env], which asserts the same refusal message."
+		},
+		{
+			"node_id": "tests/unit/test_remote_client.py::test_a_server_outside_the_contract_is_refused[overrides4]",
+			"reason": "Behaviour inverted by M-0 (MEM-STATE-01 EXECUTABLE_SPEC section 4, correction X1; decision D13): a capability receipt carrying an unknown field is now tolerated, not refused. The replacement case test_a_capability_receipt_with_an_unknown_field_binds (same file) asserts that such a receipt binds; test_a_nested_unknown_field_is_dropped_not_refused covers nested fields."
 		}
 	]
 }
