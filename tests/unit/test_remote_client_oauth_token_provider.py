@@ -69,7 +69,7 @@ class _Captured(RemoteMemoryClient):
     """
 
     def __init__(self, base: RemoteMemoryClient, answers: Iterator[Any]) -> None:
-        self.__dict__.update(base.__dict__)
+        super().__init__(base.endpoint, base._credentials, clock=lambda: NOW)
         self.answers = answers
         self.headers_sent: list[dict[str, str]] = []
 
