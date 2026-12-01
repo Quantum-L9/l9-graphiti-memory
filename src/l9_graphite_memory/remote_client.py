@@ -70,6 +70,7 @@ from l9_graphite_memory.contracts.capabilities import (
     ControlPlaneCapabilities,
 )
 from l9_graphite_memory.contracts.generated_data import MemoryCandidateIngestionResult
+from l9_graphite_memory.contracts.requests import SEARCH_SELECTOR_CANONICALIZATION
 from l9_graphite_memory.errors import L9MemoryError
 from l9_graphite_memory.version import (
     CONTROL_PLANE_CONTRACT_VERSION,
@@ -408,6 +409,44 @@ class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
 
 
 _Model = TypeVar("_Model", bound=BaseModel)
+
+
+#: Bound on strip-and-revalidate passes for one response; each pass removes
+#: every unknown field pydantic reported, so nesting depth bounds the count.
+_MAX_UNKNOWN_FIELD_PASSES = 16
+
+
+def _without_unknown_fields(payload: Any, error: ValidationError) -> Any | None:
+    """``payload`` minus the unknown fields ``error`` reports, or ``None``.
+
+    ``None`` means the error is not only about unknown fields, or names one
+    whose location does not resolve to a key in the payload (for example a
+    path through a union arm); the response is then a contract mismatch, never
+    a guess at which data to drop.
+    """
+
+    details = error.errors()
+    if not details or any(item.get("type") != "extra_forbidden" for item in details):
+        return None
+    stripped = json.loads(json.dumps(payload, default=str))
+    for item in details:
+        location = tuple(item.get("loc") or ())
+        if not location:
+            return None
+        container: Any = stripped
+        for part in location[:-1]:
+            if isinstance(container, dict):
+                if part not in container:
+                    return None
+            elif not (
+                isinstance(container, list) and isinstance(part, int) and part < len(container)
+            ):
+                return None
+            container = container[part]
+        if not isinstance(container, dict) or location[-1] not in container:
+            return None
+        del container[location[-1]]
+    return stripped
 
 
 class RemoteMemoryClient:
@@ -795,14 +834,32 @@ class RemoteMemoryClient:
 
     @staticmethod
     def _typed(model: type[_Model], payload: Any) -> _Model:
-        try:
-            return model.model_validate(payload)
-        except ValidationError as exc:
-            raise RemoteMemoryError(
-                RemoteFailureKind.CONTRACT_MISMATCH,
-                f"remote receipt does not match {model.__name__}: "
-                f"{exc.error_count()} validation error(s)",
-            ) from None
+        """A server response as ``model``, tolerating fields the client does not know.
+
+        A newer server may add response fields (additive responses, ADR-082);
+        the client drops them rather than refusing the receipt, so a pinned
+        client keeps working against a newer server (M-0). Only unknown fields
+        on a response are dropped: every other validation failure is still a
+        contract mismatch, and requests stay strict.
+        """
+
+        candidate = payload
+        for _ in range(_MAX_UNKNOWN_FIELD_PASSES):
+            try:
+                return model.model_validate(candidate)
+            except ValidationError as exc:
+                stripped = _without_unknown_fields(candidate, exc)
+                if stripped is None:
+                    raise RemoteMemoryError(
+                        RemoteFailureKind.CONTRACT_MISMATCH,
+                        f"remote receipt does not match {model.__name__}: "
+                        f"{exc.error_count()} validation error(s)",
+                    ) from None
+                candidate = stripped
+        raise RemoteMemoryError(
+            RemoteFailureKind.CONTRACT_MISMATCH,
+            f"remote receipt does not match {model.__name__}: unknown fields did not settle",
+        )
 
     def call(self, operation: str, arguments: dict[str, Any]) -> Any:
         """Call one supported operation and return its decoded tool payload."""
@@ -866,7 +923,18 @@ class RemoteMemoryClient:
         }
         if request.recorded_before is not None:
             arguments["recorded_before"] = request.recorded_before.isoformat()
-        return self._typed(SearchReceipt, self.call("search", arguments))
+        receipt = self._typed(SearchReceipt, self.call("search", arguments))
+        # The selectors this client sent mean what its canonicalization says.
+        # A server applying another one (or reporting none) may have ignored a
+        # selector, so its hits could be unfiltered: refuse them (M-0).
+        if receipt.selector_canonicalization != SEARCH_SELECTOR_CANONICALIZATION:
+            raise RemoteMemoryError(
+                RemoteFailureKind.CONTRACT_MISMATCH,
+                "memory.search answered with selector canonicalization "
+                f"{receipt.selector_canonicalization!r}; this client sends "
+                f"{SEARCH_SELECTOR_CANONICALIZATION!r}",
+            )
+        return receipt
 
     def hydrate(self, request: HydrationRequest) -> HydrationResult:
         if "valid_at" in request.model_fields_set:
