@@ -10,6 +10,7 @@ while other writers insert.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -244,10 +245,16 @@ def test_identical_pages_on_every_store(make_world) -> None:
     """The same record set yields the same pages on every configured store."""
 
     walks: dict[str, list[list[UUID]]] = {}
+    unavailable: dict[str, str] = {}
     for backend in STORE_BACKENDS:
         try:
             world = make_world(backend)
-        except pytest.skip.Exception:
+        except pytest.skip.Exception as exc:
+            # The store is never dropped silently. In CI, where the PostgreSQL
+            # DSN is configured, an unavailable store fails the test.
+            if os.environ.get("CI"):
+                pytest.fail(f"{backend} store unavailable in CI: {exc}")
+            unavailable[backend] = str(exc)
             continue
         _seed(world)
         walks[backend] = world.walk(limit=2, tags=("a",))
@@ -256,6 +263,15 @@ def test_identical_pages_on_every_store(make_world) -> None:
     assert reference == [[_id(1), _id(3)], [_id(7), _id(12)]]
     for backend, walk in walks.items():
         assert walk == reference, backend
+    if unavailable:
+        # Outside CI only: report the narrowed matrix as a visible skip, after
+        # the stores that are present have been compared.
+        pytest.skip(
+            "compared "
+            + ", ".join(sorted(walks))
+            + "; not configured: "
+            + "; ".join(f"{name} ({reason})" for name, reason in sorted(unavailable.items()))
+        )
 
 
 @pytest.mark.parametrize("backend", STORE_BACKENDS)
