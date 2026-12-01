@@ -1,0 +1,258 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: .github/workflows/release.yml
+#   layer: ci
+#   owner: memory-control-plane
+#   status: active
+#   version: 3.2.0
+#   updated: 2026-12-01
+
+# Automated package release, from an admitted commit to a published GitHub Release.
+#
+# The operator merges the admission receipt docs/receipts/l9-memory-release-<version>.md
+# (ADR-094); that merge is the release decision. The operator then starts this
+# workflow from the default branch with the version and the admitted commit, and
+# approves the `release` environment on the publish run. Nobody runs git by hand.
+#
+# Job graph:
+#   receipt -> tag -> publish -> github-release -> verify
+#
+# - receipt         (contents: read)  refuses unless the default-branch receipt
+#                                     admits <version> at admitted_commit.
+# - tag             (contents: write) creates the annotated tag v<version> at
+#                                     admitted_commit. It never forces: an
+#                                     existing tag must already point at that
+#                                     commit, and anything else refuses.
+# - publish         calls publish.yml (workflow_call; contents: read,
+#                   id-token: write). A tag created with GITHUB_TOKEN starts no
+#                   push-triggered run, so the call is the only way publish.yml
+#                   runs. It rebuilds, validates, checks the receipt digests
+#                   and uploads to PyPI behind the `release` environment: the
+#                   one approval. PyPI documents "Reusable workflows cannot
+#                   currently be used as the workflow in a Trusted Publisher",
+#                   so the PyPI trusted publisher must name release.yml with
+#                   environment `release` (a one-time registration; RUNBOOK).
+# - github-release  (contents: write) creates the Release on the existing tag,
+#                                     with the wheel and sdist downloaded from
+#                                     PyPI, after their sha256 is checked
+#                                     against the receipt, plus SHA256SUMS.
+# - verify          (contents: read)  the tag peels to admitted_commit; PyPI's
+#                                     JSON digests and the Release assets equal
+#                                     the receipt's. Any mismatch fails the run.
+#
+# Every input reaches the shell through env, never through inline expressions.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version MAJOR.MINOR.PATCH admitted by a merged receipt
+        required: true
+        type: string
+      admitted_commit:
+        description: The receipt's "Admitted source" (40-hex commit)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  ADMITTED_COMMIT: ${{ inputs.admitted_commit }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  receipt:
+    name: Bind the run to the merged admission receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      wheel: ${{ steps.receipt.outputs.wheel }}
+      wheel_sha256: ${{ steps.receipt.outputs.wheel_sha256 }}
+      sdist: ${{ steps.receipt.outputs.sdist }}
+      sdist_sha256: ${{ steps.receipt.outputs.sdist_sha256 }}
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Require this workflow to run from the default branch
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "run Release from $DEFAULT_BRANCH, not $GITHUB_REF" >&2
+            exit 1
+          fi
+      # The receipt is read from the protected default branch, never from the
+      # candidate. The checker is also taken from the default branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Refuse unless the receipt admits this version at this commit
+        id: receipt
+        run: |
+          set -euo pipefail
+          python3 scripts/release_receipt_check.py receipt \
+            --receipt-root . \
+            --version "$VERSION" \
+            --admitted-commit "$ADMITTED_COMMIT" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Require the admitted commit to be on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status="$(gh api "repos/$GH_REPO/compare/$ADMITTED_COMMIT...$DEFAULT_BRANCH" --jq '.status')"
+          if [[ "$status" != ahead && "$status" != identical ]]; then
+            echo "$ADMITTED_COMMIT is not an ancestor of $DEFAULT_BRANCH (compare: $status)" >&2
+            exit 1
+          fi
+
+  tag:
+    name: Create the annotated tag at the admitted commit
+    needs: receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ inputs.version }}
+    steps:
+      - name: Create v<version> at the admitted commit, or prove it already is
+        run: |
+          set -euo pipefail
+          if ref="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" 2>/dev/null)"; then
+            type="$(jq -r '.object.type' <<<"$ref")"
+            object="$(jq -r '.object.sha' <<<"$ref")"
+            if [[ "$type" != tag ]]; then
+              echo "refs/tags/$TAG exists and is not an annotated tag ($type); refusing" >&2
+              exit 1
+            fi
+            target="$(gh api "repos/$GH_REPO/git/tags/$object" --jq '.object.sha')"
+            if [[ "$target" != "$ADMITTED_COMMIT" ]]; then
+              echo "refs/tags/$TAG points at $target, not $ADMITTED_COMMIT; refusing (no force)" >&2
+              exit 1
+            fi
+            echo "refs/tags/$TAG already points at $ADMITTED_COMMIT (tag object $object)"
+            exit 0
+          fi
+          object="$(gh api -X POST "repos/$GH_REPO/git/tags" \
+            -f tag="$TAG" \
+            -f message="l9-graphite-memory $VERSION" \
+            -f object="$ADMITTED_COMMIT" \
+            -f type=commit \
+            --jq '.sha')"
+          gh api -X POST "repos/$GH_REPO/git/refs" \
+            -f ref="refs/tags/$TAG" \
+            -f sha="$object" >/dev/null
+          echo "created refs/tags/$TAG -> tag object $object -> $ADMITTED_COMMIT"
+
+  publish:
+    name: Publish to PyPI through publish.yml
+    needs: tag
+    # publish.yml as a reusable workflow: a tag created with GITHUB_TOKEN does
+    # not start its push-triggered run. It checks out the tag, rebuilds,
+    # validates, verifies the receipt digests, and uploads behind the `release`
+    # environment, the one human approval. The caller job grants the ceiling;
+    # the called workflow cannot raise it.
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      release_tag: v${{ inputs.version }}
+    secrets: inherit
+
+  github-release:
+    name: Create the GitHub Release on the tag
+    needs: [receipt, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ inputs.version }}
+      WHEEL: ${{ needs.receipt.outputs.wheel }}
+      WHEEL_SHA256: ${{ needs.receipt.outputs.wheel_sha256 }}
+      SDIST: ${{ needs.receipt.outputs.sdist }}
+      SDIST_SHA256: ${{ needs.receipt.outputs.sdist_sha256 }}
+    steps:
+      - name: Download the published files from PyPI and check the receipt digests
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          curl -fsSL --retry 10 --retry-delay 30 --retry-all-errors \
+            "https://pypi.org/pypi/l9-graphite-memory/$VERSION/json" -o pypi.json
+          for name in "$WHEEL" "$SDIST"; do
+            url="$(jq -r --arg n "$name" '.urls[] | select(.filename == $n) | .url' pypi.json)"
+            [[ -n "$url" ]] || { echo "PyPI does not list $name" >&2; exit 1; }
+            curl -fsSL --retry 5 "$url" -o "assets/$name"
+          done
+          (cd assets && printf '%s  %s\n%s  %s\n' "$WHEEL_SHA256" "$WHEEL" "$SDIST_SHA256" "$SDIST" > SHA256SUMS \
+            && sha256sum --check --strict SHA256SUMS)
+      - name: Create the Release, or require the existing one to carry the admitted assets
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists; verify checks its assets"
+            exit 0
+          fi
+          gh release create "$TAG" assets/"$WHEEL" assets/"$SDIST" assets/SHA256SUMS \
+            --verify-tag \
+            --title "l9-graphite-memory $VERSION" \
+            --notes "Admitted by docs/receipts/l9-memory-release-$VERSION.md at $ADMITTED_COMMIT. Wheel and sdist are the PyPI files; SHA256SUMS lists the admitted digests."
+
+  verify:
+    name: Verify tag, PyPI and Release against the receipt
+    needs: [receipt, github-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ inputs.version }}
+      WHEEL: ${{ needs.receipt.outputs.wheel }}
+      WHEEL_SHA256: ${{ needs.receipt.outputs.wheel_sha256 }}
+      SDIST: ${{ needs.receipt.outputs.sdist }}
+      SDIST_SHA256: ${{ needs.receipt.outputs.sdist_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: The tag is annotated and peels to the admitted commit
+        run: |
+          set -euo pipefail
+          ref="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG")"
+          [[ "$(jq -r '.object.type' <<<"$ref")" == tag ]] || { echo "$TAG is not annotated" >&2; exit 1; }
+          target="$(gh api "repos/$GH_REPO/git/tags/$(jq -r '.object.sha' <<<"$ref")" --jq '.object.sha')"
+          [[ "$target" == "$ADMITTED_COMMIT" ]] || { echo "$TAG peels to $target, not $ADMITTED_COMMIT" >&2; exit 1; }
+          echo "PASS: $TAG peels to $ADMITTED_COMMIT"
+      - name: PyPI's digests are the admitted digests
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 10 --retry-delay 30 --retry-all-errors \
+            "https://pypi.org/pypi/l9-graphite-memory/$VERSION/json" -o pypi.json
+          python3 scripts/release_receipt_check.py pypi \
+            --receipt-root . --version "$VERSION" --pypi-json pypi.json
+      - name: The Release carries exactly the admitted assets
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          gh release download "$TAG" --dir release
+          names="$(find release -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')"
+          expected="$(printf '%s\n' SHA256SUMS "$SDIST" "$WHEEL" | sort | tr '\n' ' ')"
+          [[ "$names" == "$expected" ]] || { echo "Release assets: $names; expected: $expected" >&2; exit 1; }
+          (cd release && printf '%s  %s\n%s  %s\n' "$WHEEL_SHA256" "$WHEEL" "$SDIST_SHA256" "$SDIST" \
+            | sha256sum --check --strict -)
+          echo "PASS: Release $TAG carries the admitted wheel and sdist" | tee -a "$GITHUB_STEP_SUMMARY"

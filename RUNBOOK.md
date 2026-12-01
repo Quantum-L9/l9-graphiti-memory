@@ -1213,3 +1213,25 @@ sha256sum ../release-dist/*
 
 The script prints the source commit; if it warns that the working tree differs
 from that commit, the digests are not admissible.
+
+## Package release (automated, `release.yml`)
+
+The receipt decides the release, and a person approves the publish. Nobody runs git or `gh release` by hand.
+
+1. **Admit.** The operator merges `docs/receipts/l9-memory-release-<version>.md` to `main` (ADR-094). Its `Admitted source` is the release commit, and its wheel and sdist sha256 are the digests from the build above.
+2. **Start.** Run **Actions → Release → Run workflow** on `main`, with `version` = `<version>` and `admitted_commit` = the receipt's `Admitted source`.
+3. **Approve.** Approve the `release` environment on the run's publish job. This is the only manual step.
+
+What the run does (`.github/workflows/release.yml`):
+
+| Job | Permissions | Refuses when |
+|---|---|---|
+| `receipt` | `contents: read` | Any of these holds: the run is not on the default branch; the receipt is missing or malformed; the receipt names another package, version or source (`scripts/release_receipt_check.py receipt`); `admitted_commit` is not on the default branch. |
+| `tag` | `contents: write` | `refs/tags/v<version>` exists as a lightweight tag, or points at another commit. It is never forced. A tag that already points at the admitted commit is reused, so a re-run is safe. |
+| `publish` | `contents: read`, `id-token: write` | `publish.yml`, called as a reusable workflow, fails its rebuild, validation or receipt-digest check. It uploads to PyPI only after the `release` approval. |
+| `github-release` | `contents: write` | The PyPI files do not match the receipt digests. Otherwise it creates the Release on the tag, with the wheel, sdist and `SHA256SUMS`. |
+| `verify` | `contents: read` | The tag does not peel to `admitted_commit`, PyPI's JSON digests are not the receipt's (`release_receipt_check.py pypi`), or the Release assets differ. |
+
+**One-time PyPI setup.** PyPI matches a trusted publisher on the calling workflow: "Reusable workflows cannot currently be used as the workflow in a Trusted Publisher" ([PyPI docs](https://docs.pypi.org/trusted-publishers/troubleshooting/)). Before the first automated release, add a trusted publisher on the `l9-graphite-memory` PyPI project for repository `Quantum-L9/l9-graphiti-memory`, workflow `release.yml` and environment `release`. The existing `publish.yml` publisher keeps working for a manual tag-push release.
+
+**After a failure.** Fix the cause. If the failure came before the PyPI upload, run the workflow again with the same inputs: an existing correct tag is reused. If PyPI already has the files, a fresh run stops at the upload, because PyPI refuses a re-upload. Use **Re-run failed jobs** on the same run instead: it re-runs only `github-release` and `verify`, which reuse an existing Release and check it. Never move or delete a published tag. A tag that points at the wrong commit is a refusal for a person to resolve. The container deploy (`release-dispatch.yml`) is a separate step.
