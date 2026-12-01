@@ -261,7 +261,10 @@ jobs:
       # installation token is minted for this repository only, carries only
       # contents and pull-requests write, and is revoked when the job ends.
       # Variable GOVERNANCE_APP_ID and secret GOVERNANCE_APP_PRIVATE_KEY must
-      # be available to this repository.
+      # be available to this repository. Inputs, outputs and revocation:
+      # https://github.com/actions/create-github-app-token/blob/64ab729a6294000f5aa4a4bc0b73d1f32bc45510/README.md
+      # App and credential names: Quantum-L9/.github docs/DISTRIBUTION.md
+      # ("Credentials").
       - name: Require the governance App credentials
         if: steps.diff.outputs.changed == 'true'
         shell: bash
