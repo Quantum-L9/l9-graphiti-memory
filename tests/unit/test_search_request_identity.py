@@ -48,6 +48,10 @@ BOUND_SELECTORS = (
     "include_superseded",
     "include_archived",
     "min_confidence",
+    # M-C1 (canonicalization v2).
+    "author",
+    "recorded_after",
+    "idempotency_key",
 )
 
 
@@ -181,6 +185,9 @@ def test_each_selector_alone_changes_the_identity() -> None:
         "include_superseded": {"include_superseded": True},
         "include_archived": {"include_archived": True},
         "min_confidence": {"min_confidence": 0.5},
+        "author": {"author": "agent-a"},
+        "recorded_after": {"recorded_after": at - timedelta(days=1)},
+        "idempotency_key": {"idempotency_key": "op-1"},
     }
     for name, update in variants.items():
         other = MemorySearchRequest(**{"query": "q", "valid_at": at, **update})
@@ -192,7 +199,7 @@ def test_each_selector_alone_changes_the_identity() -> None:
 def test_the_identity_is_stamped_with_memory_s_own_canonicalization() -> None:
     """So a change to this normalization can never read as a changed request."""
     identity = MemorySearchRequest(query="q").selector_identity()
-    assert identity["canonicalization"] == "memory.search-selectors/v1"
+    assert identity["canonicalization"] == "memory.search-selectors/v2"
 
 
 # ---------------------------------------------------------------------------
@@ -291,3 +298,92 @@ def test_hydrate_carries_the_selector_through_to_its_search(memory_service, prin
         ),
     )
     assert result.search_receipt_id is not None
+
+
+# ---------------------------------------------------------------------------
+# M-C1 read selectors (canonicalization v2)
+# ---------------------------------------------------------------------------
+
+
+def test_v2_identity_carries_every_m_c1_selector_even_when_unset() -> None:
+    """One shape for every v2 identity: an unset selector is present as None."""
+    identity = MemorySearchRequest(query="q").selector_identity()
+    assert identity["author"] is None
+    assert identity["recorded_after"] is None
+    assert identity["idempotency_key"] is None
+
+
+def test_each_m_c1_selector_value_gets_its_own_digest() -> None:
+    at = datetime(2026, 9, 7, tzinfo=timezone.utc)
+    digests = {
+        sha256_text(
+            canonical_json(
+                MemorySearchRequest(query="q", valid_at=at, **update).selector_identity()
+            )
+        )
+        for update in (
+            {},
+            {"author": "agent-a"},
+            {"author": "agent-b"},
+            {"recorded_after": at - timedelta(days=1)},
+            {"recorded_after": at - timedelta(days=2)},
+            {"idempotency_key": "op-1"},
+            {"idempotency_key": "op-2"},
+        )
+    }
+    assert len(digests) == 7
+
+
+def test_recorded_after_must_be_utc() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        MemorySearchRequest(query="q", recorded_after=datetime(2026, 9, 7))  # noqa: DTZ001 -- naive on purpose
+
+
+def test_the_receipt_echoes_the_m_c1_selectors(memory_service, principal) -> None:
+    write = _write(memory_service, principal, "selected by author", idempotency_key="op-echo")
+    after = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    receipt = memory_service.search(
+        principal,
+        MemorySearchRequest(
+            query="unrelated words",
+            namespaces=("repo-a",),
+            author="tester",
+            recorded_after=after,
+            idempotency_key="op-echo",
+        ),
+    )
+    assert receipt.author == "tester"
+    assert receipt.recorded_after == after
+    assert receipt.idempotency_key == "op-echo"
+    # Identity selectors exempt the hit from the relevance cut, as tags do.
+    assert [hit.record.record_id for hit in receipt.hits] == [write.record_id]
+    assert {"author", "idempotency-key"} <= set(receipt.hits[0].matched_by)
+
+
+def test_recorded_after_alone_does_not_exempt_from_relevance(memory_service, principal) -> None:
+    _write(memory_service, principal, "selected by time")
+    receipt = memory_service.search(
+        principal,
+        MemorySearchRequest(
+            query="unrelated words",
+            namespaces=("repo-a",),
+            recorded_after=datetime(2000, 1, 1, tzinfo=timezone.utc),
+        ),
+    )
+    assert receipt.hits == ()
+
+
+def test_hydrate_carries_the_m_c1_selectors_to_its_search(memory_service, principal) -> None:
+    from l9_graphite_memory.contracts import HydrationRequest
+
+    kept = _write(memory_service, principal, "resume from this one", idempotency_key="keep")
+    _write(memory_service, principal, "resume from that one", idempotency_key="drop")
+    result = memory_service.hydrate(
+        principal,
+        HydrationRequest(task="resume", namespaces=("repo-a",), idempotency_key="keep"),
+    )
+    served = {record_id for section in result.sections for record_id in section.record_ids}
+    assert served == {kept.record_id}
