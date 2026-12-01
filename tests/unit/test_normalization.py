@@ -210,3 +210,75 @@ def test_real_phone_and_ssn_shapes_are_redacted_at_any_punctuation_boundary(
     result = normalize_candidate(text)
     assert result.redacted_content == expected
     assert result.unresolved_ambiguous == ()
+
+
+# --- MEM-STATE-01 M-D: server-side credential redaction ------------------------
+# Synthetic, format-valid fixtures assembled at runtime; none is a real
+# credential, and none appears whole in this file.
+_JWT = "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiJ0ZXN0In0" + "." + "c2lnbmF0dXJl"
+CREDENTIALS = pytest.mark.parametrize(
+    ("pii_type", "token"),
+    [
+        ("github_token", "ghp_" + "A1b2C3d4E5" * 4),
+        ("github_token", "gho_" + "Z9y8X7w6V5" * 4),
+        ("github_token", "ghu_" + "0123456789" * 4),
+        ("github_token", "ghs_" + "abcdefghij" * 4),
+        ("github_token", "ghr_" + "KLMNOPQRST" * 4),
+        ("github_token", "ghs_12345_" + _JWT),
+        ("github_pat", "github_pat_" + "11ABCDEFG0" * 3 + "_" + "xYz" * 20),
+        ("aws_access_key", "AKIA" + "EXAMPLE0SYNTH1CQ"),
+        ("aws_access_key", "ASIA" + "EXAMPLE0SYNTH1CQ"),
+        ("slack_token", "xoxb-" + "0000000000-0000000000-" + "synthetic0token0"),
+        ("slack_token", "xoxp-" + "1111111111-2222222222-" + "synthetic0token1"),
+        ("slack_token", "xapp-" + "1-A0000000000-" + "0000000000000-" + "abc"),
+        ("slack_token", "xoxe.xapp-" + "1-A0000000000-" + "synthetic"),
+        ("slack_token", "xwfp-" + "synthetic0workflow0token"),
+        ("jwt", _JWT),
+        ("jwt", _JWT.rsplit(".", 1)[0] + "."),
+    ],
+)
+
+
+@CREDENTIALS
+def test_credential_is_redacted_and_typed(pii_type: str, token: str) -> None:
+    result = normalize_candidate(f"deploy with {token} today")
+    assert token not in result.redacted_content
+    assert result.redacted_content == "deploy with [SECRET_REDACTED] today"
+    assert result.pii_types == (pii_type,)
+    # The raw token stays in normalized_content (the digest basis), as for
+    # every other PII type; only redacted_content is ever stored.
+    assert token in result.normalized_content
+
+
+@CREDENTIALS
+def test_credential_at_line_edges_and_in_punctuation_is_redacted(pii_type: str, token: str) -> None:
+    for text in (token, f"token={token}", f'"{token}"', f"({token})", f"a\n{token}\nb"):
+        result = normalize_candidate(text)
+        assert token not in result.redacted_content, text
+        assert pii_type in result.pii_types, text
+
+
+def test_bearer_jwt_keeps_the_scheme_and_names_the_token() -> None:
+    result = normalize_candidate(f"Authorization: Bearer {_JWT}")
+    assert _JWT not in result.redacted_content
+    assert result.redacted_content == "Authorization: Bearer [SECRET_REDACTED]"
+    assert result.pii_types == ("jwt",)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "branch ghp_short is not a token",
+        "commit 5f2b9c1e0d4a7b3c6e8f9a0b1c2d3e4f5a6b7c8d",
+        "ids AKIA1234 and AKIAABCDEFGHIJKLMNOPQRS",
+        "the xoxb- prefix names a Slack bot token",
+        "header eyJhbGciOiJIUzI1NiJ9 alone",
+        "record 44bfc173-9797-4647-a97d-0123456789ab",
+    ],
+)
+def test_token_shaped_text_that_is_not_a_credential_is_kept(text: str) -> None:
+    result = normalize_candidate(text)
+    assert "[SECRET_REDACTED]" not in result.redacted_content
+    assert not {"github_token", "github_pat", "aws_access_key", "slack_token", "jwt"} & set(
+        result.pii_types
+    )
