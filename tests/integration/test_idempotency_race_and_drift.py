@@ -25,7 +25,7 @@ from uuid import uuid4
 
 import pytest
 
-from l9_graphite_memory.adapters import NullProjection, SQLiteRecordStore
+from l9_graphite_memory.adapters import InMemoryRecordStore, NullProjection, SQLiteRecordStore
 from l9_graphite_memory.contracts import (
     EvidenceKind,
     EvidenceRef,
@@ -133,3 +133,38 @@ def test_concurrent_retries_on_sqlite_resolve_to_one_record(tmp_path: Path, prin
     assert statuses.count(WriteStatus.ADMITTED) == 1
     assert statuses.count(WriteStatus.DUPLICATE) == 7
     assert len({receipt.record_id for receipt in receipts}) == 1
+
+
+def test_same_digest_hint_never_changes_admission(principal, monkeypatch) -> None:
+    """M-H2: the same-digest hint is a warning only; admission is identical without it."""
+
+    hinted = MemoryService(InMemoryRecordStore(), NullProjection())
+    hinted.initialize()
+    first = hinted.write(principal, _request("identical fact", key="op-hint-1"))
+    second = hinted.write(principal, _request("identical fact", key="op-hint-2"))
+    replay = hinted.write(principal, _request("identical fact", key="op-hint-1"))
+
+    unhinted = MemoryService(InMemoryRecordStore(), NullProjection())
+    unhinted.initialize()
+    monkeypatch.setattr(unhinted.store, "find_by_digest", lambda *args: None)
+    plain_first = unhinted.write(principal, _request("identical fact", key="op-hint-1"))
+    plain_second = unhinted.write(principal, _request("identical fact", key="op-hint-2"))
+    plain_replay = unhinted.write(principal, _request("identical fact", key="op-hint-1"))
+
+    hint = [w for w in second.warnings if w.startswith("same_digest_active_record:")]
+    assert hint and str(first.record_id) in hint[0]
+    assert not any(w.startswith("same_digest_active_record:") for w in first.warnings)
+    assert not any(w.startswith("same_digest_active_record:") for w in plain_second.warnings)
+    # Identical content under distinct operations is admitted with or without the
+    # hint, and the replay of a key is a duplicate either way (ADR-071).
+    assert (
+        [first.status, second.status, replay.status]
+        == [
+            plain_first.status,
+            plain_second.status,
+            plain_replay.status,
+        ]
+        == [WriteStatus.ADMITTED, WriteStatus.ADMITTED, WriteStatus.DUPLICATE]
+    )
+    assert second.record_id != first.record_id
+    assert hinted.store.stats()["records"] == unhinted.store.stats()["records"] == 2

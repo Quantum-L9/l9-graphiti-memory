@@ -1010,6 +1010,22 @@ class PostgresRecordStore:
             row = cursor.fetchone()
         return self._row_to_record(row) if row else None
 
+    def find_by_digest(
+        self, tenant_id: str, namespace: str, normalized_digest: str
+    ) -> MemoryRecord | None:
+        with self._cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT record_json FROM memory_records
+                WHERE tenant_id = %s AND namespace = %s AND normalized_digest = %s AND state = %s
+                ORDER BY created_at, record_id
+                LIMIT 1
+                """,
+                (tenant_id, namespace, normalized_digest, MemoryState.ACTIVE.value),
+            )
+            row = cursor.fetchone()
+        return self._row_to_record(row) if row else None
+
     def search_records(
         self,
         tenant_id: str,
