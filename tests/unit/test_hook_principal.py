@@ -27,9 +27,15 @@ from l9_graphite_memory.contracts.identity import (
     HookEnvelope,
 )
 from l9_graphite_memory.errors import AuthenticationError, AuthorizationError, ConfigurationError
-from l9_graphite_memory.mcp_tools import MCPToolApplication, tool_definitions, tool_definitions_for
+from l9_graphite_memory.mcp_tools import (
+    SURFACE_CLAIM_WARNING,
+    MCPToolApplication,
+    tool_definitions,
+    tool_definitions_for,
+)
 from l9_graphite_memory.repository_corpus import RepositoryCorpusError
 from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.memory_service import HOOK_TRUST_CAP, TRUST_CLAMPED_WARNING
 from tests.unit.test_derived_grants import MIXED
 
 CLIENT_ID = "hook-m2m-client"
@@ -253,9 +259,36 @@ def test_a_request_over_the_byte_bound_is_refused(service, principal) -> None:
         _write(service, principal, content="x" * 5000)
 
 
-def test_a_caller_cannot_forge_hook_provenance(service, principal) -> None:
-    with pytest.raises(AuthorizationError, match="the server stamps it"):
-        _write(service, principal, tags=["hook-surface:cursor"])
+def test_a_mismatched_hook_surface_tag_cannot_become_hook_provenance(service, principal) -> None:
+    """D25: a hook's caller hook-surface: tag other than its envelope stamp is
+    stored as claimed-hook-surface:, with a warning, never as provenance."""
+
+    receipt = _write(service, principal, tags=["hook-surface:cursor"])
+    assert receipt.status is WriteStatus.ADMITTED, receipt.admission.reasons
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert "claimed-hook-surface:cursor" in record.tags
+    assert "hook-surface:cursor" not in record.tags
+    assert [tag for tag in record.tags if tag.startswith("hook-surface:")] == [
+        "hook-surface:claude-code"
+    ]
+    assert any(w.startswith(SURFACE_CLAIM_WARNING) for w in receipt.warnings)
+
+
+def test_the_governance_carrier_tag_shape_is_accepted_with_one_stamp(service, principal) -> None:
+    """D25: Cursor-Governance's hosted carrier sends memory.ingest as the hook
+    principal with its own envelope stamp; that tag is the server stamp, stored
+    once, with no claim warning."""
+
+    receipt = _write(
+        service, principal, tags=["decision", "carrier:hosted", "hook-surface:claude-code"]
+    )
+    assert receipt.status is WriteStatus.ADMITTED, receipt.admission.reasons
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert {"decision", "carrier:hosted"} <= set(record.tags)
+    assert [tag for tag in record.tags if "hook-surface:" in tag] == ["hook-surface:claude-code"]
+    assert not any(w.startswith(SURFACE_CLAIM_WARNING) for w in receipt.warnings)
 
 
 def test_a_close_class_outside_the_envelope_is_refused(service) -> None:
@@ -390,3 +423,60 @@ def test_a_hook_principal_is_offered_only_its_bound_tools(principal) -> None:
 def test_other_principals_see_the_full_tool_list() -> None:
     person = MemoryPrincipal(principal_id="p", tenant_id="t")
     assert tool_definitions_for(person) == tool_definitions()
+
+
+# --- trust cap and reserved tags (ADR-044 amendment 2026-12-01) ---------------
+
+
+def test_a_hook_write_is_capped_at_the_hook_trust(service, principal) -> None:
+    receipt = _write(service, principal, source_trust=1.0)
+    assert receipt.status is WriteStatus.ADMITTED, receipt.admission.reasons
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == HOOK_TRUST_CAP == 0.6
+    assert any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_an_omitted_hook_trust_is_the_hook_cap(service, principal) -> None:
+    receipt = _write(service, principal)
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == HOOK_TRUST_CAP
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_a_hook_close_carries_the_hook_cap(service, principal) -> None:
+    MCPToolApplication(service).call(
+        principal, "memory.close", {"namespace": NAMESPACE, "summary": "closed"}
+    )
+    records = service.store.list_records(principal.tenant_id, NAMESPACE)
+    assert records and all(record.provenance.source_trust == HOOK_TRUST_CAP for record in records)
+
+
+def test_a_hook_stamp_is_not_an_oauth_surface_stamp(service, principal) -> None:
+    receipt = _write(service, principal)
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert not any(tag.startswith("surface:") for tag in record.tags)
+
+
+def test_a_hook_surface_tag_has_no_server_value_and_is_claimed(service, principal) -> None:
+    receipt = _write(service, principal, tags=["surface:claude-code-web"])
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert "claimed-surface:claude-code-web" in record.tags
+    assert "hook-surface:claude-code" in record.tags
+    assert any(w.startswith(SURFACE_CLAIM_WARNING) for w in receipt.warnings)
+
+
+@pytest.mark.parametrize("tag", ["actor:claude-code", "claimed-hook-surface:claude-code"])
+def test_a_hook_cannot_send_actor_or_claimed_tags(service, principal, tag) -> None:
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _write(service, principal, tags=[tag])
+
+
+def test_an_agent_tag_is_not_reserved_for_a_hook(service, principal) -> None:
+    receipt = _write(service, principal, tags=["agent:claude-code"])
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert "agent:claude-code" in record.tags

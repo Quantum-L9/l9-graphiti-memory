@@ -828,6 +828,109 @@ def test_claude_writes_and_a_granted_cursor_reader_reads_back(cross_agent_client
     _assert_refused_read(cross_agent_client, stranger_token, receipt["record_id"], nonce)
 
 
+# --- trust cap and surface claims over the wire (M-D, lane L4) ----------------
+# Spec §8 exit criterion 3.2.0: trust above the door cap is clamped, and a
+# caller surface tag cannot stand in for the server's surface stamp.
+
+BOUND_SURFACE = ACTORS[SUBJECT][CLIENT_ID]["surface_ref"]
+
+
+def _bound_write(http: Any, issuer: FakeIssuer, **arguments: Any) -> dict[str, Any]:
+    response = _post(
+        http,
+        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, **arguments}),
+        token=issuer.access_token(),
+    )
+    assert response.status_code == 200, response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    return receipt
+
+
+def test_an_oauth_source_trust_above_the_cap_is_stored_at_the_cap_over_the_wire(
+    bound_client, issuer, service
+) -> None:
+    """ADR-044 amendment 2026-12-01 (D14): the OAuth agent door caps trust at 0.8."""
+
+    receipt = _bound_write(bound_client, issuer, content="trust probe", source_trust=1.0)
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None
+    assert record.provenance.source_trust == 0.8
+    assert any(warning.startswith("source_trust_clamped") for warning in receipt["warnings"])
+
+
+def test_a_caller_surface_tag_other_than_the_binding_is_claimed_over_the_wire(
+    bound_client, issuer, service
+) -> None:
+    """D25 supersedes the spec's "refused" wording: a caller surface tag that
+    differs from the operator binding is stored as ``claimed-surface:<s>`` with
+    a receipt warning, and the server's own ``surface:`` stamp is present."""
+
+    receipt = _bound_write(
+        bound_client, issuer, content="surface probe", tags=["surface:claude-code-web"]
+    )
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None
+    assert "claimed-surface:claude-code-web" in record.tags
+    assert f"surface:{BOUND_SURFACE}" in record.tags
+    assert "surface:claude-code-web" not in record.tags
+    assert any(warning.startswith("surface_tag_claimed") for warning in receipt["warnings"])
+
+
+# --- M-D: a seeded credential is stored redacted on the OAuth and hook doors ---
+# MEM-STATE-01 slice M-D (lane L5). Fixture convention (DOC-2): the token is
+# assembled at runtime from a split prefix, so no literal token shape sits in
+# this source and the value is not a real credential.
+
+SEEDED_GITHUB_TOKEN = "g" + "hp_" + "Placeholdr" * 4
+
+
+def _assert_stored_redacted(response: Any, service: MemoryService) -> None:
+    assert response.status_code == 200, response.text
+    assert SEEDED_GITHUB_TOKEN not in response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None
+    assert SEEDED_GITHUB_TOKEN not in record.content
+    assert "[SECRET_REDACTED]" in record.content
+    assert record.metadata["pii_types"] == ["github_token"]
+
+
+def test_a_seeded_github_token_is_stored_redacted_on_the_oauth_door(
+    bound_client, issuer, service
+) -> None:
+    response = _post(
+        bound_client,
+        tool(
+            "memory.write_agent",
+            {
+                "namespace": HOME_NAMESPACE,
+                "content": f"ci pushes with {SEEDED_GITHUB_TOKEN} on the oauth door",
+            },
+        ),
+        token=issuer.access_token(),
+    )
+    _assert_stored_redacted(response, service)
+
+
+def test_a_seeded_github_token_is_stored_redacted_on_the_hook_door(
+    hook_client, issuer, service
+) -> None:
+    response = _post(
+        hook_client,
+        tool(
+            "memory.ingest",
+            {
+                "namespace": HOME_NAMESPACE,
+                "content": f"hook close note: ci pushes with {SEEDED_GITHUB_TOKEN}",
+            },
+        ),
+        token=_hook_token(issuer),
+    )
+    _assert_stored_redacted(response, service)
+
+
 # --- M-C1 read selectors over the OAuth door (MEM-STATE-01 exit §8, lane L2) --
 # Kept in its own block: L4 and other lanes append their own cases to this file.
 
@@ -935,57 +1038,3 @@ def test_m_c1_a_granted_reader_of_another_subject_is_named_on_its_receipt(
     assert READER not in json.dumps(
         {key: found[key] for key in ("reader_agent_id", "reader_surface_ref")}
     )
-
-
-# --- M-D: a seeded credential is stored redacted on the OAuth and hook doors ---
-# MEM-STATE-01 slice M-D (lane L5). Fixture convention (DOC-2): the token is
-# assembled at runtime from a split prefix, so no literal token shape sits in
-# this source and the value is not a real credential.
-
-SEEDED_GITHUB_TOKEN = "g" + "hp_" + "Placeholdr" * 4
-
-
-def _assert_stored_redacted(response: Any, service: MemoryService) -> None:
-    assert response.status_code == 200, response.text
-    assert SEEDED_GITHUB_TOKEN not in response.text
-    receipt = tool_payload(response.json())
-    assert receipt["status"] == "admitted", receipt
-    record = service.store.get_record(UUID(receipt["record_id"]))
-    assert record is not None
-    assert SEEDED_GITHUB_TOKEN not in record.content
-    assert "[SECRET_REDACTED]" in record.content
-    assert record.metadata["pii_types"] == ["github_token"]
-
-
-def test_a_seeded_github_token_is_stored_redacted_on_the_oauth_door(
-    bound_client, issuer, service
-) -> None:
-    response = _post(
-        bound_client,
-        tool(
-            "memory.write_agent",
-            {
-                "namespace": HOME_NAMESPACE,
-                "content": f"ci pushes with {SEEDED_GITHUB_TOKEN} on the oauth door",
-            },
-        ),
-        token=issuer.access_token(),
-    )
-    _assert_stored_redacted(response, service)
-
-
-def test_a_seeded_github_token_is_stored_redacted_on_the_hook_door(
-    hook_client, issuer, service
-) -> None:
-    response = _post(
-        hook_client,
-        tool(
-            "memory.ingest",
-            {
-                "namespace": HOME_NAMESPACE,
-                "content": f"hook close note: ci pushes with {SEEDED_GITHUB_TOKEN}",
-            },
-        ),
-        token=_hook_token(issuer),
-    )
-    _assert_stored_redacted(response, service)
