@@ -15,6 +15,8 @@ import pytest
 
 from l9_graphite_memory.contracts import (
     SEARCH_SELECTOR_CANONICALIZATION,
+    SEARCH_SELECTOR_CANONICALIZATION_V1,
+    SEARCH_SELECTOR_CANONICALIZATION_V2,
     MemorySearchRequest,
     OperationStatus,
     SearchReceipt,
@@ -452,7 +454,8 @@ def _search_receipt(**overrides: Any) -> dict[str, Any]:
         query="x",
         namespaces_authorized=("repo-a",),
         result_digest="sha256:" + "0" * 64,
-        selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION,
+        # A plain request uses only 3.1.0 selectors, so it is answered under v1 (D27).
+        selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION_V1,
     ).model_dump(mode="json")
     receipt.update(overrides)
     return receipt
@@ -467,7 +470,7 @@ def test_a_search_response_with_extra_fields_parses() -> None:
     receipt = _search_receipt(future_top_level={"a": 1})
     receipt["strategies_failed"] = {}
     parsed = _search(receipt)
-    assert parsed.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
+    assert parsed.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1
     assert parsed.query == "x"
 
 
@@ -480,7 +483,7 @@ def test_a_nested_unknown_field_is_dropped_not_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    "canonicalization", ["memory.search-selectors/v0", "memory.search-selectors/v1", None]
+    "canonicalization", ["memory.search-selectors/v0", "memory.search-selectors/v2", None]
 )
 def test_a_search_under_another_canonicalization_is_refused(
     canonicalization: str | None,
@@ -541,7 +544,8 @@ def _sent_arguments(client: ScriptedClient, tool: str) -> dict[str, Any]:
 def test_search_sends_the_m_c1_selectors_it_sets() -> None:
     from datetime import datetime, timezone
 
-    client = ScriptedClient(iter([*handshake(), result(_search_receipt())]))
+    receipt = _search_receipt(selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION_V2)
+    client = ScriptedClient(iter([*handshake(), result(receipt)]))
     client.search(
         MemorySearchRequest(
             query="x",
@@ -615,3 +619,13 @@ def test_a_3_1_0_shaped_client_connects_to_a_server_advertising_the_canonicaliza
     assert isinstance(capabilities, shaped_3_1_0)
     assert capabilities.contract_version == _capabilities()["contract_version"]
     assert not hasattr(capabilities, "search_selector_canonicalization")
+
+
+def test_a_v2_request_answered_under_v1_is_refused() -> None:
+    """A server that answered a selector-bearing search under v1 may have
+    ignored the selector: its hits could be unfiltered, so they are refused."""
+
+    client = ScriptedClient(iter([*handshake(), result(_search_receipt())]))
+    with pytest.raises(RemoteMemoryError) as caught:
+        client.search(MemorySearchRequest(query="x", namespaces=("repo-a",), author="agent-a"))
+    assert caught.value.kind is RemoteFailureKind.CONTRACT_MISMATCH

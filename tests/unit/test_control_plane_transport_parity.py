@@ -278,13 +278,14 @@ def test_search_canonicalization_is_already_on_the_pre_m0_search_receipt(
 ) -> None:
     """The client's canonicalization check reads only what a 3.1.0 server sends."""
 
-    from l9_graphite_memory.contracts import SEARCH_SELECTOR_CANONICALIZATION, SearchReceipt
+    from l9_graphite_memory.contracts import SEARCH_SELECTOR_CANONICALIZATION_V1, SearchReceipt
 
     receipt = MCPToolApplication(memory_service).call(
         principal, "memory.search", {"query": "x", "namespaces": ["repo-a"]}
     )
     assert isinstance(receipt, SearchReceipt)
-    assert receipt.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
+    # A search using only the 3.1.0 selectors is answered under v1 (D27).
+    assert receipt.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1
 
 
 def test_the_remote_client_sends_only_advertised_arguments() -> None:

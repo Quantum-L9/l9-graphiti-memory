@@ -30,6 +30,8 @@ from datetime import datetime, timedelta, timezone
 from l9_graphite_memory.admission.normalization import canonical_json, sha256_text
 from l9_graphite_memory.contracts import (
     SEARCH_SELECTOR_CANONICALIZATION,
+    SEARCH_SELECTOR_CANONICALIZATION_V1,
+    SEARCH_SELECTOR_CANONICALIZATION_V2,
     MemoryClass,
     MemorySearchRequest,
     MemoryWriteRequest,
@@ -74,11 +76,13 @@ def _write(service, principal, content: str, **kwargs):
 
 
 def test_the_identity_covers_every_selector_the_planner_filters_on() -> None:
-    identity = MemorySearchRequest(query="task").selector_identity()
+    # A v2 request: the identity shape that carries every selector.
+    identity = MemorySearchRequest(query="task", author="agent-a").selector_identity()
     for selector in BOUND_SELECTORS:
         assert selector in identity, f"{selector} changes the result set and must be bound"
     assert identity["query"] == "task"
-    assert identity["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
+    assert identity["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION_V2
+    assert SEARCH_SELECTOR_CANONICALIZATION == SEARCH_SELECTOR_CANONICALIZATION_V2
 
 
 def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None:
@@ -97,7 +101,9 @@ def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None
         # records the planner selects.
         "token_budget",
     }
-    identity = set(MemorySearchRequest(query="q").selector_identity())
+    # The v2 identity is the full shape; v1 omits only the M-C1 selectors,
+    # which a v1 request by definition does not use.
+    identity = set(MemorySearchRequest(query="q", author="a").selector_identity())
     identity.discard("canonicalization")
     fields = set(MemorySearchRequest.model_fields)
     unaccounted = fields - identity - not_result_affecting
@@ -198,8 +204,16 @@ def test_each_selector_alone_changes_the_identity() -> None:
 
 def test_the_identity_is_stamped_with_memory_s_own_canonicalization() -> None:
     """So a change to this normalization can never read as a changed request."""
-    identity = MemorySearchRequest(query="q").selector_identity()
-    assert identity["canonicalization"] == "memory.search-selectors/v2"
+    assert MemorySearchRequest(query="q").selector_identity()["canonicalization"] == (
+        "memory.search-selectors/v1"
+    )
+    for selector in (
+        {"author": "a"},
+        {"recorded_after": datetime(2026, 9, 7, tzinfo=timezone.utc)},
+        {"idempotency_key": "k"},
+    ):
+        identity = MemorySearchRequest(query="q", **selector).selector_identity()
+        assert identity["canonicalization"] == "memory.search-selectors/v2", selector
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +239,7 @@ def test_the_receipt_binds_every_selector_and_a_request_digest(memory_service, p
     assert receipt.min_confidence == 0.1
     assert receipt.include_superseded is False
     assert receipt.include_archived is False
-    assert receipt.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
+    assert receipt.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1
     assert len(receipt.request_digest) == 64
 
 
@@ -306,11 +320,37 @@ def test_hydrate_carries_the_selector_through_to_its_search(memory_service, prin
 
 
 def test_v2_identity_carries_every_m_c1_selector_even_when_unset() -> None:
-    """One shape for every v2 identity: an unset selector is present as None."""
-    identity = MemorySearchRequest(query="q").selector_identity()
-    assert identity["author"] is None
+    """One shape for every v2 identity: an unused M-C1 selector is present as None."""
+    identity = MemorySearchRequest(query="q", author="agent-a").selector_identity()
+    assert identity["author"] == "agent-a"
     assert identity["recorded_after"] is None
     assert identity["idempotency_key"] is None
+
+
+def test_a_v1_request_keeps_the_3_1_0_identity_and_digest() -> None:
+    """D27: a request using only 3.1.0 selectors is identified exactly as 3.1.0
+    identified it, so its request digest is unchanged for a pinned client."""
+    at = datetime(2026, 9, 7, tzinfo=timezone.utc)
+    request = MemorySearchRequest(
+        query="q", namespaces=("repo-a",), tags=("b", "a"), limit=5, valid_at=at
+    )
+    as_3_1_0 = {
+        "canonicalization": "memory.search-selectors/v1",
+        "query": "q",
+        "namespaces": ["repo-a"],
+        "tags": ["a", "b"],
+        "memory_classes": [],
+        "limit": 5,
+        "valid_at": at.isoformat(),
+        "recorded_before": None,
+        "include_superseded": False,
+        "include_archived": False,
+        "min_confidence": 0.0,
+    }
+    assert request.selector_identity() == as_3_1_0
+    assert sha256_text(canonical_json(request.selector_identity())) == sha256_text(
+        canonical_json(as_3_1_0)
+    )
 
 
 def test_each_m_c1_selector_value_gets_its_own_digest() -> None:
