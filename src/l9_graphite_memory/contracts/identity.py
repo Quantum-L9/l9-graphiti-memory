@@ -89,10 +89,11 @@ IDENTITY_RESOLVER_REF = "l9.cursor-governance/resolver/runtime-agent-identity@1"
 IDENTITY_PROJECTION_REF = "l9.projection/cursor-governance-identity@1"
 IDENTITY_BINDING_REF = "l9.cursor-governance/identity-binding@1"
 AGENT_BINDINGS_REF = "l9.cursor-governance/agent-bindings@2"
-#: Exact ``Quantum-L9/.github`` main revision the consumed identity projection
-#: must have been generated from. Bumped only when the global identity
-#: authority is re-projected; a stale or candidate revision is rejected.
-GLOBAL_IDENTITY_AUTHORITY_REVISION = "d0d292721046cc5e6e5083ee798aa652728d9af1"
+#: Server-side operator configuration holding the identity projection receipt
+#: (``l9.projection-receipt/v1``) whose revision and digests a resolved
+#: assertion must carry. The operator pins it; a request never supplies it
+#: (ADR-083, 2026-12-01).
+IDENTITY_AUTHORITY_RECEIPT_ENV = "L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON"
 #: ``governing_coordinates`` keys a resolved assertion must carry.
 REQUIRED_GOVERNING_COORDINATES: tuple[str, ...] = (
     "global_identity_authority_revision",
