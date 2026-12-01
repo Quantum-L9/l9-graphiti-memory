@@ -383,8 +383,8 @@ def verify_canonical_identity_assertion(
     )
     if not surface_ok:
         raise AuthenticationError("malformed surface coordinate")
-    receipt = authority_receipt if authority_receipt is not None else (
-        load_identity_authority_receipt()
+    receipt = (
+        authority_receipt if authority_receipt is not None else (load_identity_authority_receipt())
     )
     _verify_assertion_provenance(parsed, agent_id=agent_id, authority_receipt=receipt)
     return parsed

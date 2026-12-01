@@ -289,8 +289,8 @@ class IdentityAssertion(BaseModel):
         return lifted
 
 
-_REVISION_PATTERN = r"\A[0-9a-f]{40}\Z"
-_SEMANTIC_DIGEST_PATTERN = r"\Asha256:[0-9a-f]{64}\Z"
+_REVISION_PATTERN = r"^[0-9a-f]{40}$"
+_SEMANTIC_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 
 class IdentityAuthorityReceipt(BaseModel):
@@ -341,9 +341,7 @@ class IdentityAuthorityReceipt(BaseModel):
         expect(receipt, "schema", "", IDENTITY_PROJECTION_RECEIPT_SCHEMA)
         projection = mapping(receipt, "projection", "")
         expect(projection, "artifact_ref", "projection.", IDENTITY_PROJECTION_REF)
-        expect(
-            projection, "source_repository", "projection.", GLOBAL_IDENTITY_AUTHORITY_REPOSITORY
-        )
+        expect(projection, "source_repository", "projection.", GLOBAL_IDENTITY_AUTHORITY_REPOSITORY)
         sources = mapping(projection, "sources", "projection.")
         actor = mapping(sources, "actor_registry", "projection.sources.")
         expect(actor, "artifact_ref", "projection.sources.actor_registry.", ACTOR_REGISTRY_REF)
@@ -353,9 +351,7 @@ class IdentityAuthorityReceipt(BaseModel):
         )
         output = mapping(receipt, "output", "")
         return cls(
-            global_identity_authority_revision=member(
-                projection, "source_revision", "projection."
-            ),
+            global_identity_authority_revision=member(projection, "source_revision", "projection."),
             identity_projection_digest=member(output, "digest", "output."),
             actor_registry_digest=member(actor, "digest", "projection.sources.actor_registry."),
             surface_registry_digest=member(

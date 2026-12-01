@@ -561,3 +561,106 @@ Tests: `tests/regression/test_l3_mcp_06.py`.
 
 Rollback condition: none needed; a rollback would only restore inaccurate
 wording.
+
+## Amendment — identity authority coordinates come from an operator-pinned receipt (2026-12-01)
+
+Campaign `memory-last-mile-v1`, lane G2-IDENTITY-RECEIPT (CTO decision: option
+A, recorded as the follow-on to D2). Ships in the first release after 3.1.0.
+
+Text this supersedes: in "Provenance and currentness", the sentence that
+`global_identity_authority_revision` "must equal the exact `Quantum-L9/.github`
+main revision pinned as `GLOBAL_IDENTITY_AUTHORITY_REVISION` in
+`contracts/identity.py`. That pin is bumped only when the global identity
+authority is re-projected." The constant no longer exists.
+
+### Rule
+
+The server operator pins the consumer's identity projection receipt
+(`l9.projection-receipt/v1`, the document Cursor-Governance writes as
+`generated/governance/canonical_identity.receipt.yaml`) as JSON in
+`L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON`. A resolved identity assertion is
+consumed only when four of its `governing_coordinates` equal that receipt:
+
+| Assertion coordinate | Receipt member |
+|---|---|
+| `global_identity_authority_revision` | `projection.source_revision` |
+| `identity_projection_digest` | `output.digest` |
+| `actor_registry_digest` | `projection.sources.actor_registry.digest` |
+| `surface_registry_digest` | `projection.sources.surface_registry.digest` |
+
+The receipt itself is validated before any comparison: `schema` is
+`l9.projection-receipt/v1`; `projection.artifact_ref` is
+`l9.projection/cursor-governance-identity@1`; `projection.source_repository`
+is `Quantum-L9/.github`; the two registry sources name
+`l9.actor-registry/global@1` and `l9.surface-registry/global@1`;
+`source_revision` is a 40-character lowercase hex commit id; every digest is
+`sha256:<64 lowercase hex>`. Unknown receipt members are ignored.
+
+Every other provenance rule above is unchanged: the evidence refs, the
+resolver ref, the three fixed coordinate refs, and the digest syntax of the
+three digests.
+
+### Fail-closed behaviour
+
+There is no built-in revision and no fallback. An unset or empty
+`L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON`, unparseable JSON, or a receipt
+failing any rule above refuses every canonical identity assertion with
+`AuthenticationError`. The message names the variable. An assertion whose
+bound coordinate differs from the receipt is refused with the existing message
+`identity assertion governing coordinate <key> is not <receipt value>`.
+
+The receipt is server-side configuration only. Neither door reads it from the
+assertion, its HMAC, or a request header. A member named like a receipt inside
+an assertion is ignored, as unknown assertion keys already are.
+
+The check runs where the assertion is verified, per request on the HTTP
+signed-agent door and per door resolution on stdio. Neither door refuses to
+start without the receipt in this change, because the startup paths
+(`server.py`, `authz/remote_agent.py`) are outside this lane. Until a startup
+check is added, a missing receipt shows up as an authentication refusal on the
+first agent request, not as a startup error.
+
+### Trust
+
+The trust anchor stays the operator, as it already is for
+`L9_MEMORY_AGENT_SIGNING_KEYS_JSON` and `L9_MEMORY_AGENT_GRANTS_JSON`. The
+change is stricter than the constant: the three digests become bound as well
+as the revision. Re-projecting the identity authority no longer needs a memory
+release; it needs the operator to pin the new receipt.
+
+### Rollout
+
+Before or with the release that carries this change, set
+`L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON` to the receipt the consumer's
+assertions are built from (today Cursor-Governance's
+`generated/governance/canonical_identity.receipt.yaml`, projected at
+`Quantum-L9/.github` `d0d29272`) on:
+
+1. every remote deployment running `L9_MEMORY_HTTP_AUTH_MODE=signed-agent`
+   (the hosted memory service). The value sits beside
+   `L9_MEMORY_AGENT_SIGNING_KEYS_JSON` and `L9_MEMORY_AGENT_GRANTS_JSON`;
+2. every stdio server spawned with `L9_MEMORY_AGENTS_DOOR_SECRET`, which in
+   practice is the consumer's MCP launcher (Cursor-Governance
+   `ops/memory/run_memory_mcp.sh`) and its exact-head memory lifecycle proof
+   workflow. The consumer exports its own receipt into the server environment;
+3. any test or CI harness that drives the signed agent door.
+
+Deployments that use only the human door, OAuth, bearer, hook principals or
+the Tier 3 local principal verify no canonical identity assertion and need
+nothing.
+
+Whenever the consumer re-projects, the operator replaces the receipt in the
+same change that moves the consumer's assertions.
+
+### Tests
+
+`tests/unit/test_identity_authority_revision.py` (four-coordinate binding,
+superseded revisions, unset and malformed receipts, receipt smuggled into the
+assertion, constant removed) and `tests/unit/test_signed_assertion.py` (golden
+vector verified against a pinned test receipt).
+
+### Rollback condition
+
+Revert to a pinned constant only if operators cannot provision the variable
+before the release. A rollback reintroduces a memory release for every
+re-projection and drops the digest binding.
