@@ -13,7 +13,12 @@ from typing import Any
 
 import pytest
 
-from l9_graphite_memory.contracts import MemorySearchRequest
+from l9_graphite_memory.contracts import (
+    SEARCH_SELECTOR_CANONICALIZATION,
+    MemorySearchRequest,
+    OperationStatus,
+    SearchReceipt,
+)
 from l9_graphite_memory.contracts.capabilities import build_capabilities
 from l9_graphite_memory.mcp_tools import canonical_tool_names
 from l9_graphite_memory.remote_client import (
@@ -226,7 +231,6 @@ def test_connect_binds_the_contract_and_carries_the_negotiated_revision() -> Non
         {"remote_mcp_contract_version": "memory-remote-mcp/v2"},
         {"http_mcp_protocol_versions": ["2025-06-18"]},
         {"transports": []},
-        {"unexpected_field": True},
     ],
 )
 def test_a_server_outside_the_contract_is_refused(overrides: dict[str, Any]) -> None:
@@ -428,3 +432,92 @@ def test_a_bad_timeout_variable_is_a_configuration_failure(raw: str) -> None:
     with pytest.raises(RemoteMemoryError) as caught:
         RemoteMemoryClient.from_environment(environ=env)
     assert caught.value.kind is RemoteFailureKind.CONFIGURATION
+
+
+# -- M-0 compatibility: additive responses, strict selectors ---------------
+
+
+def test_a_capability_receipt_with_an_unknown_field_binds() -> None:
+    """A newer server may add receipt fields; a pinned client must still bind (M-0)."""
+
+    client = ScriptedClient(iter(handshake(unexpected_field=True)))
+    capabilities = client.connect()
+    assert capabilities.contract_version == _capabilities()["contract_version"]
+    assert not hasattr(capabilities, "unexpected_field")
+
+
+def _search_receipt(**overrides: Any) -> dict[str, Any]:
+    receipt = SearchReceipt(
+        status=OperationStatus.COMPLETE,
+        query="x",
+        namespaces_authorized=("repo-a",),
+        result_digest="sha256:" + "0" * 64,
+        selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION,
+    ).model_dump(mode="json")
+    receipt.update(overrides)
+    return receipt
+
+
+def _search(receipt: dict[str, Any]) -> SearchReceipt:
+    client = ScriptedClient(iter([*handshake(), result(receipt)]))
+    return client.search(MemorySearchRequest(query="x", namespaces=("repo-a",)))
+
+
+def test_a_search_response_with_extra_fields_parses() -> None:
+    receipt = _search_receipt(future_top_level={"a": 1})
+    receipt["strategies_failed"] = {}
+    parsed = _search(receipt)
+    assert parsed.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
+    assert parsed.query == "x"
+
+
+def test_a_nested_unknown_field_is_dropped_not_refused() -> None:
+    capabilities = _capabilities()
+    capabilities["transports"][0]["future_nested"] = "x"
+    client = ScriptedClient(iter([initialize(), 202, result(capabilities)]))
+    bound = client.connect()
+    assert bound.transports[0].transport == capabilities["transports"][0]["transport"]
+
+
+@pytest.mark.parametrize("canonicalization", ["memory.search-selectors/v0", None])
+def test_a_search_under_another_canonicalization_is_refused(
+    canonicalization: str | None,
+) -> None:
+    """A server that may have ignored a selector never yields its hits (fail closed)."""
+
+    with pytest.raises(RemoteMemoryError) as caught:
+        _search(_search_receipt(selector_canonicalization=canonicalization))
+    assert caught.value.kind is RemoteFailureKind.CONTRACT_MISMATCH
+    assert "selector canonicalization" in str(caught.value)
+
+
+def test_a_search_receipt_omitting_canonicalization_is_refused() -> None:
+    receipt = _search_receipt()
+    del receipt["selector_canonicalization"]
+    with pytest.raises(RemoteMemoryError) as caught:
+        _search(receipt)
+    assert caught.value.kind is RemoteFailureKind.CONTRACT_MISMATCH
+
+
+@pytest.mark.parametrize(
+    "receipt_change",
+    [
+        {"status": "not-a-status"},  # a known field with a wrong value
+        {"query": None},
+    ],
+)
+def test_a_wrong_known_field_is_still_a_contract_mismatch(receipt_change: dict[str, Any]) -> None:
+    with pytest.raises(RemoteMemoryError) as caught:
+        _search(_search_receipt(**receipt_change, future_field=1))
+    assert caught.value.kind is RemoteFailureKind.CONTRACT_MISMATCH
+
+
+def test_requests_stay_strict() -> None:
+    """Tolerance is for responses only: a request model still forbids unknown fields."""
+
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        MemorySearchRequest.model_validate(
+            {"query": "x", "namespaces": ["repo-a"], "unknown_selector": "a"}
+        )
