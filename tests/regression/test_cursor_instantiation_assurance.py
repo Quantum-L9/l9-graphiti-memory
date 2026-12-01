@@ -131,3 +131,41 @@ def test_cli_exposes_client_command_group() -> None:
     assert result.client_target == "cursor"
     assert result.cursor_action == "install"
     assert result.dry_run is True
+
+
+def test_http_entry_satisfies_the_consumer_native_oauth_contract() -> None:
+    """Mirror of the consumer gate the package entry must pass.
+
+    Cursor-Governance classifies the package's managed entry
+    (``ops/memory/mcp_instantiation.classify_managed_config`` and
+    ``ops/memory/auth0_native_oauth.entry_verdict`` /
+    ``authorize_cursor_package_entry``). Its rules, restated: no ``command``,
+    ``env`` or ``headers``; ``type`` an HTTP transport; ``url`` equal to the
+    Memory resource with no userinfo; ``auth.scopes`` exactly
+    ``(memory.read, memory.write)``; ``auth.CLIENT_ID`` the cursor-native
+    public client; no secret ``auth`` field. A stdio entry is UPSTREAM_BLOCKED
+    there, so this regression keeps the remote shape inside that contract.
+    """
+    from l9_graphite_memory.client_config import managed_server_entry
+    from l9_graphite_memory.version import MEMORY_RESOURCE_IDENTIFIER
+
+    config = managed_server_entry(transport="http").as_config()
+    assert not {"command", "args", "env", "headers"} & set(config)
+    assert config["type"] in {"http", "streamable-http", "streamable_http"}
+    assert config["url"] == MEMORY_RESOURCE_IDENTIFIER
+    authority = str(config["url"]).split("://", 1)[1].split("/", 1)[0]
+    assert "@" not in authority
+    auth = config["auth"]
+    assert isinstance(auth, dict)
+    assert tuple(auth["scopes"]) == ("memory.read", "memory.write")
+    assert auth["CLIENT_ID"] == "nj06T2YsyZA1z7om0hoHc8DlmNjaZwz6"
+    assert set(auth) == {"CLIENT_ID", "scopes"}
+
+
+def test_cli_cursor_actions_accept_a_transport_selector() -> None:
+    from l9_graphite_memory.cli import build_parser
+
+    parser = build_parser()
+    for action in ("inspect", "install", "verify", "status", "uninstall"):
+        parsed = parser.parse_args(["client", "cursor", action, "--transport", "http"])
+        assert parsed.transport == "http"
