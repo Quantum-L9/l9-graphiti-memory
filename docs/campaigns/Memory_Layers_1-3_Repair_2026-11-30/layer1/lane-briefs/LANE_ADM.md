@@ -92,7 +92,7 @@ for kind in ("mem","sqlite"):
     def l2():
         r1 = s.write(P("repo-a"), req("repo-a", idempotency_key=""))
         r2 = s.write(P("repo-a"), req("repo-a", idempotency_key=""))
-        return (r1.status.value, r2.status.value, r1.idempotency_key_supplied, r1.idempotency_key != r2.idempotency_key)
+        return (r1.status.value, r2.status.value, r1.idempotency_key_supplied, r1.idempotency_key != r2.idempotency_key)  # gitleaks:allow (field name, not a credential)
     run("L1-002 empty key x2 (status1,status2,supplied,keys_differ)", l2)
     s, st = svc(kind)
     s.admission = AdmissionEngine(AdmissionPolicy(policy_version="audit/custom"))
