@@ -336,7 +336,7 @@ def test_as_of_reads_the_chain_as_it_stood_after_a_retirement(tmp_path: Path, ba
     }
     assert view["head_then"] == "B"
     # Now B is retired: it is not returned, and it no longer marks A.
-    assert view["now"]["canonicalization"] == "memory.search-selectors/v2"
+    assert view["now"]["canonicalization"] == "memory.search-selectors/v1"
     assert view["now"]["pending"] == {"C": [], "A": []}
     assert view["head_now"] == "C"
 

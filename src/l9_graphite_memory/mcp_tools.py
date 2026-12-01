@@ -51,6 +51,7 @@ from l9_graphite_memory.contracts.class_vocabulary import (
 from l9_graphite_memory.contracts.identity import (
     ACTOR_REGISTRY_PREFIX,
     HOOK_PRINCIPAL_TYPE,
+    HOOK_SURFACE_PROVENANCE_PREFIX,
     MEMORY_PRODUCT_REF,
     OAUTH_AUTH_METHOD,
     HostedIdentityCoordinates,
@@ -68,6 +69,7 @@ from l9_graphite_memory.graph.contracts import GraphIntelligenceRequest, GraphOp
 from l9_graphite_memory.graph.service import GraphIntelligenceService, graph_service_for
 from l9_graphite_memory.ingestion import RepositoryBootstrapper
 from l9_graphite_memory.services import GeneratedDataService, MemoryService
+from l9_graphite_memory.services.memory_service import door_trust_cap
 
 
 def _object_schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -158,7 +160,10 @@ def _write_properties(**extra: dict[str, Any]) -> dict[str, Any]:
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "default": 1,
+            "description": (
+                "Lower this record's trust. Omitted, it is the caller's door cap; a value "
+                "above the cap is stored at the cap with a receipt warning (ADR-044)."
+            ),
         },
         "consent": _consent_schema(),
         "evidence": _evidence_schema(),
@@ -706,14 +711,92 @@ def _hook_provenance_evidence(principal: MemoryPrincipal) -> EvidenceRef | None:
     )
 
 
-def _write_tags(principal: MemoryPrincipal, args: dict[str, Any]) -> tuple[str, ...]:
-    """Caller tags, plus the server-stamped ``hook-surface:<surface>`` for a hook."""
+#: Tag prefixes only the server stamps (ADR-044 amendment 2026-12-01). The
+#: surface is a server-derived coordinate: a caller tag that equals this
+#: principal's own server stamp is that stamp; any other caller value is kept
+#: as a ``claimed-`` tag with a receipt warning (decision D25), so it can never
+#: equal or impersonate a server stamp.
+SURFACE_TAG_PREFIX = "surface:"
+SERVER_STAMPED_TAG_PREFIXES: tuple[str, ...] = (
+    SURFACE_TAG_PREFIX,
+    HOOK_SURFACE_PROVENANCE_PREFIX,
+)
+#: Prefix a caller surface or hook-surface claim is rewritten under.
+CLAIMED_TAG_PREFIX = "claimed-"
+#: Caller tags refused on every door: the actor is server-derived, and the
+#: ``claimed-`` forms are written only by the server.
+CALLER_REFUSED_TAG_PREFIXES: tuple[str, ...] = (
+    "actor:",
+    *(f"{CLAIMED_TAG_PREFIX}{prefix}" for prefix in SERVER_STAMPED_TAG_PREFIXES),
+)
+#: Receipt warning prefix for a caller surface claim stored as ``claimed-``.
+SURFACE_CLAIM_WARNING = "surface_tag_claimed"
 
-    tags = tuple(str(value) for value in args.get("tags", []))
+
+def _server_surface_stamps(principal: MemoryPrincipal) -> tuple[str, ...]:
+    """The surface tags the server stamps for this principal on this door."""
+
     envelope = principal.hook_envelope
     if principal.principal_type == HOOK_PRINCIPAL_TYPE and envelope is not None:
-        tags = (*tags, envelope.provenance)
-    return tags
+        return (envelope.provenance,)
+    if principal.auth_method == OAUTH_AUTH_METHOD and principal.surface_ref:
+        return (f"{SURFACE_TAG_PREFIX}{principal.surface_ref}",)
+    return ()
+
+
+def _write_tags(
+    principal: MemoryPrincipal, args: dict[str, Any]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Caller tags plus the server's surface stamp, and receipt warnings.
+
+    The server stamps ``hook-surface:<surface>`` from a hook envelope and
+    ``surface:<surface_ref>`` from an OAuth actor binding when one was bound.
+    On every door a caller ``surface:`` or ``hook-surface:`` tag equal to that
+    stamp is dropped as its duplicate; any other value, including one on a door
+    with no server surface, is stored as ``claimed-<prefix><value>`` with a
+    warning. A caller ``actor:``, ``claimed-surface:`` or
+    ``claimed-hook-surface:`` tag is refused. ``agent:`` is not reserved.
+    """
+
+    stamps = _server_surface_stamps(principal)
+    tags: list[str] = []
+    warnings: list[str] = []
+    for value in args.get("tags", []):
+        tag = str(value)
+        stripped = tag.strip()
+        folded = stripped.lower()
+        refused = next(
+            (prefix for prefix in CALLER_REFUSED_TAG_PREFIXES if folded.startswith(prefix)),
+            None,
+        )
+        if refused is not None:
+            raise AuthorizationError(f"tags cannot set {refused}*; the server stamps it")
+        stamped = next(
+            (prefix for prefix in SERVER_STAMPED_TAG_PREFIXES if folded.startswith(prefix)),
+            None,
+        )
+        if stamped is None:
+            tags.append(tag)
+            continue
+        canonical = f"{stamped}{stripped[len(stamped) :]}"
+        if canonical in stamps:
+            continue  # the server stamp below is this tag
+        claimed = f"{CLAIMED_TAG_PREFIX}{canonical}"
+        tags.append(claimed)
+        warnings.append(
+            f"{SURFACE_CLAIM_WARNING}: caller tag {stripped!r} is not this principal's "
+            f"server-derived surface; stored as {claimed!r} (ADR-044)"
+        )
+    tags.extend(stamps)
+    return tuple(dict.fromkeys(tags)), tuple(warnings)
+
+
+def _with_tag_warnings(receipt: Any, warnings: tuple[str, ...]) -> Any:
+    """Append tag-normalization warnings to a write receipt."""
+
+    if not warnings:
+        return receipt
+    return receipt.model_copy(update={"warnings": (*receipt.warnings, *warnings)})
 
 
 def _dt(value: Any) -> datetime | None:
@@ -980,9 +1063,8 @@ class MCPToolApplication:
             raise RuntimeError(f"internal error in {canonical}") from exc
 
     def _ingest(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
-        return self.service.write(
-            principal, self._write_request(principal, args, tool="memory.ingest")
-        )
+        request, warnings = self._write_request_and_warnings(principal, args, tool="memory.ingest")
+        return _with_tag_warnings(self.service.write(principal, request), warnings)
 
     def _write_agent(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
         # The vocabulary and the agent-lane allowlist both live in
@@ -992,9 +1074,10 @@ class MCPToolApplication:
         # against one lane silently missed everything the other wrote.
         resolved = agent_writable_class(str(args.get("memory_class", "observation")))
         patched_args = {**args, "memory_class": resolved.value}
-        return self.service.write(
-            principal, self._write_request(principal, patched_args, tool=WRITE_AGENT_TOOL)
+        request, warnings = self._write_request_and_warnings(
+            principal, patched_args, tool=WRITE_AGENT_TOOL
         )
+        return _with_tag_warnings(self.service.write(principal, request), warnings)
 
     def _write_request(
         self,
@@ -1003,6 +1086,18 @@ class MCPToolApplication:
         *,
         tool: str,
     ) -> MemoryWriteRequest:
+        return self._write_request_and_warnings(principal, args, tool=tool)[0]
+
+    def _write_request_and_warnings(
+        self,
+        principal: MemoryPrincipal,
+        args: dict[str, Any],
+        *,
+        tool: str,
+    ) -> tuple[MemoryWriteRequest, tuple[str, ...]]:
+        """The typed write request and the tag warnings for its receipt."""
+
+        tags, tag_warnings = _write_tags(principal, args)
         subject = args.get("subject")
         predicate = args.get("predicate")
         object_value = args.get("object")
@@ -1023,7 +1118,7 @@ class MCPToolApplication:
             memory_class=memory_class,
             principal=principal,
         )
-        return MemoryWriteRequest(
+        request = MemoryWriteRequest(
             namespace=str(args["namespace"]),
             memory_class=memory_class,
             content=str(args["content"]),
@@ -1034,13 +1129,19 @@ class MCPToolApplication:
                 source_agent_id=principal.agent_id,
                 tool=tool,
                 extraction_method="direct-mcp/v1",
-                source_trust=float(args.get("source_trust", 1.0)),
+                # Omitted means the door's cap; a caller may only lower it, and
+                # MemoryService clamps anything above the cap (ADR-044).
+                source_trust=(
+                    float(args["source_trust"])
+                    if args.get("source_trust") is not None
+                    else door_trust_cap(principal)
+                ),
             ),
             evidence=_evidence_from_args(args, principal, consent),
             confidence=Confidence(score=float(args.get("confidence", 1.0)), evidence_count=1),
             valid_from=_dt(args.get("valid_from")) or datetime.now(timezone.utc),
             valid_to=_dt(args.get("valid_to")),
-            tags=_write_tags(principal, args),
+            tags=tags,
             idempotency_key=str(args.get("idempotency_key"))
             if args.get("idempotency_key")
             else None,
@@ -1050,13 +1151,16 @@ class MCPToolApplication:
             metadata=_declaration_metadata(args),
             dry_run=bool(args.get("dry_run", False)),
         )
+        return request, tag_warnings
 
     def _write_governed(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
-        return self.service.write_governed(
-            principal,
-            self._write_request(principal, args, tool="memory.write_governed"),
-            task_signature=str(args["task_signature"]),
+        request, warnings = self._write_request_and_warnings(
+            principal, args, tool="memory.write_governed"
         )
+        receipt = self.service.write_governed(
+            principal, request, task_signature=str(args["task_signature"])
+        )
+        return _with_tag_warnings(receipt, warnings)
 
     def _search(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
         request = MemorySearchRequest(

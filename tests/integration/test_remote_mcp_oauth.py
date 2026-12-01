@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -825,3 +826,215 @@ def test_claude_writes_and_a_granted_cursor_reader_reads_back(cross_agent_client
 
     stranger_token = issuer.access_token(sub=STRANGER, azp=CURSOR_CLIENT)
     _assert_refused_read(cross_agent_client, stranger_token, receipt["record_id"], nonce)
+
+
+# --- trust cap and surface claims over the wire (M-D, lane L4) ----------------
+# Spec §8 exit criterion 3.2.0: trust above the door cap is clamped, and a
+# caller surface tag cannot stand in for the server's surface stamp.
+
+BOUND_SURFACE = ACTORS[SUBJECT][CLIENT_ID]["surface_ref"]
+
+
+def _bound_write(http: Any, issuer: FakeIssuer, **arguments: Any) -> dict[str, Any]:
+    response = _post(
+        http,
+        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, **arguments}),
+        token=issuer.access_token(),
+    )
+    assert response.status_code == 200, response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    return receipt
+
+
+def test_an_oauth_source_trust_above_the_cap_is_stored_at_the_cap_over_the_wire(
+    bound_client, issuer, service
+) -> None:
+    """ADR-044 amendment 2026-12-01 (D14): the OAuth agent door caps trust at 0.8."""
+
+    receipt = _bound_write(bound_client, issuer, content="trust probe", source_trust=1.0)
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None
+    assert record.provenance.source_trust == 0.8
+    assert any(warning.startswith("source_trust_clamped") for warning in receipt["warnings"])
+
+
+def test_a_caller_surface_tag_other_than_the_binding_is_claimed_over_the_wire(
+    bound_client, issuer, service
+) -> None:
+    """D25 supersedes the spec's "refused" wording: a caller surface tag that
+    differs from the operator binding is stored as ``claimed-surface:<s>`` with
+    a receipt warning, and the server's own ``surface:`` stamp is present."""
+
+    receipt = _bound_write(
+        bound_client, issuer, content="surface probe", tags=["surface:claude-code-web"]
+    )
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None
+    assert "claimed-surface:claude-code-web" in record.tags
+    assert f"surface:{BOUND_SURFACE}" in record.tags
+    assert "surface:claude-code-web" not in record.tags
+    assert any(warning.startswith("surface_tag_claimed") for warning in receipt["warnings"])
+
+
+# --- M-D: a seeded credential is stored redacted on the OAuth and hook doors ---
+# MEM-STATE-01 slice M-D (lane L5). Fixture convention (DOC-2): the token is
+# assembled at runtime from a split prefix, so no literal token shape sits in
+# this source and the value is not a real credential.
+
+SEEDED_GITHUB_TOKEN = "g" + "hp_" + "Placeholdr" * 4
+
+
+def _assert_stored_redacted(response: Any, service: MemoryService) -> None:
+    assert response.status_code == 200, response.text
+    assert SEEDED_GITHUB_TOKEN not in response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    record = service.store.get_record(UUID(receipt["record_id"]))
+    assert record is not None
+    assert SEEDED_GITHUB_TOKEN not in record.content
+    assert "[SECRET_REDACTED]" in record.content
+    assert record.metadata["pii_types"] == ["github_token"]
+
+
+def test_a_seeded_github_token_is_stored_redacted_on_the_oauth_door(
+    bound_client, issuer, service
+) -> None:
+    response = _post(
+        bound_client,
+        tool(
+            "memory.write_agent",
+            {
+                "namespace": HOME_NAMESPACE,
+                "content": f"ci pushes with {SEEDED_GITHUB_TOKEN} on the oauth door",
+            },
+        ),
+        token=issuer.access_token(),
+    )
+    _assert_stored_redacted(response, service)
+
+
+def test_a_seeded_github_token_is_stored_redacted_on_the_hook_door(
+    hook_client, issuer, service
+) -> None:
+    response = _post(
+        hook_client,
+        tool(
+            "memory.ingest",
+            {
+                "namespace": HOME_NAMESPACE,
+                "content": f"hook close note: ci pushes with {SEEDED_GITHUB_TOKEN}",
+            },
+        ),
+        token=_hook_token(issuer),
+    )
+    _assert_stored_redacted(response, service)
+
+
+# --- M-C1 read selectors over the OAuth door (MEM-STATE-01 exit §8, lane L2) --
+# Kept in its own block: L4 and other lanes append their own cases to this file.
+
+
+def _oauth_write(http: Any, token: str, content: str) -> str:
+    response = _post(
+        http,
+        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": content}),
+        token=token,
+    )
+    assert response.status_code == 200, response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    return str(receipt["record_id"])
+
+
+def _oauth_read(http: Any, token: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    response = _post(http, tool(name, arguments), token=token)
+    assert response.status_code == 200, response.text
+    payload = tool_payload(response.json())
+    assert isinstance(payload, dict), payload
+    return payload
+
+
+def test_m_c1_each_client_finds_the_other_s_write_by_author_and_recorded_after(
+    cross_agent_client, issuer, service
+) -> None:
+    """Claude and Cursor write; each finds the other's record through ``author``
+    plus ``recorded_after`` and never its own, and every read receipt names the
+    reader (agent id and surface) the server derived from its token."""
+
+    nonce = f"mc1-{uuid4().hex}"
+    claude_token = issuer.access_token(sub=SUBJECT, azp=CLAUDE_CLIENT)
+    cursor_token = issuer.access_token(sub=SUBJECT, azp=CURSOR_CLIENT)
+    claude_id = _oauth_write(cross_agent_client, claude_token, f"claude selector note {nonce}")
+    cursor_id = _oauth_write(cross_agent_client, cursor_token, f"cursor selector note {nonce}")
+    claude_recorded = service.store.get_record(UUID(claude_id)).temporal.recorded_at
+    before = (claude_recorded - timedelta(seconds=1)).isoformat()
+
+    readers = {
+        "cursor": (cursor_token, "claude-code", claude_id, cursor_id, CURSOR_BINDING),
+        "claude-code": (claude_token, "cursor", cursor_id, claude_id, CLAUDE_BINDING),
+    }
+    for reader_agent, (token, other, other_id, own_id, binding) in readers.items():
+        selectors = {"author": other, "recorded_after": before}
+        found = _oauth_read(
+            cross_agent_client,
+            token,
+            "memory.search",
+            {"query": nonce, "namespaces": [HOME_NAMESPACE], **selectors},
+        )
+        ids = [hit["record"]["record_id"] for hit in found["hits"]]
+        assert ids == [other_id], found
+        assert own_id not in ids
+        assert found["hits"][0]["record"]["provenance"]["source_agent_id"] == other
+        assert found["author"] == other
+        assert found["recorded_after"] is not None
+        assert found["reader_agent_id"] == reader_agent
+        assert found["reader_surface_ref"] == binding["surface_ref"]
+
+        hydrated = _oauth_read(
+            cross_agent_client,
+            token,
+            "memory.hydrate",
+            {"task": nonce, "namespaces": [HOME_NAMESPACE], **selectors},
+        )
+        served = {rid for section in hydrated["sections"] for rid in section["record_ids"]}
+        assert served == {other_id}, hydrated
+        assert hydrated["reader_agent_id"] == reader_agent
+        assert hydrated["reader_surface_ref"] == binding["surface_ref"]
+
+    # recorded_after is exclusive: bounded at Claude's own write, it is excluded.
+    after_claude = _oauth_read(
+        cross_agent_client,
+        cursor_token,
+        "memory.search",
+        {
+            "query": nonce,
+            "namespaces": [HOME_NAMESPACE],
+            "author": "claude-code",
+            "recorded_after": claude_recorded.isoformat(),
+        },
+    )
+    assert after_claude["hits"] == []
+    assert after_claude["reader_agent_id"] == "cursor"
+
+
+def test_m_c1_a_granted_reader_of_another_subject_is_named_on_its_receipt(
+    cross_agent_client, issuer
+) -> None:
+    nonce = f"mc1-{uuid4().hex}"
+    claude_token = issuer.access_token(sub=SUBJECT, azp=CLAUDE_CLIENT)
+    record_id = _oauth_write(cross_agent_client, claude_token, f"for the reader {nonce}")
+    reader_token = issuer.access_token(sub=READER, azp=CURSOR_CLIENT)
+    found = _oauth_read(
+        cross_agent_client,
+        reader_token,
+        "memory.search",
+        {"query": nonce, "namespaces": [HOME_NAMESPACE], "author": "claude-code"},
+    )
+    assert [hit["record"]["record_id"] for hit in found["hits"]] == [record_id]
+    assert found["reader_agent_id"] == "cursor"
+    assert found["reader_surface_ref"] == CURSOR_BINDING["surface_ref"]
+    # The receipt names an actor coordinate, never the token subject.
+    assert READER not in json.dumps(
+        {key: found[key] for key in ("reader_agent_id", "reader_surface_ref")}
+    )

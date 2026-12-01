@@ -441,7 +441,7 @@ class RetrievalPlanner:
             author=request.author,
             recorded_after=request.recorded_after,
             idempotency_key=request.idempotency_key,
-            selector_canonicalization=request.selector_canonicalization(),
+            selector_canonicalization=request.selector_canonicalization,
             request_digest=request_digest,
             hits=tuple(hits),
             query_pattern=classification.pattern,

@@ -28,6 +28,7 @@ from l9_graphite_memory.admission.normalization import (
     sha256_text,
 )
 from l9_graphite_memory.authz import NamespacePolicy
+from l9_graphite_memory.authz.remote_agent import HTTP_AGENT_AUTH_METHOD
 from l9_graphite_memory.contracts import (
     AdmissionDecision,
     ArchiveReceipt,
@@ -82,7 +83,10 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceInvalidationRequest,
     SourceInvalidationStatus,
 )
-from l9_graphite_memory.contracts.identity import HOOK_PRINCIPAL_TYPE
+from l9_graphite_memory.contracts.identity import (
+    HOOK_PRINCIPAL_TYPE,
+    OAUTH_AUTH_METHOD,
+)
 from l9_graphite_memory.contracts.projection import (
     LEGACY_COPIES_KEY,
     PENDING_DELETION_RECEIPT_KEY,
@@ -102,7 +106,7 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.lineage import LineageReplay, LineageReplayer
-from l9_graphite_memory.observability.logging import ReadOutcome, log_read
+from l9_graphite_memory.observability.logging import ReadOutcome, log_read, reader_attribution
 from l9_graphite_memory.ports import (
     SERVICE_WRITE_CAPABILITY,
     Clock,
@@ -251,6 +255,60 @@ DENIAL_AUDIT_COALESCED_WARNING = (
     "denial_audit_coalesced: this principal exhausted its denial audit budget for the "
     "current window; the denial is returned but not persisted again (ADR-007)"
 )
+
+#: Highest ``source_trust`` a record may carry, per door (ADR-044 amendment
+#: 2026-12-01, operator decision D14). A caller may lower its trust and never
+#: raise it above its door's cap: a component may not expand its own authority
+#: (L9-AUTH-001), and a caller-set trust of 1.0 from any client was exactly that.
+OPERATOR_TRUST_CAP = 1.0
+AGENT_TRUST_CAP = 0.8
+HOOK_TRUST_CAP = 0.6
+#: ``auth_method`` -> cap. The operator doors hold a secret or run the operator
+#: CLI and maintenance in-process. Every agent-reachable door without one of
+#: those -- the signed agent doors, OAuth, a static bearer token, the Tier 3
+#: stdio fallback and auth-disabled HTTP -- is an agent door. The hook door is
+#: keyed on ``principal_type``. A method not named here fails closed to the
+#: lowest cap.
+_DOOR_TRUST_CAPS: dict[str, float] = {
+    "local": OPERATOR_TRUST_CAP,
+    "stdio-human-door": OPERATOR_TRUST_CAP,
+    "stdio-agent-assertion": AGENT_TRUST_CAP,
+    HTTP_AGENT_AUTH_METHOD: AGENT_TRUST_CAP,
+    OAUTH_AUTH_METHOD: AGENT_TRUST_CAP,
+    "bearer": AGENT_TRUST_CAP,
+    "stdio-local": AGENT_TRUST_CAP,
+    "http-auth-disabled": AGENT_TRUST_CAP,
+}
+
+#: Receipt warning prefix for a ``source_trust`` the door cap lowered.
+TRUST_CLAMPED_WARNING = "source_trust_clamped"
+
+
+def door_trust_cap(principal: MemoryPrincipal) -> float:
+    """The highest ``source_trust`` this principal's door may store (ADR-044)."""
+
+    if principal.principal_type == HOOK_PRINCIPAL_TYPE:
+        return HOOK_TRUST_CAP
+    return _DOOR_TRUST_CAPS.get(principal.auth_method, HOOK_TRUST_CAP)
+
+
+def _cap_source_trust(
+    principal: MemoryPrincipal, request: MemoryWriteRequest
+) -> tuple[MemoryWriteRequest, str | None]:
+    """Clamp the request's ``source_trust`` to the door cap, with the warning."""
+
+    cap = door_trust_cap(principal)
+    supplied = request.provenance.source_trust
+    if supplied <= cap:
+        return request, None
+    capped = request.model_copy(
+        update={"provenance": request.provenance.model_copy(update={"source_trust": cap})}
+    )
+    return capped, (
+        f"{TRUST_CLAMPED_WARNING}: source_trust {supplied} exceeds the "
+        f"{principal.auth_method} door cap {cap}; stored at {cap} (ADR-044)"
+    )
+
 
 #: Default denial audit budget: at most this many denial receipts persisted per
 #: (tenant, principal) per window, per service instance (ADR-007).
@@ -486,6 +544,7 @@ class MemoryService:
         expected_phase_lock: PhaseLockPrecondition | None,
     ) -> WriteReceipt:
         authorization = self._authorize_admission(principal, request, action)
+        request, trust_warning = _cap_source_trust(principal, request)
         context: dict[str, Any] = {
             "namespace": request.namespace,
             "memory_class": request.memory_class.value,
@@ -602,9 +661,31 @@ class MemoryService:
             created_at=now,
         )
         warnings = list(admission.warnings)
+        if trust_warning is not None:
+            warnings.append(trust_warning)
         effective_supersedes = request.supersedes if state is MemoryState.ACTIVE else ()
         if request.supersedes and state is MemoryState.QUARANTINED:
             warnings.append("supersession deferred until the quarantined candidate is approved")
+        # Same-digest hint (MEM-STATE-01 M-H2): advisory only. An active record
+        # with this normalized digest already exists in the namespace. It never
+        # changes admission (ADR-071); it is a warning string, not a receipt
+        # field. Named only to a writer that may also read the namespace, so a
+        # write-only principal learns nothing about records it cannot read, and
+        # never for a record this write supersedes.
+        same_digest = self.store.find_by_digest(
+            principal.tenant_id, request.namespace, normalization.normalized_digest
+        )
+        if (
+            same_digest is not None
+            and same_digest.record_id not in effective_supersedes
+            and self.namespace_policy.evaluate(
+                principal, AuthorizationAction.READ, request.namespace
+            ).allowed
+        ):
+            warnings.append(
+                f"same_digest_active_record: record {same_digest.record_id} in this "
+                "namespace has the same normalized digest (advisory; admission unchanged)"
+            )
 
         status_events: list[MemoryStatusEvent] = []
         for record_id in effective_supersedes:
@@ -1196,7 +1277,7 @@ class MemoryService:
                     source_agent_id=principal.agent_id,
                     tool="memory.close",
                     extraction_method="session-close/v1",
-                    source_trust=1.0,
+                    source_trust=door_trust_cap(principal),
                 ),
                 evidence=(
                     EvidenceRef(
@@ -1355,7 +1436,9 @@ class MemoryService:
         outcome: ReadOutcome = "error"
         receipt: SearchReceipt | None = None
         try:
-            receipt = self._search(principal, request)
+            receipt = self._search(principal, request).model_copy(
+                update=reader_attribution(principal)
+            )
             outcome = "served"
             return receipt
         except AuthorizationError:
@@ -1529,7 +1612,7 @@ class MemoryService:
                         token_budget=request.token_budget,
                         sections=request.sections,
                         deadline_ms=request.deadline_ms,
-                    ),
+                    ).model_copy(update=reader_attribution(principal)),
                     search,
                 )
             outcome = "served"
@@ -2028,7 +2111,7 @@ class MemoryService:
                 "provenance": Provenance(
                     source="verified-deletion",
                     extraction_method="privacy-deletion/v1",
-                    source_trust=1.0,
+                    source_trust=door_trust_cap(principal),
                     transformed_at=now,
                 ),
                 "evidence": (),

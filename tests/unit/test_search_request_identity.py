@@ -30,6 +30,9 @@ from datetime import datetime, timedelta, timezone
 from l9_graphite_memory.admission.normalization import canonical_json, sha256_text
 from l9_graphite_memory.contracts import (
     SEARCH_SELECTOR_CANONICALIZATION,
+    SEARCH_SELECTOR_CANONICALIZATION_V1,
+    SEARCH_SELECTOR_CANONICALIZATION_V2,
+    SEARCH_SELECTOR_CANONICALIZATION_V3,
     MemoryClass,
     MemorySearchRequest,
     MemoryWriteRequest,
@@ -74,28 +77,33 @@ def _write(service, principal, content: str, **kwargs):
 
 
 def test_the_identity_covers_every_selector_the_planner_filters_on() -> None:
-    identity = MemorySearchRequest(query="task").selector_identity()
+    # A v2 request: the identity shape that carries every selector.
+    identity = MemorySearchRequest(query="task", author="agent-a").selector_identity()
     for selector in BOUND_SELECTORS:
         assert selector in identity, f"{selector} changes the result set and must be bound"
     assert identity["query"] == "task"
-    assert identity["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
+    assert identity["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION_V2
+    assert SEARCH_SELECTOR_CANONICALIZATION == SEARCH_SELECTOR_CANONICALIZATION_V2
 
 
-def test_as_of_binds_under_v3_and_leaves_v2_identities_unchanged() -> None:
-    """M-E (D41/D45): ``as_of`` alone moves a request to v3 and adds one key."""
+def test_as_of_binds_under_v3_and_leaves_v1_v2_identities_unchanged() -> None:
+    """M-E (D41/D45): ``as_of`` moves a request to v3; v3 is the v2 shape plus ``as_of``."""
 
-    plain = MemorySearchRequest(query="task")
     at = datetime(2026, 12, 1, tzinfo=timezone.utc)
-    dated = plain.model_copy(update={"as_of": at})
+    plain = MemorySearchRequest(query="task")
+    selected = MemorySearchRequest(query="task", author="a")
+    assert plain.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1
+    assert selected.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V2
     assert "as_of" not in plain.selector_identity()
-    assert plain.selector_identity()["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
-    assert dated.selector_identity()["canonicalization"] == "memory.search-selectors/v3"
-    assert dated.selector_identity()["as_of"] == at.isoformat()
-    rest = {
-        k: v for k, v in dated.selector_identity().items() if k not in {"as_of", "canonicalization"}
-    }
-    base = {k: v for k, v in plain.selector_identity().items() if k != "canonicalization"}
-    assert rest == base
+    assert "as_of" not in selected.selector_identity()
+    for request in (plain, selected):
+        dated = request.model_copy(update={"as_of": at})
+        assert dated.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V3
+        identity = dated.selector_identity()
+        assert identity["canonicalization"] == "memory.search-selectors/v3"
+        assert identity["as_of"] == at.isoformat()
+        v2_shape = request.model_copy(update={"author": request.author or "a"}).selector_identity()
+        assert set(identity) == set(v2_shape) | {"as_of"}
 
 
 def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None:
@@ -114,7 +122,9 @@ def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None
         # records the planner selects.
         "token_budget",
     }
-    identity = set(MemorySearchRequest(query="q").selector_identity())
+    # The v2 identity is the full shape; v1 omits only the M-C1 selectors,
+    # which a v1 request by definition does not use.
+    identity = set(MemorySearchRequest(query="q", author="a").selector_identity())
     # ``as_of`` is bound only under v3 (D41/D45), so every v1/v2 identity keeps
     # its shape; the guard also reads the identity of a request that sets it.
     dated = MemorySearchRequest(query="q", as_of=datetime(2026, 12, 1, tzinfo=timezone.utc))
@@ -219,8 +229,16 @@ def test_each_selector_alone_changes_the_identity() -> None:
 
 def test_the_identity_is_stamped_with_memory_s_own_canonicalization() -> None:
     """So a change to this normalization can never read as a changed request."""
-    identity = MemorySearchRequest(query="q").selector_identity()
-    assert identity["canonicalization"] == "memory.search-selectors/v2"
+    assert MemorySearchRequest(query="q").selector_identity()["canonicalization"] == (
+        "memory.search-selectors/v1"
+    )
+    for selector in (
+        {"author": "a"},
+        {"recorded_after": datetime(2026, 9, 7, tzinfo=timezone.utc)},
+        {"idempotency_key": "k"},
+    ):
+        identity = MemorySearchRequest(query="q", **selector).selector_identity()
+        assert identity["canonicalization"] == "memory.search-selectors/v2", selector
 
 
 # ---------------------------------------------------------------------------
@@ -246,7 +264,7 @@ def test_the_receipt_binds_every_selector_and_a_request_digest(memory_service, p
     assert receipt.min_confidence == 0.1
     assert receipt.include_superseded is False
     assert receipt.include_archived is False
-    assert receipt.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
+    assert receipt.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1
     assert len(receipt.request_digest) == 64
 
 
@@ -327,11 +345,37 @@ def test_hydrate_carries_the_selector_through_to_its_search(memory_service, prin
 
 
 def test_v2_identity_carries_every_m_c1_selector_even_when_unset() -> None:
-    """One shape for every v2 identity: an unset selector is present as None."""
-    identity = MemorySearchRequest(query="q").selector_identity()
-    assert identity["author"] is None
+    """One shape for every v2 identity: an unused M-C1 selector is present as None."""
+    identity = MemorySearchRequest(query="q", author="agent-a").selector_identity()
+    assert identity["author"] == "agent-a"
     assert identity["recorded_after"] is None
     assert identity["idempotency_key"] is None
+
+
+def test_a_v1_request_keeps_the_3_1_0_identity_and_digest() -> None:
+    """D27: a request using only 3.1.0 selectors is identified exactly as 3.1.0
+    identified it, so its request digest is unchanged for a pinned client."""
+    at = datetime(2026, 9, 7, tzinfo=timezone.utc)
+    request = MemorySearchRequest(
+        query="q", namespaces=("repo-a",), tags=("b", "a"), limit=5, valid_at=at
+    )
+    as_3_1_0 = {
+        "canonicalization": "memory.search-selectors/v1",
+        "query": "q",
+        "namespaces": ["repo-a"],
+        "tags": ["a", "b"],
+        "memory_classes": [],
+        "limit": 5,
+        "valid_at": at.isoformat(),
+        "recorded_before": None,
+        "include_superseded": False,
+        "include_archived": False,
+        "min_confidence": 0.0,
+    }
+    assert request.selector_identity() == as_3_1_0
+    assert sha256_text(canonical_json(request.selector_identity())) == sha256_text(
+        canonical_json(as_3_1_0)
+    )
 
 
 def test_each_m_c1_selector_value_gets_its_own_digest() -> None:
@@ -408,3 +452,53 @@ def test_hydrate_carries_the_m_c1_selectors_to_its_search(memory_service, princi
     )
     served = {record_id for section in result.sections for record_id in section.record_ids}
     assert served == {kept.record_id}
+
+
+# ---------------------------------------------------------------------------
+# The reader on read receipts (#204's receipt half)
+# ---------------------------------------------------------------------------
+
+
+def _reader(agent_id: str | None, surface_ref: str | None):
+    from l9_graphite_memory.contracts import MemoryPrincipal
+
+    return MemoryPrincipal(
+        principal_id="subject-of-reader",
+        tenant_id="tenant-a",
+        user_id="person-identifier-0001",
+        agent_id=agent_id,
+        surface_ref=surface_ref,
+        read_namespaces=("repo-a",),
+        auth_method="signed-agent",
+    )
+
+
+def test_search_and_hydrate_receipts_name_their_reader(memory_service, principal) -> None:
+    from l9_graphite_memory.contracts import HydrationRequest
+
+    _write(memory_service, principal, "a note for the reader")
+    reader = _reader("cursor", "l9.surface-registry/global@1#cursor-ide")
+
+    receipt = memory_service.search(
+        reader, MemorySearchRequest(query="note", namespaces=("repo-a",))
+    )
+    assert receipt.reader_agent_id == "cursor"
+    assert receipt.reader_surface_ref == "l9.surface-registry/global@1#cursor-ide"
+
+    hydrated = memory_service.hydrate(reader, HydrationRequest(task="note", namespaces=("repo-a",)))
+    assert hydrated.reader_agent_id == "cursor"
+    assert hydrated.reader_surface_ref == "l9.surface-registry/global@1#cursor-ide"
+
+
+def test_the_receipt_reader_never_carries_the_subject_or_user(memory_service, principal) -> None:
+    """Same boundary as the access line: an actor coordinate, never the person."""
+
+    _write(memory_service, principal, "a note for the reader")
+    receipt = memory_service.search(
+        _reader(None, None), MemorySearchRequest(query="note", namespaces=("repo-a",))
+    )
+    assert receipt.reader_agent_id is None
+    assert receipt.reader_surface_ref is None
+    dumped = receipt.model_dump_json()
+    assert "subject-of-reader" not in dumped
+    assert "person-identifier-0001" not in dumped

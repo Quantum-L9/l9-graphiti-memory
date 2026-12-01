@@ -385,26 +385,21 @@ def test_as_of_alone_moves_a_request_to_v3() -> None:
     from datetime import UTC, datetime
 
     from l9_graphite_memory.contracts import (
-        SEARCH_SELECTOR_CANONICALIZATION,
-        SEARCH_SELECTOR_CANONICALIZATION_AS_OF,
+        SEARCH_SELECTOR_CANONICALIZATION_V1,
+        SEARCH_SELECTOR_CANONICALIZATION_V3,
         MemorySearchRequest,
     )
 
     plain = MemorySearchRequest(query="q", namespaces=("repo-a",))
-    assert plain.selector_canonicalization() == SEARCH_SELECTOR_CANONICALIZATION
+    assert plain.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1
     assert "as_of" not in plain.selector_identity()
-    assert plain.selector_identity()["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
 
     at = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
     dated = plain.model_copy(update={"as_of": at})
-    assert dated.selector_canonicalization() == SEARCH_SELECTOR_CANONICALIZATION_AS_OF
+    assert dated.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V3
     identity = dated.selector_identity()
     assert identity["canonicalization"] == "memory.search-selectors/v3"
     assert identity["as_of"] == at.isoformat()
-    # Every other key is exactly the v2 identity's.
-    rest = {k: v for k, v in identity.items() if k not in {"as_of", "canonicalization"}}
-    base = {k: v for k, v in plain.selector_identity().items() if k != "canonicalization"}
-    assert rest == base
 
 
 def test_search_receipt_reports_the_request_canonicalization(service, store) -> None:
@@ -416,5 +411,5 @@ def test_search_receipt_reports_the_request_canonicalization(service, store) -> 
         _writer(),
         MemorySearchRequest(query="fact", namespaces=("repo-a",), as_of=service.clock.now()),
     )
-    assert plain.selector_canonicalization == "memory.search-selectors/v2"
+    assert plain.selector_canonicalization == "memory.search-selectors/v1"
     assert dated.selector_canonicalization == "memory.search-selectors/v3"

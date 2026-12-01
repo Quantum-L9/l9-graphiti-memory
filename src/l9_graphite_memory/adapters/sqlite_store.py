@@ -839,6 +839,24 @@ class SQLiteRecordStore:
         )
         return self._row_to_record(row) if row else None
 
+    def find_by_digest(
+        self, tenant_id: str, namespace: str, normalized_digest: str
+    ) -> MemoryRecord | None:
+        row = (
+            self._connection()
+            .execute(
+                """
+            SELECT record_json FROM memory_records
+            WHERE tenant_id = ? AND namespace = ? AND normalized_digest = ? AND state = ?
+            ORDER BY created_at, record_id
+            LIMIT 1
+            """,
+                (tenant_id, namespace, normalized_digest, MemoryState.ACTIVE.value),
+            )
+            .fetchone()
+        )
+        return self._row_to_record(row) if row else None
+
     def search_records(
         self,
         tenant_id: str,

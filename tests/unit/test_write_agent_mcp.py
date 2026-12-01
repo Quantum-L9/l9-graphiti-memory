@@ -22,10 +22,21 @@ from l9_graphite_memory.authz.signed_assertion import (
     mint_assertion,
 )
 from l9_graphite_memory.config import MemorySettings
-from l9_graphite_memory.contracts import MemoryClass
+from l9_graphite_memory.contracts import MemoryClass, MemoryPrincipal
 from l9_graphite_memory.errors import AuthenticationError, AuthorizationError
-from l9_graphite_memory.mcp_tools import ALIASES, MCPToolApplication, tool_definitions
+from l9_graphite_memory.mcp_tools import (
+    ALIASES,
+    SURFACE_CLAIM_WARNING,
+    MCPToolApplication,
+    tool_definitions,
+)
 from l9_graphite_memory.server import _stdio_principal
+from l9_graphite_memory.services.memory_service import (
+    AGENT_TRUST_CAP,
+    OPERATOR_TRUST_CAP,
+    TRUST_CLAMPED_WARNING,
+    door_trust_cap,
+)
 from tests.unit.test_signed_assertion import canonical_provenance
 
 # ---------------------------------------------------------------------------
@@ -399,3 +410,141 @@ def test_malformed_signing_key_denies_the_door(monkeypatch) -> None:
     settings = MemorySettings()
     with pytest.raises(AuthenticationError, match="must be a non-empty string"):
         _stdio_principal(settings)
+
+
+# ---------------------------------------------------------------------------
+# Trust cap per door and server-reserved tags (ADR-044 amendment 2026-12-01)
+# ---------------------------------------------------------------------------
+
+
+def _signed_agent_principal(monkeypatch) -> MemoryPrincipal:
+    key = "agent-signing-key"
+    _agent_env(monkeypatch, agent_id="cursor", signing_key=key, token=mint_assertion("cursor", key))
+    return _stdio_principal(MemorySettings())
+
+
+def _stored_trust(service, principal, **extra) -> tuple[float, tuple[str, ...]]:
+    receipt = MCPToolApplication(service).call(
+        principal,
+        "memory.write_agent",
+        {"namespace": "repo-a", "content": "trust probe", **extra},
+    )
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    return record.provenance.source_trust, receipt.warnings
+
+
+def test_a_signed_agent_cannot_raise_its_trust_above_the_agent_cap(
+    monkeypatch, memory_service
+) -> None:
+    principal = _signed_agent_principal(monkeypatch)
+    trust, warnings = _stored_trust(memory_service, principal, source_trust=1.0)
+    assert trust == AGENT_TRUST_CAP == 0.8
+    assert any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in warnings)
+
+
+def test_a_signed_agent_may_lower_its_trust(monkeypatch, memory_service) -> None:
+    principal = _signed_agent_principal(monkeypatch)
+    trust, warnings = _stored_trust(memory_service, principal, source_trust=0.5)
+    assert trust == 0.5
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in warnings)
+
+
+def test_the_operator_door_keeps_full_trust(memory_service, principal) -> None:
+    assert principal.auth_method == "local"
+    trust, warnings = _stored_trust(memory_service, principal, source_trust=1.0)
+    assert trust == OPERATOR_TRUST_CAP == 1.0
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in warnings)
+
+
+@pytest.mark.parametrize(
+    ("auth_method", "cap"),
+    [
+        ("local", 1.0),
+        ("stdio-human-door", 1.0),
+        ("stdio-agent-assertion", 0.8),
+        ("http-agent-assertion", 0.8),
+        ("oauth", 0.8),
+        ("bearer", 0.8),
+        ("stdio-local", 0.8),
+        ("http-auth-disabled", 0.8),
+        ("an-unclassified-door", 0.6),
+    ],
+)
+def test_every_door_has_a_cap_and_an_unknown_door_fails_closed(auth_method, cap) -> None:
+    principal = MemoryPrincipal(principal_id="p", tenant_id="t", auth_method=auth_method)
+    assert door_trust_cap(principal) == cap
+
+
+# ---------------------------------------------------------------------------
+# Caller surface tags on doors with no server surface (decision D25)
+# ---------------------------------------------------------------------------
+
+
+def _tagged_write(service, principal, tags, tool: str = "memory.write_agent"):
+    receipt = MCPToolApplication(service).call(
+        principal, tool, {"namespace": "repo-a", "content": "tag probe", "tags": tags}
+    )
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    return receipt, record
+
+
+def _claimed(receipt) -> list[str]:
+    return [warning for warning in receipt.warnings if warning.startswith(SURFACE_CLAIM_WARNING)]
+
+
+@pytest.mark.parametrize("prefix", ["surface:", "hook-surface:"])
+def test_a_signed_agent_surface_claim_is_stored_as_claimed(
+    monkeypatch, memory_service, prefix
+) -> None:
+    receipt, record = _tagged_write(
+        memory_service, _signed_agent_principal(monkeypatch), [f"{prefix}cursor-ide"]
+    )
+    assert f"claimed-{prefix}cursor-ide" in record.tags
+    assert not any(tag.startswith(("surface:", "hook-surface:")) for tag in record.tags)
+    assert len(_claimed(receipt)) == 1
+
+
+@pytest.mark.parametrize("prefix", ["surface:", "hook-surface:"])
+def test_an_operator_surface_claim_is_stored_as_claimed(memory_service, principal, prefix) -> None:
+    receipt, record = _tagged_write(
+        memory_service, principal, [f"{prefix}cursor-ide"], tool="memory.ingest"
+    )
+    assert f"claimed-{prefix}cursor-ide" in record.tags
+    assert len(_claimed(receipt)) == 1
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "actor:cursor",
+        "ACTOR:cursor",
+        "claimed-surface:cursor-ide",
+        "claimed-hook-surface:cursor",
+        " Claimed-Surface:x",
+    ],
+)
+def test_a_signed_agent_cannot_send_actor_or_claimed_tags(monkeypatch, memory_service, tag) -> None:
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _tagged_write(memory_service, _signed_agent_principal(monkeypatch), [tag])
+
+
+@pytest.mark.parametrize("tag", ["actor:cursor", "claimed-surface:cursor-ide"])
+def test_the_operator_cannot_send_actor_or_claimed_tags(memory_service, principal, tag) -> None:
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _tagged_write(memory_service, principal, [tag], tool="memory.ingest")
+
+
+def test_the_governance_agent_write_shape_passes_on_the_signed_agent_door(
+    monkeypatch, memory_service
+) -> None:
+    """Cursor-Governance agent_write tags: agent:<id>, surface:<id>, <topic>."""
+
+    receipt, record = _tagged_write(
+        memory_service,
+        _signed_agent_principal(monkeypatch),
+        ["agent:cursor", "surface:cursor-ide", "decision"],
+    )
+    assert {"agent:cursor", "decision", "claimed-surface:cursor-ide"} <= set(record.tags)
+    assert len(_claimed(receipt)) == 1

@@ -10,7 +10,7 @@
 
 # Two lanes, one workflow (ADR-093 and ADR-097 amendments, 2026-11-20):
 #
-# - PR lane (`pull_request`, `push` to main): `validate`, which carries the
+# - PR lane (`pull_request`, `merge_group`, `push` to main): `validate`, which carries the
 #   SonarQube Cloud upload, and `constellation-contract`.
 # - Nightly lane (`schedule`, `workflow_dispatch`): the live-service suites
 #   `graph-live` and `full-capability-live`. `nightly-gate` skips a scheduled
@@ -36,6 +36,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Merge-queue readiness: the queue runs the PR-lane checks on its merge
+  # group commit. No job here reads pull-request-only context, so the PR lane
+  # runs unchanged on `merge_group` (checks_requested).
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: '41 5 * * *'
   workflow_dispatch:
@@ -65,7 +70,7 @@ jobs:
 
   validate:
     # PR lane only.
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -232,7 +237,7 @@ jobs:
   # stays put instead of moving every time this job changes.
   constellation-contract:
     # PR lane only.
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
