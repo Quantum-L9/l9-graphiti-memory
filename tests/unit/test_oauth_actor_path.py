@@ -440,7 +440,7 @@ def test_the_governance_agent_write_shape_passes_on_the_oauth_door(issuer, servi
 
 
 def test_the_governance_relay_shape_passes_on_the_oauth_door(issuer, service) -> None:
-    """The relay: memory.write_agent through the account connector (D23)."""
+    """The relay: memory.write_agent through the account connector (D25)."""
 
     record, claims = _tagged(
         service, _principal(issuer), ["decision", "carrier:hosted", "hook-surface:claude-code-web"]

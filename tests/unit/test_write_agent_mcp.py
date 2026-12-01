@@ -477,7 +477,7 @@ def test_every_door_has_a_cap_and_an_unknown_door_fails_closed(auth_method, cap)
 
 
 # ---------------------------------------------------------------------------
-# Caller surface tags on doors with no server surface (decision D23)
+# Caller surface tags on doors with no server surface (decision D25)
 # ---------------------------------------------------------------------------
 
 

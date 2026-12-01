@@ -118,7 +118,7 @@ reads trust exactly as before.
 **Rollback.** Remove the clamp; stored records keep the capped values, which
 are valid `source_trust` values under every earlier release.
 
-### Transition: caller surface tags (2026-12-01, decision D23)
+### Transition: caller surface tags (2026-12-01, decision D25)
 
 The pinned Cursor-Governance client stamps surface tags on its own writes:
 its agent-write builder sends `agent:<id>` and `surface:<surface_id>`, and its

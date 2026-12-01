@@ -699,7 +699,7 @@ def _hook_provenance_evidence(principal: MemoryPrincipal) -> EvidenceRef | None:
 #: Tag prefixes only the server stamps (ADR-044 amendment 2026-12-01). The
 #: surface is a server-derived coordinate: a caller tag that equals this
 #: principal's own server stamp is that stamp; any other caller value is kept
-#: as a ``claimed-`` tag with a receipt warning (decision D23), so it can never
+#: as a ``claimed-`` tag with a receipt warning (decision D25), so it can never
 #: equal or impersonate a server stamp.
 SURFACE_TAG_PREFIX = "surface:"
 SERVER_STAMPED_TAG_PREFIXES: tuple[str, ...] = (
