@@ -30,6 +30,7 @@ from l9_graphite_memory.errors import AuthenticationError, AuthorizationError, C
 from l9_graphite_memory.mcp_tools import MCPToolApplication, tool_definitions, tool_definitions_for
 from l9_graphite_memory.repository_corpus import RepositoryCorpusError
 from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.memory_service import HOOK_TRUST_CAP, TRUST_CLAMPED_WARNING
 from tests.unit.test_derived_grants import MIXED
 
 CLIENT_ID = "hook-m2m-client"
@@ -306,3 +307,46 @@ def test_a_hook_principal_is_offered_only_its_bound_tools(principal) -> None:
 def test_other_principals_see_the_full_tool_list() -> None:
     person = MemoryPrincipal(principal_id="p", tenant_id="t")
     assert tool_definitions_for(person) == tool_definitions()
+
+
+# --- trust cap and reserved tags (ADR-044 amendment 2026-12-01) ---------------
+
+
+def test_a_hook_write_is_capped_at_the_hook_trust(service, principal) -> None:
+    receipt = _write(service, principal, source_trust=1.0)
+    assert receipt.status is WriteStatus.ADMITTED, receipt.admission.reasons
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == HOOK_TRUST_CAP == 0.6
+    assert any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_an_omitted_hook_trust_is_the_hook_cap(service, principal) -> None:
+    receipt = _write(service, principal)
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == HOOK_TRUST_CAP
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_a_hook_close_carries_the_hook_cap(service, principal) -> None:
+    MCPToolApplication(service).call(
+        principal, "memory.close", {"namespace": NAMESPACE, "summary": "closed"}
+    )
+    records = service.store.list_records(principal.tenant_id, NAMESPACE)
+    assert records and all(record.provenance.source_trust == HOOK_TRUST_CAP for record in records)
+
+
+@pytest.mark.parametrize(
+    "tag", ["surface:l9.surface-registry/global@1#claude-code-web", "actor:claude-code"]
+)
+def test_a_hook_cannot_supply_a_surface_or_actor_tag(service, principal, tag) -> None:
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _write(service, principal, tags=[tag])
+
+
+def test_a_hook_stamp_is_not_an_oauth_surface_stamp(service, principal) -> None:
+    receipt = _write(service, principal)
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert not any(tag.startswith("surface:") for tag in record.tags)

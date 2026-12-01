@@ -51,6 +51,7 @@ from l9_graphite_memory.contracts.class_vocabulary import (
 from l9_graphite_memory.contracts.identity import (
     ACTOR_REGISTRY_PREFIX,
     HOOK_PRINCIPAL_TYPE,
+    HOOK_SURFACE_PROVENANCE_PREFIX,
     MEMORY_PRODUCT_REF,
     OAUTH_AUTH_METHOD,
     HostedIdentityCoordinates,
@@ -68,6 +69,7 @@ from l9_graphite_memory.graph.contracts import GraphIntelligenceRequest, GraphOp
 from l9_graphite_memory.graph.service import GraphIntelligenceService, graph_service_for
 from l9_graphite_memory.ingestion import RepositoryBootstrapper
 from l9_graphite_memory.services import GeneratedDataService, MemoryService
+from l9_graphite_memory.services.memory_service import door_trust_cap
 
 
 def _object_schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -158,7 +160,10 @@ def _write_properties(**extra: dict[str, Any]) -> dict[str, Any]:
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "default": 1,
+            "description": (
+                "Lower this record's trust. Omitted, it is the caller's door cap; a value "
+                "above the cap is stored at the cap with a receipt warning (ADR-044)."
+            ),
         },
         "consent": _consent_schema(),
         "evidence": _evidence_schema(),
@@ -684,13 +689,42 @@ def _hook_provenance_evidence(principal: MemoryPrincipal) -> EvidenceRef | None:
     )
 
 
+#: Tag prefixes only the server writes (ADR-044 amendment 2026-12-01). The
+#: surface and the actor are server-derived coordinates, so a caller on any
+#: door that names one in a tag is refused, never silently stripped.
+SURFACE_TAG_PREFIX = "surface:"
+SERVER_RESERVED_TAG_PREFIXES: tuple[str, ...] = (
+    SURFACE_TAG_PREFIX,
+    HOOK_SURFACE_PROVENANCE_PREFIX,
+    "actor:",
+)
+
+
 def _write_tags(principal: MemoryPrincipal, args: dict[str, Any]) -> tuple[str, ...]:
-    """Caller tags, plus the server-stamped ``hook-surface:<surface>`` for a hook."""
+    """Caller tags, plus the server-stamped surface tag for this door.
+
+    A hook principal's records carry ``hook-surface:<surface>`` from its
+    envelope; an OAuth principal's carry ``surface:<surface_ref>`` from the
+    operator binding when one was bound. A caller tag that starts with a
+    server-reserved prefix is refused on every door.
+    """
 
     tags = tuple(str(value) for value in args.get("tags", []))
+    for tag in tags:
+        folded = tag.strip().lower()
+        reserved = next(
+            (prefix for prefix in SERVER_RESERVED_TAG_PREFIXES if folded.startswith(prefix)),
+            None,
+        )
+        if reserved is not None:
+            raise AuthorizationError(
+                f"tags cannot set {reserved}* provenance; the server stamps it"
+            )
     envelope = principal.hook_envelope
     if principal.principal_type == HOOK_PRINCIPAL_TYPE and envelope is not None:
         tags = (*tags, envelope.provenance)
+    elif principal.auth_method == OAUTH_AUTH_METHOD and principal.surface_ref:
+        tags = (*tags, f"{SURFACE_TAG_PREFIX}{principal.surface_ref}")
     return tags
 
 
@@ -990,7 +1024,13 @@ class MCPToolApplication:
                 source_agent_id=principal.agent_id,
                 tool=tool,
                 extraction_method="direct-mcp/v1",
-                source_trust=float(args.get("source_trust", 1.0)),
+                # Omitted means the door's cap; a caller may only lower it, and
+                # MemoryService clamps anything above the cap (ADR-044).
+                source_trust=(
+                    float(args["source_trust"])
+                    if args.get("source_trust") is not None
+                    else door_trust_cap(principal)
+                ),
             ),
             evidence=_evidence_from_args(args, principal, consent),
             confidence=Confidence(score=float(args.get("confidence", 1.0)), evidence_count=1),

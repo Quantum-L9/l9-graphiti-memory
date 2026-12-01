@@ -38,6 +38,7 @@ from l9_graphite_memory.mcp_tools import (
     oauth_hosted_coordinates,
 )
 from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.memory_service import AGENT_TRUST_CAP, TRUST_CLAMPED_WARNING
 from tests.oauth_fakes import CLIENT_ID, ISSUER, SUBJECT, FakeIssuer
 
 NAMESPACE = "repo-a"
@@ -344,3 +345,58 @@ def test_consent_matching_the_subject_on_a_non_oauth_door_adds_nothing(service) 
         **_preference(SUBJECT, evidence=[{"kind": "explicit", "description": "trust me"}]),
     )
     assert receipt.status is WriteStatus.QUARANTINED
+
+
+# --- trust cap and surface stamp (ADR-044 amendment 2026-12-01) -------------
+
+
+def test_an_oauth_source_trust_above_the_cap_is_stored_at_the_cap_with_a_warning(
+    issuer, service
+) -> None:
+    receipt = _write(service, _principal(issuer), source_trust=1.0)
+    assert receipt.status is WriteStatus.ADMITTED
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == AGENT_TRUST_CAP == 0.8
+    assert any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_an_oauth_caller_may_lower_its_trust_without_a_warning(issuer, service) -> None:
+    receipt = _write(service, _principal(issuer), source_trust=0.3)
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == 0.3
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_an_omitted_oauth_source_trust_is_the_cap_without_a_warning(issuer, service) -> None:
+    receipt = _write(service, _principal(issuer))
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert record.provenance.source_trust == AGENT_TRUST_CAP
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in receipt.warnings)
+
+
+def test_the_oauth_surface_is_stamped_from_the_binding(issuer, service) -> None:
+    receipt = _write(service, _principal(issuer), tags=["deploy"])
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert f"surface:{SURFACE_REF}" in record.tags
+    assert "deploy" in record.tags
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        f"surface:{SURFACE_REF}",
+        "surface:l9.surface-registry/global@1#cursor-ide",
+        "hook-surface:claude-code",
+        "actor:l9.actor-registry/global@1#cursor",
+        "  Surface:forged",
+    ],
+)
+def test_an_oauth_caller_cannot_supply_a_server_reserved_tag(issuer, service, tag) -> None:
+    principal = _principal(issuer)
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        _write(service, principal, tags=[tag])
+    assert service.store.list_records(principal.tenant_id, NAMESPACE) == []

@@ -158,3 +158,71 @@ def test_every_consequential_tool_refuses_an_unproven_oauth_actor(tool: str) -> 
     )
     with pytest.raises(AuthorizationError, match="not an actor"):
         tools.call(principal, tool, {"namespace": "repo"})
+
+
+# --- server-stamped surface (ADR-044 amendment 2026-12-01) ---------------------
+
+_BOUND_SURFACE = "l9.surface-registry/global@1#claude-code-web"
+
+
+def _bound_oauth_principal(surface_ref: str | None = _BOUND_SURFACE) -> MemoryPrincipal:
+    return MemoryPrincipal(
+        principal_id="person-sub",
+        tenant_id="tenant",
+        auth_method="oauth",
+        oauth_client_id="client-public",
+        agent_id="claude-code",
+        actor_evidence_refs=("oauth-actor-binding:L9_MEMORY_OAUTH_ACTORS_JSON:" + "ab" * 32,),
+        surface_ref=surface_ref,
+        write_namespaces=("repo",),
+        read_namespaces=("repo",),
+    )
+
+
+def _service() -> MemoryService:
+    service = MemoryService(InMemoryRecordStore(), NullProjection())
+    service.initialize()
+    return service
+
+
+def test_the_stored_surface_tag_equals_the_binding() -> None:
+    service = _service()
+    principal = _bound_oauth_principal()
+    receipt = MCPToolApplication(service).call(
+        principal, "memory.write_agent", {"namespace": "repo", "content": "hello"}
+    )
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    surface_tags = [tag for tag in record.tags if tag.startswith("surface:")]
+    assert surface_tags == [f"surface:{principal.surface_ref}"]
+
+
+def test_an_unbound_surface_stays_unknown_and_is_not_stamped() -> None:
+    service = _service()
+    receipt = MCPToolApplication(service).call(
+        _bound_oauth_principal(surface_ref=None),
+        "memory.write_agent",
+        {"namespace": "repo", "content": "hello"},
+    )
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert not any(tag.startswith("surface:") for tag in record.tags)
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "surface:l9.surface-registry/global@1#cursor-ide",
+        f"surface:{_BOUND_SURFACE}",
+        "hook-surface:claude-code",
+        "actor:l9.actor-registry/global@1#cursor",
+    ],
+)
+def test_a_forged_surface_or_hook_surface_tag_is_refused(tag: str) -> None:
+    service = _service()
+    principal = _bound_oauth_principal()
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        MCPToolApplication(service).call(
+            principal, "memory.write_agent", {"namespace": "repo", "content": "x", "tags": [tag]}
+        )
+    assert service.store.list_records(principal.tenant_id, "repo") == []

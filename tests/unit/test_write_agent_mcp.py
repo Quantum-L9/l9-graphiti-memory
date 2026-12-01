@@ -22,10 +22,16 @@ from l9_graphite_memory.authz.signed_assertion import (
     mint_assertion,
 )
 from l9_graphite_memory.config import MemorySettings
-from l9_graphite_memory.contracts import MemoryClass
+from l9_graphite_memory.contracts import MemoryClass, MemoryPrincipal
 from l9_graphite_memory.errors import AuthenticationError, AuthorizationError
 from l9_graphite_memory.mcp_tools import ALIASES, MCPToolApplication, tool_definitions
 from l9_graphite_memory.server import _stdio_principal
+from l9_graphite_memory.services.memory_service import (
+    AGENT_TRUST_CAP,
+    OPERATOR_TRUST_CAP,
+    TRUST_CLAMPED_WARNING,
+    door_trust_cap,
+)
 from tests.unit.test_signed_assertion import canonical_provenance
 
 # ---------------------------------------------------------------------------
@@ -399,3 +405,91 @@ def test_malformed_signing_key_denies_the_door(monkeypatch) -> None:
     settings = MemorySettings()
     with pytest.raises(AuthenticationError, match="must be a non-empty string"):
         _stdio_principal(settings)
+
+
+# ---------------------------------------------------------------------------
+# Trust cap per door and server-reserved tags (ADR-044 amendment 2026-12-01)
+# ---------------------------------------------------------------------------
+
+
+def _signed_agent_principal(monkeypatch) -> MemoryPrincipal:
+    key = "agent-signing-key"
+    _agent_env(monkeypatch, agent_id="cursor", signing_key=key, token=mint_assertion("cursor", key))
+    return _stdio_principal(MemorySettings())
+
+
+def _stored_trust(service, principal, **extra) -> tuple[float, tuple[str, ...]]:
+    receipt = MCPToolApplication(service).call(
+        principal,
+        "memory.write_agent",
+        {"namespace": "repo-a", "content": "trust probe", **extra},
+    )
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    return record.provenance.source_trust, receipt.warnings
+
+
+def test_a_signed_agent_cannot_raise_its_trust_above_the_agent_cap(
+    monkeypatch, memory_service
+) -> None:
+    principal = _signed_agent_principal(monkeypatch)
+    trust, warnings = _stored_trust(memory_service, principal, source_trust=1.0)
+    assert trust == AGENT_TRUST_CAP == 0.8
+    assert any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in warnings)
+
+
+def test_a_signed_agent_may_lower_its_trust(monkeypatch, memory_service) -> None:
+    principal = _signed_agent_principal(monkeypatch)
+    trust, warnings = _stored_trust(memory_service, principal, source_trust=0.5)
+    assert trust == 0.5
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in warnings)
+
+
+def test_the_operator_door_keeps_full_trust(memory_service, principal) -> None:
+    assert principal.auth_method == "local"
+    trust, warnings = _stored_trust(memory_service, principal, source_trust=1.0)
+    assert trust == OPERATOR_TRUST_CAP == 1.0
+    assert not any(warning.startswith(TRUST_CLAMPED_WARNING) for warning in warnings)
+
+
+@pytest.mark.parametrize(
+    ("auth_method", "cap"),
+    [
+        ("local", 1.0),
+        ("stdio-human-door", 1.0),
+        ("stdio-agent-assertion", 0.8),
+        ("http-agent-assertion", 0.8),
+        ("oauth", 0.8),
+        ("bearer", 0.8),
+        ("stdio-local", 0.8),
+        ("http-auth-disabled", 0.8),
+        ("an-unclassified-door", 0.6),
+    ],
+)
+def test_every_door_has_a_cap_and_an_unknown_door_fails_closed(auth_method, cap) -> None:
+    principal = MemoryPrincipal(principal_id="p", tenant_id="t", auth_method=auth_method)
+    assert door_trust_cap(principal) == cap
+
+
+@pytest.mark.parametrize(
+    "tag", ["surface:cursor-ide", "hook-surface:cursor", "actor:cursor", "ACTOR:cursor"]
+)
+def test_a_signed_agent_cannot_supply_a_server_reserved_tag(
+    monkeypatch, memory_service, tag
+) -> None:
+    principal = _signed_agent_principal(monkeypatch)
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        MCPToolApplication(memory_service).call(
+            principal,
+            "memory.write_agent",
+            {"namespace": "repo-a", "content": "forged", "tags": [tag]},
+        )
+
+
+def test_the_operator_door_cannot_supply_a_server_reserved_tag(memory_service, principal) -> None:
+    with pytest.raises(AuthorizationError, match="the server stamps it"):
+        MCPToolApplication(memory_service).call(
+            principal,
+            "memory.ingest",
+            {"namespace": "repo-a", "content": "forged", "tags": ["surface:x"]},
+        )
