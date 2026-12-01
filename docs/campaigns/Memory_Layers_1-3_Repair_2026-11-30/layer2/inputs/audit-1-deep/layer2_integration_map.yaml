@@ -1,0 +1,57 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+flows:
+- source_component: SourceDistiller
+  destination_component: MemoryService
+  interface_or_contract: MemoryWriteRequest
+  data_and_identity_transformation: Source digest/range/assertion copied; explicit
+    idempotency key
+  authorization_boundary: WRITE admission
+  evidence_propagation: Source digest/range/assertion copied; explicit idempotency
+    key
+  state_transition: See referenced canonical operation
+  failure_behavior: See defect register and failure matrix
+  verified_correctness: 'PARTIALLY_VERIFIED: EXT-001..003'
+  relevant_findings:
+  - L2-EXT-001
+  - L2-EXT-002
+  - L2-EXT-003
+- source_component: MemoryService
+  destination_component: RecordStore
+  interface_or_contract: commit_write
+  data_and_identity_transformation: Record, receipt, statuses and outbox passed together
+  authorization_boundary: Service write capability
+  evidence_propagation: Record, receipt, statuses and outbox passed together
+  state_transition: See referenced canonical operation
+  failure_behavior: See defect register and failure matrix
+  verified_correctness: TRANSACTION_IMPLEMENTATION_UNVERIFIED
+  relevant_findings: []
+- source_component: OutboxWorker
+  destination_component: ProjectionAdapter
+  interface_or_contract: project/retire/erase
+  data_and_identity_transformation: Canonical ID to stable provider locator
+  authorization_boundary: Worker trusted internal boundary
+  evidence_propagation: Canonical ID to stable provider locator
+  state_transition: See referenced canonical operation
+  failure_behavior: See defect register and failure matrix
+  verified_correctness: PARTIAL_SOURCE_ONLY
+  relevant_findings: []
+- source_component: GraphIntelligenceService
+  destination_component: CanonicalEvidenceLinker
+  interface_or_contract: GraphProviderResult + EvidenceScope
+  data_and_identity_transformation: Episode support mapped to active canonical IDs
+  authorization_boundary: READ namespace policy plus tenant/scope
+  evidence_propagation: Episode support mapped to active canonical IDs
+  state_transition: See referenced canonical operation
+  failure_behavior: See defect register and failure matrix
+  verified_correctness: LINKER_INSPECTED; ADAPTER_MAPPING_UNKNOWN
+  relevant_findings: []
+- source_component: MaintenanceService
+  destination_component: MemoryService
+  interface_or_contract: _admit / transition_lifecycle / link_conflicts
+  data_and_identity_transformation: Derived references and supersedes; lifecycle receipts
+  authorization_boundary: MAINTAIN or lifecycle-specific authority
+  evidence_propagation: Derived references and supersedes; lifecycle receipts
+  state_transition: See referenced canonical operation
+  failure_behavior: See defect register and failure matrix
+  verified_correctness: SOURCE_CALL_PATH_VERIFIED; CONCURRENCY_UNKNOWN
+  relevant_findings: []

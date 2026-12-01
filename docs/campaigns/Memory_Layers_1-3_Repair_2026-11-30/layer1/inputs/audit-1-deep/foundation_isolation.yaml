@@ -1,0 +1,112 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+scenarios:
+- failure_scenario: Graphiti disabled/unavailable
+  relevant_configuration: projection_backend=none
+  expected_foundation_behavior: Canonical writes/ordinary reads independent of non-required
+    optional capabilities; PostgreSQL failure fails closed
+  observed_foundation_behavior: Null branch selected; no inline projection in inspected
+    write path
+  startup_result: NOT_EXECUTED
+  canonical_operation_result: NOT_EXECUTED
+  readiness_result: NOT_EXECUTED; policy source inspected only
+  evidence:
+  - runtime.py::build_runtime
+  - runtime.py::MemoryRuntime.readiness
+  - adapters/factory.py
+  classification: UNVERIFIED_RUNTIME
+- failure_scenario: Neo4j unavailable
+  relevant_configuration: graph_intelligence_backend=none or selected reader outage
+  expected_foundation_behavior: Canonical writes/ordinary reads independent of non-required
+    optional capabilities; PostgreSQL failure fails closed
+  observed_foundation_behavior: Null branch supported; outage behavior not exercised
+  startup_result: NOT_EXECUTED
+  canonical_operation_result: NOT_EXECUTED
+  readiness_result: NOT_EXECUTED; policy source inspected only
+  evidence:
+  - runtime.py::build_runtime
+  - runtime.py::MemoryRuntime.readiness
+  - adapters/factory.py
+  classification: UNVERIFIED_RUNTIME
+- failure_scenario: Redis unavailable
+  relevant_configuration: active_memory_backend=none or selected Redis outage
+  expected_foundation_behavior: Canonical writes/ordinary reads independent of non-required
+    optional capabilities; PostgreSQL failure fails closed
+  observed_foundation_behavior: Null branch supported; enabled factory resolves credentials
+    and constructs clients
+  startup_result: NOT_EXECUTED
+  canonical_operation_result: NOT_EXECUTED
+  readiness_result: NOT_EXECUTED; policy source inspected only
+  evidence:
+  - runtime.py::build_runtime
+  - runtime.py::MemoryRuntime.readiness
+  - adapters/factory.py
+  classification: UNVERIFIED_RUNTIME
+- failure_scenario: Constellation Gate unavailable
+  relevant_configuration: No Gate configured
+  expected_foundation_behavior: Canonical writes/ordinary reads independent of non-required
+    optional capabilities; PostgreSQL failure fails closed
+  observed_foundation_behavior: No Gate dispatch in inspected canonical write prefix
+  startup_result: NOT_EXECUTED
+  canonical_operation_result: NOT_EXECUTED
+  readiness_result: NOT_EXECUTED; policy source inspected only
+  evidence:
+  - runtime.py::build_runtime
+  - runtime.py::MemoryRuntime.readiness
+  - adapters/factory.py
+  classification: UNVERIFIED_RUNTIME
+- failure_scenario: Optional imports unavailable
+  relevant_configuration: All optional capabilities disabled
+  expected_foundation_behavior: Canonical writes/ordinary reads independent of non-required
+    optional capabilities; PostgreSQL failure fails closed
+  observed_foundation_behavior: Direct factory imports lazy for several drivers; transitive
+    import closure unverified
+  startup_result: NOT_EXECUTED
+  canonical_operation_result: NOT_EXECUTED
+  readiness_result: NOT_EXECUTED; policy source inspected only
+  evidence:
+  - runtime.py::build_runtime
+  - runtime.py::MemoryRuntime.readiness
+  - adapters/factory.py
+  classification: UNVERIFIED_RUNTIME
+- failure_scenario: PostgreSQL unavailable
+  relevant_configuration: store_backend=postgres; valid DSN, server unavailable
+  expected_foundation_behavior: Canonical writes/ordinary reads independent of non-required
+    optional capabilities; PostgreSQL failure fails closed
+  observed_foundation_behavior: Connect error is StoreConnectionError in inspected
+    adapter; no backend fallback in factory
+  startup_result: NOT_EXECUTED
+  canonical_operation_result: NOT_EXECUTED
+  readiness_result: NOT_EXECUTED; policy source inspected only
+  evidence:
+  - runtime.py::build_runtime
+  - runtime.py::MemoryRuntime.readiness
+  - adapters/factory.py
+  classification: UNVERIFIED_RUNTIME
+- failure_scenario: PostgreSQL only
+  relevant_configuration: postgres + projection none + graph none + active none
+  expected_foundation_behavior: Canonical writes/ordinary reads independent of non-required
+    optional capabilities; PostgreSQL failure fails closed
+  observed_foundation_behavior: Source-supported assembly branches; full initialization
+    and operations unproven
+  startup_result: NOT_EXECUTED
+  canonical_operation_result: NOT_EXECUTED
+  readiness_result: NOT_EXECUTED; policy source inspected only
+  evidence:
+  - runtime.py::build_runtime
+  - runtime.py::MemoryRuntime.readiness
+  - adapters/factory.py
+  classification: UNVERIFIED_RUNTIME
+- failure_scenario: Optional capability required
+  relevant_configuration: Graph or active required=true; selected unhealthy or absent
+  expected_foundation_behavior: Canonical writes/ordinary reads independent of non-required
+    optional capabilities; PostgreSQL failure fails closed
+  observed_foundation_behavior: Readiness policy distinguishes required families;
+    selected active projection is required by code
+  startup_result: NOT_EXECUTED
+  canonical_operation_result: NOT_EXECUTED
+  readiness_result: NOT_EXECUTED; policy source inspected only
+  evidence:
+  - runtime.py::build_runtime
+  - runtime.py::MemoryRuntime.readiness
+  - adapters/factory.py
+  classification: UNVERIFIED_RUNTIME

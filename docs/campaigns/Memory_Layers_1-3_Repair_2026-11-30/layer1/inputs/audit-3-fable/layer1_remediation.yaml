@@ -1,0 +1,157 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+implementation_status: NOT_IMPLEMENTED (audit only)
+work_units:
+- work_unit_id: WU-01
+  linked_findings:
+  - L1-F08
+  authoritative_correction_owner: memory-control-plane (CI)
+  root_cause: PostgreSQL conformance may not be gated
+  required_corrected_behavior: Required CI lane runs the store conformance suite against PostgreSQL and fails when
+    the DSN is missing
+  affected_interfaces:
+  - .github/workflows/ci.yml
+  - tests/conftest.py
+  dependencies: []
+  preserved_invariants:
+  - 'AGENTS.md 8: no release claim without executable validation'
+  acceptance_criteria:
+  - CI log shows postgres-parametrized tests executed, none skipped
+  regression_requirements:
+  - 'CI assertion: zero skipped tests carrying the postgres marker in the required lane.'
+  required_verification_evidence: Test run on PostgreSQL at the fixing SHA, with zero skipped postgres tests
+  priority: P2 - do first; every other unit needs it
+- work_unit_id: WU-02
+  linked_findings:
+  - L1-F07
+  authoritative_correction_owner: memory-control-plane (stores)
+  root_cause: previous_state possibly unchecked in commit_write
+  required_corrected_behavior: Per-status-event compare-and-set on state inside the commit transaction, in both
+    stores
+  affected_interfaces:
+  - RecordStore.commit_write
+  dependencies:
+  - WU-01
+  preserved_invariants:
+  - Atomic canonical persistence
+  acceptance_criteria:
+  - Concurrent supersede/delete test passes on PostgreSQL
+  regression_requirements:
+  - 'Concurrency test on PostgreSQL: delete a record between the service read and commit; the superseding write
+    must fail and leave nothing behind.'
+  required_verification_evidence: Test run on PostgreSQL at the fixing SHA, with zero skipped postgres tests
+  priority: P2
+- work_unit_id: WU-03
+  linked_findings:
+  - L1-F01
+  authoritative_correction_owner: memory-control-plane (stores, retrieval)
+  root_cause: Recency window applied before selectors
+  required_corrected_behavior: Tag and query selection in SQL or paged windows; truncation reported
+  affected_interfaces:
+  - RecordStore.search_records
+  - SearchReceipt
+  dependencies:
+  - WU-01
+  preserved_invariants:
+  - Fixed query text, no value formatting into SQL
+  acceptance_criteria:
+  - Old matching record returned behind limit*20 newer rows
+  regression_requirements:
+  - 'Postgres test: insert limit*20+1 newer non-matching records, then assert an older tagged/matching record is
+    returned.'
+  - Same case in the shared store conformance suite.
+  required_verification_evidence: Test run on PostgreSQL at the fixing SHA, with zero skipped postgres tests
+  priority: P2
+- work_unit_id: WU-04
+  linked_findings:
+  - L1-F03
+  - L1-F10
+  authoritative_correction_owner: memory-control-plane (stores)
+  root_cause: Idempotent DDL without version compatibility check
+  required_corrected_behavior: Refuse newer schema; explicit column migrations; skip DDL when current
+  affected_interfaces:
+  - PostgresRecordStore.initialize
+  dependencies:
+  - WU-01
+  preserved_invariants:
+  - Advisory-locked single-transaction init
+  acceptance_criteria:
+  - Downgrade refusal test; historical-schema upgrade test; no-DDL second init
+  regression_requirements:
+  - 'Test: schema_migrations holds version _SCHEMA_VERSION+1 -> initialize() raises.'
+  - 'Test: initialize() against a fixture of each historical schema, then a full commit_write.'
+  - 'Test: second initialize() issues no DDL.'
+  required_verification_evidence: Test run on PostgreSQL at the fixing SHA, with zero skipped postgres tests
+  priority: P2
+- work_unit_id: WU-05
+  linked_findings:
+  - L1-F04
+  - L1-F09
+  authoritative_correction_owner: memory-control-plane (stores, runtime)
+  root_cause: Resource ownership gaps
+  required_corrected_behavior: close() releases all connections; build_runtime releases everything on any failure
+  affected_interfaces:
+  - PostgresRecordStore.close
+  - runtime.build_runtime
+  dependencies: []
+  preserved_invariants:
+  - Thread-safe store use
+  acceptance_criteria:
+  - Zero connections after close from N threads; store closed on failed composition
+  regression_requirements:
+  - 'Test: open the store from N threads, call close(), assert pg_stat_activity shows zero connections for the application.'
+  - 'Test: make service.initialize raise; assert store.close was called.'
+  required_verification_evidence: Test run on PostgreSQL at the fixing SHA, with zero skipped postgres tests
+  priority: P2
+- work_unit_id: WU-06
+  linked_findings:
+  - L1-F02
+  - L1-F05
+  - L1-F06
+  authoritative_correction_owner: repository owner (ADR decisions)
+  root_cause: Declared rules and implementation disagree or are undocumented
+  required_corrected_behavior: 'Three recorded decisions: canonical backend policy, capability scope of store mutators,
+    authority for supersession-by-write'
+  affected_interfaces:
+  - config/models.py
+  - ports/record_store.py
+  - MemoryService._admit
+  - docs/adr
+  dependencies: []
+  preserved_invariants:
+  - MemoryService is the canonical control plane
+  acceptance_criteria:
+  - ADR text and a pinning test for each decision
+  regression_requirements:
+  - Test that the hosted deployment profile refuses to start with store_backend != postgres (if that is the chosen
+    contract).
+  - 'Conformance test: every protocol method classified canonical rejects a call without the capability.'
+  - 'Test pinning the chosen rule: WRITE-only principal with supersedes is admitted or rejected, as decided.'
+  required_verification_evidence: Test run on PostgreSQL at the fixing SHA, with zero skipped postgres tests
+  priority: P2 - decisions, no code until made
+- work_unit_id: WU-07
+  linked_findings:
+  - L1-F11
+  - L1-F12
+  - L1-F13
+  - L1-F14
+  authoritative_correction_owner: memory-control-plane (contracts, authz)
+  root_cause: Loose request contracts and identity-only read primitive
+  required_corrected_behavior: min_length on idempotency_key; tenant-scoped get_record; namespace grammar; denial
+    receipts rate limited
+  affected_interfaces:
+  - MemoryWriteRequest
+  - RecordStore.get_record
+  - NamespacePolicy
+  dependencies:
+  - WU-06
+  preserved_invariants:
+  - Server-derived identity
+  acceptance_criteria:
+  - Contract and cross-tenant tests listed per finding
+  regression_requirements:
+  - 'Contract test: idempotency_key='''' fails validation.'
+  - 'Test: N denied writes are rate limited.'
+  - 'Test per service read path: record of tenant B requested by tenant A is refused.'
+  - Contract tests for rejected namespace forms; policy tests for separator handling.
+  required_verification_evidence: Test run on PostgreSQL at the fixing SHA, with zero skipped postgres tests
+  priority: P3

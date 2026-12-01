@@ -1,0 +1,38 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+operations:
+  - lifecycle_operation: dedupe_or_refine
+    applicable_policy: planner unread; service applies only when at least two sources remain
+    required_authorization: MAINTAIN, then _admit under MAINTAIN
+    canonical_state_transition: new record supersedes sources through MemoryService
+    derived_state_implications: write path is expected to enqueue projection; not re-verified in store
+    concurrency_behavior: UNKNOWN
+    recovery_behavior: duplicate idempotency key returns existing record
+    verified_correctness: SOURCE_LEVEL_PROVEN for service apply path
+    findings: []
+  - lifecycle_operation: supersede_or_archive
+    applicable_policy: planner unread
+    required_authorization: MAINTAIN
+    canonical_state_transition: MemoryService.transition_lifecycle
+    derived_state_implications: architecture says retirement intent commits with the transition
+    concurrency_behavior: inactive targets skipped
+    recovery_behavior: UNKNOWN for partial batch watermark
+    verified_correctness: SOURCE_LEVEL_PROVEN that service does not call store lifecycle directly
+    findings: [L2-006]
+  - lifecycle_operation: reconcile
+    applicable_policy: ADR-081 as implemented by link_conflicts
+    required_authorization: MAINTAIN
+    canonical_state_transition: conflict link, no silent resolution
+    derived_state_implications: none in inspected method
+    concurrency_behavior: UNKNOWN
+    recovery_behavior: UNKNOWN
+    verified_correctness: SOURCE_LEVEL_PROVEN
+    findings: []
+  - lifecycle_operation: review_quarantine
+    applicable_policy: QuarantineReviewPolicy; null reviewer reports unreviewed
+    required_authorization: MAINTAIN
+    canonical_state_transition: RELEASE to ACTIVE through transition_lifecycle; ESCALATE records human; HOLD not applied
+    derived_state_implications: reactivation should enqueue project per architecture
+    concurrency_behavior: review budget defers remaining items
+    recovery_behavior: HOLD remains eligible because unapplied
+    verified_correctness: SOURCE_LEVEL_PROVEN
+    findings: []

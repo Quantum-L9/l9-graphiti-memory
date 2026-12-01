@@ -1,0 +1,134 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+repository: https://github.com/Quantum-L9/l9-graphiti-memory
+findings:
+  - finding_id: L2-001
+    severity: P2_MEDIUM
+    verification_status: SOURCE_LEVEL_PROVEN
+    affected_component: extraction
+    source_path: src/l9_graphite_memory/extraction/distiller.py
+    source_symbol: SourceDistiller.distill_text
+    triggering_conditions: distill_text called with dry_run true, and MemoryService.write returns a receipt that still carries record_id
+    expected_behavior: written_count counts only committed canonical records. A dry run must not be reported as persistence.
+    observed_behavior: written_count sums receipts whose record_id is not None. The audited release commit records that dry-run receipts keep record_id and add a warning that nothing was committed.
+    applicable_contract: ARCHITECTURE.md extraction and write transaction; audit invariant that extraction success is not canonical persistence
+    supporting_evidence:
+      - distiller.py DistillationReceipt.written_count
+      - commit 16491abad7e52f7d84f5a97c56101c314750d7cc dry-run receipt message
+    root_cause: Distiller treats receipt identity as commit evidence.
+    operational_consequence: Operators can read a dry run as a successful write.
+    required_correction: Count a write only when the receipt says a record was committed and dry_run is false.
+    regression_requirements:
+      - dry_run distillation of a valid sentence yields written_count 0 and a warning
+      - non-dry admitted write yields written_count 1
+      - rejected candidate yields written_count 0
+    closure_evidence: unit test plus receipt fixture from MemoryService.write
+  - finding_id: L2-002
+    severity: P2_MEDIUM
+    verification_status: SOURCE_LEVEL_PROVEN
+    affected_component: extraction
+    source_path: src/l9_graphite_memory/extraction/atomic.py
+    source_symbol: EvidenceBoundProviderExtractor.extract
+    triggering_conditions: provider returns grounded content plus an assertion object that is not contained in the declared source range
+    expected_behavior: Structured assertions are rejected or marked unresolved unless subject, predicate, and object are supported by the cited excerpt.
+    observed_behavior: Content must be a case-insensitive substring of the declared lines. assertion is model-validated and stored without that grounding check.
+    applicable_contract: extraction evidence integrity; do not present unsupported extracted relationships as facts
+    supporting_evidence:
+      - atomic.py content.casefold not in excerpt.casefold check
+      - atomic.py MemoryAssertion.model_validate without excerpt check
+    root_cause: Grounding check covers content text only.
+    operational_consequence: A grounded sentence can carry an ungrounded structured relationship into admission. Admission may still reject it, but extraction itself does not.
+    required_correction: Reject or drop assertion fields that are not grounded in the cited excerpt. Keep the candidate content if it remains grounded.
+    regression_requirements:
+      - grounded content with invented assertion is rejected or assertion-cleared
+      - grounded assertion is preserved
+      - instruction-like source text does not override extractor rules
+    closure_evidence: unit tests on EvidenceBoundProviderExtractor
+  - finding_id: L2-003
+    severity: P1_HIGH
+    verification_status: VERIFIED_CONTRACT_CONTRADICTION
+    affected_component: graph_intelligence
+    source_path: src/l9_graphite_memory/graph/evidence.py
+    source_symbol: CanonicalEvidenceLinker.admit
+    triggering_conditions: graph provider supplies supporting_episode_ids that are Graphiti-issued episode uuids rather than canonical record ids
+    expected_behavior: One identity law. Episode uuids are resolved to canonical record ids before they are treated as support, or the linker documents and enforces that the adapter already did that resolution.
+    observed_behavior: evidence.py says a Graphiti episode UUID is the canonical record_id and calls store.get_record on supporting_episode_ids. graphiti_projection.py says Graphiti issues its own episode uuid and the canonical mapping is the episode name memory:<record_id>. The Neo4j adapter that would reconcile these was not read.
+    applicable_contract: ADR-085 and ADR-091 as cited by those modules; graph observations require canonical grounding
+    supporting_evidence:
+      - graph/evidence.py module docstring and admit()
+      - adapters/graphiti_projection.py ADR-091 comments and episode_name()
+    root_cause: Two identity laws are both present in first-party source. Adapter compliance is UNKNOWN.
+    operational_consequence: If raw episode uuids reach the linker, valid graph observations fail closed and are not served. If a path emits record ids, grounding works. This is not evidence of an authorization bypass.
+    required_correction: Make the Neo4j adapter the only place that maps episode name or uuid to record_id, and test that a provider uuid is never passed to get_record unless it is proven equal to the record id.
+    regression_requirements:
+      - provider episode uuid different from record_id does not get_record that uuid
+      - name memory:<record_id> resolves and grounds
+      - missing canonical record stays unsupported
+    closure_evidence: adapter unit test with a fixture episode uuid distinct from record_id
+  - finding_id: L2-004
+    severity: P1_HIGH
+    verification_status: SOURCE_LEVEL_PROVEN
+    affected_component: graph_projection
+    source_path: src/l9_graphite_memory/adapters/graphiti_projection.py
+    source_symbol: GraphitiProjection._resolve_episode_uuids
+    triggering_conditions: retire or erase runs before Graphiti finishes asynchronous ingest, or the episode listing is truncated at episode_lookup_limit
+    expected_behavior: A not-yet-visible episode remains durable projection work and is retried until visible or explicitly dead with an operator replay that cannot report success early.
+    observed_behavior: Name-locator removal fails closed when the episode is absent. The outbox worker treats that exception as a retry and then DEAD after max attempts. No automatic distinction between not-yet-ingested and permanently absent was present in the inspected removal path.
+    applicable_contract: ADR-091 fail-closed removal; ADR-073 lease recovery; projection must not report success without provider acceptance
+    supporting_evidence:
+      - graphiti_projection.py _resolve_episode_uuids not-found ProjectionError
+      - outbox_worker.py exception path to RETRY then DEAD
+    root_cause: Async provider ingest and synchronous fail-closed lookup share one retry budget.
+    operational_consequence: Retirement or erasure can dead-letter while the provider copy later appears. Canonical lifecycle is not rolled back by that failure. Derived graph can remain stale until replay.
+    required_correction: Classify not-yet-ingested as retryable pending, not as the same terminal class as a confirmed provider rejection. Dead-letter replay must be an explicit operator path and must not mark delivered without delete confirmation.
+    regression_requirements:
+      - missing episode before max attempts stays retry
+      - episode appearing on a later attempt deletes once
+      - truncated listing never reports erased
+      - provider error never marks delivered
+    closure_evidence: worker unit test with a delayed episode listing
+  - finding_id: L2-005
+    severity: P3_LOW
+    verification_status: SOURCE_LEVEL_PROVEN
+    affected_component: retrieval
+    source_path: src/l9_graphite_memory/retrieval/planner.py
+    source_symbol: RetrievalPlanner.search
+    triggering_conditions: canonical store search succeeds
+    expected_behavior: strategies_succeeded names strategies that actually ran.
+    observed_behavior: lexical-ranking and temporal-filter are appended to strategies_succeeded when they appear in the classifier output and the store call does not raise. The lexical score is computed later by RankingPolicy, not by the store call.
+    applicable_contract: retrieval receipt must record attempted, succeeded, and failed strategies
+    supporting_evidence:
+      - retrieval/planner.py strategies_succeeded.extend after store.search_records
+    root_cause: Store success is used as a proxy for named strategy success.
+    operational_consequence: A receipt can say lexical-ranking succeeded even if the store only returned a filtered window. Ranking still computes lexical scores afterward, so this is diagnostic, not an authorization defect.
+    required_correction: Mark lexical-ranking succeeded only after RankingPolicy.lexical_score runs, and temporal-filter only if the store applied the temporal selector.
+    regression_requirements:
+      - store failure does not mark lexical-ranking succeeded
+      - strategy failure remains PARTIAL or FAILED and is not zero-result COMPLETE
+    closure_evidence: planner unit test on receipt strategy fields
+  - finding_id: L2-006
+    severity: P2_MEDIUM
+    verification_status: UNVERIFIED
+    affected_component: maintenance
+    source_path: src/l9_graphite_memory/maintenance/service.py
+    source_symbol: MaintenanceService.run
+    triggering_conditions: one action fails and save_maintenance_run still persists the receipt
+    expected_behavior: A partial run must not advance eligibility in a way that drops failed actions forever.
+    observed_behavior: Failures are recorded and status is PARTIAL, then save_maintenance_run is called. Whether that call advances the watermark past failed actions was not read.
+    applicable_contract: ADR-075 watermark idempotence; partial failure must not claim completion
+    supporting_evidence:
+      - maintenance/service.py status PARTIAL when failures exist
+      - maintenance/service.py save_maintenance_run after the loop
+    root_cause: UNKNOWN until planner and store watermark code are read
+    operational_consequence: UNKNOWN. Possible skipped retry, or correct retry via action digests.
+    required_correction: Do not advance the watermark over failed actions. Persist failed digests as not applied.
+    regression_requirements:
+      - failed action is eligible on the next run
+      - applied action digest is a no-op
+      - partial receipt status stays PARTIAL
+    closure_evidence: store test for save_maintenance_run watermark
+unknowns:
+  - Neo4j template confinement and GDS cleanup were not read.
+  - MemoryService.search namespace intersection was not re-read this pass. Architecture requires it.
+  - Dead-letter replay command existence is UNKNOWN.
+  - Maintenance planner selection rules were not read.
+  - No runtime witness was executed.

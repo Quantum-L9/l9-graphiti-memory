@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from l9_graphite_memory.active.deployment import (
+    _IDENTIFIER_PATTERN,
     ActiveDeployment,
     DeploymentEnvironment,
     DeploymentIdentityError,
@@ -36,6 +37,21 @@ def test_valid_identifier_passes() -> None:
 def test_invalid_identifier_raises(value: str) -> None:
     with pytest.raises(DeploymentIdentityError):
         validate_identifier(value, field_name="deployment_id")
+
+
+@pytest.mark.parametrize("value", ["abc\n", "abc\r\n", "assistant-production\n", "a" * 128 + "\n"])
+def test_identifier_pattern_refuses_trailing_newline(value: str) -> None:
+    # The pattern itself must refuse a trailing newline; the later whitespace
+    # check is not the guard (a bare "$" matches before a final "\n").
+    assert _IDENTIFIER_PATTERN.fullmatch(value) is None
+    with pytest.raises(DeploymentIdentityError, match="is invalid; must match"):
+        validate_identifier(value, field_name="deployment_id")
+
+
+@pytest.mark.parametrize("value", ["a", "assistant-production", "trust.domain:v1_x", "a" * 128])
+def test_identifier_pattern_accepts_valid_identifiers(value: str) -> None:
+    assert _IDENTIFIER_PATTERN.fullmatch(value) is not None
+    assert validate_identifier(value, field_name="deployment_id") == value
 
 
 def test_active_deployment_constructs_with_valid_fields() -> None:

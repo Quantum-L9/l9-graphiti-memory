@@ -1,0 +1,17 @@
+Fpersisted_assertions [{'subject': 'Service', 'predicate': 'uses', 'object': 'MongoDB'}]
+Fsupersede_actions ["service uses changed from 'postgresql' to 'mongodb'; the earlier record is superseded"]
+E       AssertionError: [MemoryAssertion(subject='Service', predicate='uses', object='MongoDB')]
+E       assert False
+E        +  where False = all(<generator object test_contradicting_assertion_is_not_admitted_by_extractor.<locals>.<genexpr> at 0x7f61d5919630>)
+tests/unit/test_l2_ext_002_assertion_grounding.py:19: AssertionError
+        print("persisted_assertions", [a.model_dump(mode="json") for a in persisted])
+E       assert False
+E        +  where False = all(<generator object test_contradicting_assertion_is_not_persisted.<locals>.<genexpr> at 0x7f61d59b6260>)
+tests/unit/test_l2_ext_002_assertion_grounding.py:27: AssertionError
+        print("supersede_actions", [(a.reason) for a in sup])
+E       AssertionError: assert not [MaintenanceAction(action_id=UUID('50d9d274-5568-45d0-9af5-997b6dea0c37'), operation=<MaintenanceOperation.SUPERSEDE: ...previous_object': 'postgresql', 'current_object': 'mongodb', 'superseded_by': '88672b2a-c2f8-4ca2-9bfd-cec0dd298175'})]
+tests/unit/test_l2_ext_002_assertion_grounding.py:49: AssertionError
+FAILED tests/unit/test_l2_ext_002_assertion_grounding.py::test_contradicting_assertion_is_not_admitted_by_extractor
+FAILED tests/unit/test_l2_ext_002_assertion_grounding.py::test_contradicting_assertion_is_not_persisted
+FAILED tests/unit/test_l2_ext_002_assertion_grounding.py::test_ungrounded_assertion_drives_supersede_of_correct_record
+3 failed, 3 warnings in 0.06s

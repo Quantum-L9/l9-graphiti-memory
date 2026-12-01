@@ -1,0 +1,2 @@
+sqlite_ranges [('Service uses PostgreSQL.', 1, 1), ('Workers require receipts.', 2, 2)]
+1 passed, 3 warnings in 0.03s

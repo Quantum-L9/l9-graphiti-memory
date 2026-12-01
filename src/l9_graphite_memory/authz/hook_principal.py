@@ -39,6 +39,7 @@ from l9_graphite_memory.authz.derived_grants import (
 )
 from l9_graphite_memory.contracts import MemoryClass, MemoryPrincipal
 from l9_graphite_memory.contracts.class_vocabulary import resolve_memory_class
+from l9_graphite_memory.contracts.generated_data import memory_class_for
 from l9_graphite_memory.contracts.identity import (
     HOOK_AUTH_METHOD,
     HOOK_PRINCIPAL_TYPE,
@@ -88,11 +89,11 @@ HOOK_FORBIDDEN_OPERATIONS = frozenset(
     }
 )
 #: The class each write operation persists when the caller does not name one.
-#: ``close`` writes the session-close record as ``meta``; a governed candidate
-#: is admitted as ``semantic`` (``services.generated_data``).
+#: ``close`` writes the session-close record as ``meta``. A governed candidate
+#: is not fixed: it is stored as the class its type maps to (M-H1), so the
+#: envelope is checked against that resolved class (``_candidate_class``).
 _FIXED_OPERATION_CLASSES: Mapping[str, MemoryClass] = {
     "close": MemoryClass.META,
-    "ingest_candidate": MemoryClass.SEMANTIC,
 }
 #: Ceiling on one request's bytes, whatever a binding says.
 MAX_HOOK_REQUEST_BYTES = 1_048_576
@@ -318,6 +319,23 @@ def hook_tool_names(envelope: HookEnvelope) -> frozenset[str]:
     return frozenset(HOOK_OPERATION_TOOLS[operation] for operation in envelope.operations)
 
 
+def _candidate_class(arguments: Mapping[str, Any]) -> MemoryClass:
+    """The class a governed candidate will be stored as (MEM-STATE-01 M-H1, D21).
+
+    Reads the candidate the way the tool does (``candidate`` or the arguments
+    themselves) and resolves ``knowledge.primary_class`` through the same map
+    ingest uses. Anything unresolvable is refused, never defaulted.
+    """
+
+    payload = arguments.get("candidate") if "candidate" in arguments else arguments
+    knowledge = payload.get("knowledge") if isinstance(payload, Mapping) else None
+    primary_class = knowledge.get("primary_class") if isinstance(knowledge, Mapping) else None
+    try:
+        return memory_class_for(primary_class)
+    except ValueError as exc:
+        raise AuthorizationError(str(exc)) from exc
+
+
 def enforce_hook_envelope(
     principal: MemoryPrincipal, tool: str, arguments: Mapping[str, Any]
 ) -> None:
@@ -343,7 +361,9 @@ def enforce_hook_envelope(
             f"hook envelope (surface={envelope.surface}) allows no records per request"
         )
     fixed = _FIXED_OPERATION_CLASSES.get(operation)
-    if fixed is None:
+    if operation == "ingest_candidate":
+        memory_class = _candidate_class(arguments)
+    elif fixed is None:
         try:
             memory_class = resolve_memory_class(str(arguments.get("memory_class", "observation")))
         except ValueError as exc:

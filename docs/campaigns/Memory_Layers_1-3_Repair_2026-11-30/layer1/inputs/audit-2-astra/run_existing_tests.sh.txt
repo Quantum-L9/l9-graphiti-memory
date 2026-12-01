@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $(git rev-parse HEAD) == 16491abad7e52f7d84f5a97c56101c314750d7cc ]] || { echo 'Wrong revision'; exit 2; }
+: "${L9_MEMORY_TEST_POSTGRES_DSN:?Use keyword/value conninfo for a disposable PostgreSQL database, never production}"
+: "${AUDIT_DISPOSABLE_DB_CONFIRMED:?Acknowledge disposable test database}"
+out=$(mktemp -d); echo "Evidence directory: $out"
+python -m pytest -q -rs --junitxml="$out/results.xml" 'tests/conformance/test_store_contract.py::test_store_adapters_share_write_read_contract[postgres]' tests/conformance/test_shared_canonical_store.py::test_shared_backend_is_one_authority_for_independent_clients tests/conformance/test_shared_canonical_store.py::test_concurrent_first_initialization_of_one_shared_schema_succeeds | tee "$out/pytest.log"
+python - "$out/results.xml" <<'PY'
+import sys,xml.etree.ElementTree as E
+cases=E.parse(sys.argv[1]).findall('.//testcase')
+if len(cases)!=3 or any(any(c.find(t) is not None for t in ('skipped','error','failure')) for c in cases): raise SystemExit('Required witness absent or unsuccessful')
+PY

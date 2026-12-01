@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import pytest
+
+from l9_graphite_memory.adapters import NullProjection, build_store
+from l9_graphite_memory.config import MemorySettings
+from l9_graphite_memory.contracts import MemoryPrincipal
+from l9_graphite_memory.extraction import DeterministicAtomicExtractor, EvidenceBoundProviderExtractor, SourceDistiller
+from l9_graphite_memory.services import MemoryService
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Service uses PostgreSQL. Workers require receipts.", [(1, 1), (1, 1)]),
+    ("Service uses PostgreSQL.\n\nWorkers require receipts.", [(1, 1), (3, 3)]),
+])
+def test_deterministic_source_ranges_are_physical_lines(text, expected):
+    result = DeterministicAtomicExtractor().extract(text, source_id="architecture.md")
+    actual = [(c.source_range.start_line, c.source_range.end_line) for c in result.candidates]
+    assert actual == expected
+    lines = text.splitlines()
+    for candidate in result.candidates:
+        excerpt = "\n".join(lines[candidate.source_range.start_line - 1:candidate.source_range.end_line])
+        assert candidate.content in excerpt
+
+
+class UnsupportedAssertionProvider:
+    def extract(self, text):
+        return [{"content": text, "start_line": 1, "end_line": 1,
+                 "memory_class": "semantic", "confidence": 0.9,
+                 "assertion": {"subject": "Service", "predicate": "uses", "object": "MongoDB"}}]
+
+
+def test_provider_cannot_smuggle_unsupported_structured_assertion():
+    result = EvidenceBoundProviderExtractor(UnsupportedAssertionProvider()).extract(
+        "Service uses PostgreSQL", source_id="architecture.md")
+    assert all(c.assertion is None or c.assertion.object != "MongoDB" for c in result.candidates)
+
+
+def test_distillation_dry_run_reports_zero_writes(tmp_path):
+    settings = MemorySettings(store_backend="sqlite", data_dir=tmp_path,
+                              database_path=tmp_path / "memory.sqlite3")
+    store = build_store(settings)
+    try:
+        service = MemoryService(store, NullProjection())
+        service.initialize()
+        principal = MemoryPrincipal(principal_id="audit", tenant_id="tenant-a",
+                                    read_namespaces=("repo-a",), write_namespaces=("repo-a",))
+        receipt = SourceDistiller(service).distill_text(
+            principal, "Service uses PostgreSQL", source_id="architecture.md",
+            namespace="repo-a", dry_run=True)
+        assert receipt.candidate_count == 1
+        assert all(store.get_record(r.record_id) is None for r in receipt.write_receipts if r.record_id)
+        assert receipt.written_count == 0
+    finally:
+        store.close()
