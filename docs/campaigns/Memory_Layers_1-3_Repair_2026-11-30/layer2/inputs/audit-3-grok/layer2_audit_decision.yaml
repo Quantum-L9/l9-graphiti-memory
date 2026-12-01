@@ -1,0 +1,28 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+repository: https://github.com/Quantum-L9/l9-graphiti-memory
+decision: INSUFFICIENT_EVIDENCE
+reason: Source controls for the five capabilities were inspected, and no P0 canonical corruption or admission bypass was proven. Runtime integrations were not executed, the Neo4j adapter was not read, and episode identity remains contradicted. That blocks PASS, CONDITIONAL_PASS, and a confirmed FAIL.
+capability_decisions:
+  retrieval: source controls match optional-enhancement design; runtime NOT_EXECUTED; L2-005 is diagnostic
+  graph_projection: delivery fail-closed proven; async removal can dead-letter; runtime NOT_EXECUTED
+  graph_intelligence: linker fail-closed proven; identity law unresolved; Neo4j unread
+  extraction: admission path proven; dry-run count and assertion grounding defective
+  maintenance: MAINTAIN and service-owned transitions proven; planner and watermark unread
+not_proven:
+  - unauthorized retrieval
+  - extraction bypass of admission
+  - graph result served without canonical support in the linker
+  - canonical write blocked by projection failure
+  - Redis required by inspected Layer 2 constructors
+artifacts:
+  - layer2_coverage.yaml
+  - layer2_findings.yaml
+  - layer2_dependency_graph.yaml
+  - layer2_integration_map.yaml
+  - graph_projection_integrity.yaml
+  - graph_intelligence_grounding.yaml
+  - extraction_integrity.yaml
+  - maintenance_integrity.yaml
+  - layer2_failure_isolation.yaml
+  - layer2_remediation.yaml
+  - layer2_audit_decision.yaml

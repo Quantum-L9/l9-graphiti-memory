@@ -1,0 +1,81 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+verdict: INSUFFICIENT_EVIDENCE
+contract_authority: src/l9_graphite_memory/ports/record_store.py
+operations:
+- contract_operation: initialize
+  postgresql_implementation: 'Inspected prefix: schema v9, advisory lock, transactional
+    DDL and selector backfill'
+  expected_contract_behavior: Conform to RecordStore protocol and ADR-072; atomic
+    canonical mutation or raise
+  verified_deviations: Source supports serialized initialization; old-schema migration
+    paths not fully assessed
+  test_evidence: Relevant conformance sources inspected where listed in coverage;
+    NOT_EXECUTED
+  identified_defects: No PostgreSQL implementation defect asserted from unavailable
+    body
+- contract_operation: commit_write
+  postgresql_implementation: Method body outside returned truncated range
+  expected_contract_behavior: Conform to RecordStore protocol and ADR-072; atomic
+    canonical mutation or raise
+  verified_deviations: UNRESOLVED atomicity, rollback, unique conflict mapping and
+    persistence
+  test_evidence: Relevant conformance sources inspected where listed in coverage;
+    NOT_EXECUTED
+  identified_defects: No PostgreSQL implementation defect asserted from unavailable
+    body
+- contract_operation: get_record / find_by_idempotency
+  postgresql_implementation: Method bodies outside returned range
+  expected_contract_behavior: Conform to RecordStore protocol and ADR-072; atomic
+    canonical mutation or raise
+  verified_deviations: UNRESOLVED read behavior and tenant/namespace identity lookup
+  test_evidence: Relevant conformance sources inspected where listed in coverage;
+    NOT_EXECUTED
+  identified_defects: No PostgreSQL implementation defect asserted from unavailable
+    body
+- contract_operation: search_records / list_records
+  postgresql_implementation: SQL constants inspected; method bodies unavailable
+  expected_contract_behavior: Conform to RecordStore protocol and ADR-072; atomic
+    canonical mutation or raise
+  verified_deviations: Tenant/namespace filters visible in constants, actual use and
+    lexical/tag semantics unverified
+  test_evidence: Relevant conformance sources inspected where listed in coverage;
+    NOT_EXECUTED
+  identified_defects: No PostgreSQL implementation defect asserted from unavailable
+    body
+- contract_operation: commit_lifecycle / commit_deletion / commit_archive
+  postgresql_implementation: Method bodies unavailable
+  expected_contract_behavior: Conform to RecordStore protocol and ADR-072; atomic
+    canonical mutation or raise
+  verified_deviations: UNRESOLVED state compare-and-swap and atomicity
+  test_evidence: Relevant conformance sources inspected where listed in coverage;
+    NOT_EXECUTED
+  identified_defects: No PostgreSQL implementation defect asserted from unavailable
+    body
+- contract_operation: claim_outbox / update_outbox
+  postgresql_implementation: Protocol read, PostgreSQL bodies unavailable
+  expected_contract_behavior: Conform to RecordStore protocol and ADR-072; atomic
+    canonical mutation or raise
+  verified_deviations: UNRESOLVED leasing and stale-lease rejection
+  test_evidence: Relevant conformance sources inspected where listed in coverage;
+    NOT_EXECUTED
+  identified_defects: No PostgreSQL implementation defect asserted from unavailable
+    body
+- contract_operation: close
+  postgresql_implementation: 'Inspected: closes only current thread-local connection'
+  expected_contract_behavior: Conform to RecordStore protocol and ADR-072; atomic
+    canonical mutation or raise
+  verified_deviations: Cross-thread resource ownership unresolved; no proven leak
+    impact
+  test_evidence: Relevant conformance sources inspected where listed in coverage;
+    NOT_EXECUTED
+  identified_defects: No PostgreSQL implementation defect asserted from unavailable
+    body
+- contract_operation: restart durability / ambiguous outcome retry
+  postgresql_implementation: No runtime execution
+  expected_contract_behavior: Conform to RecordStore protocol and ADR-072; atomic
+    canonical mutation or raise
+  verified_deviations: BLOCKED; requires real PostgreSQL restart/fault injection
+  test_evidence: Relevant conformance sources inspected where listed in coverage;
+    NOT_EXECUTED
+  identified_defects: No PostgreSQL implementation defect asserted from unavailable
+    body

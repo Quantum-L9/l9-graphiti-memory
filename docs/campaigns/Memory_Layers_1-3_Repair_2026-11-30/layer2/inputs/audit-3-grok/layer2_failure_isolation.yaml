@@ -1,0 +1,83 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+scenarios:
+  - failure_scenario: projection_backend_none
+    runtime_configuration: legacy none adapter
+    expected_behavior: canonical retrieval continues; no projection targets queried
+    observed_behavior: runtime legacy none returns no targets; planner strips graph and semantic strategies when no projection attempted
+    canonical_impact: none on inspected path
+    layer2_impact: graph enhancement absent
+    recovery_result: not applicable
+    evidence: projections/runtime.py; retrieval/planner.py
+    classification: SOURCE_LEVEL_PROVEN
+  - failure_scenario: optional_projection_provider_error
+    runtime_configuration: active non-required target raises
+    expected_behavior: receipt PARTIAL, canonical hits retained
+    observed_behavior: planner records strategy failure and continues unless binding.required
+    canonical_impact: none
+    layer2_impact: partial retrieval receipt
+    recovery_result: next search can succeed
+    evidence: retrieval/planner.py
+    classification: SOURCE_LEVEL_PROVEN
+  - failure_scenario: required_projection_failure
+    runtime_configuration: binding.required true
+    expected_behavior: readiness or search follows configured requirement
+    observed_behavior: search status FAILED and hits suppressed
+    canonical_impact: read result withheld, records not mutated
+    layer2_impact: configured requirement blocks result
+    recovery_result: provider recovery
+    evidence: retrieval/planner.py failed_required
+    classification: SOURCE_LEVEL_PROVEN
+  - failure_scenario: neo4j_unavailable
+    runtime_configuration: graph port health failure
+    expected_behavior: graph intelligence degrades; canonical retrieval remains
+    observed_behavior: structural capability refusal returns FAILED receipt on inspected path; retrieval planner does not depend on GraphIntelligenceService
+    canonical_impact: none observed
+    layer2_impact: graph operations fail closed
+    recovery_result: NOT_EXECUTED
+    evidence: graph/service.py refuse capability_unavailable
+    classification: SOURCE_LEVEL_PROVEN
+  - failure_scenario: redis_unavailable
+    runtime_configuration: not referenced by inspected Layer 2 constructors
+    expected_behavior: Layer 2 without a Redis dependency continues
+    observed_behavior: no Redis parameter in inspected retrieval, projection runtime, graph service, extraction, or maintenance service
+    canonical_impact: none observed
+    layer2_impact: none observed
+    recovery_result: NOT_EXECUTED
+    evidence: inspected constructors
+    classification: SOURCE_LEVEL_PROVEN
+  - failure_scenario: postgres_unavailable
+    runtime_configuration: canonical store raises
+    expected_behavior: canonical operations fail; graph does not become authority
+    observed_behavior: planner store exception yields FAILED and no hits
+    canonical_impact: operation fails
+    layer2_impact: no fabricated canonical result
+    recovery_result: NOT_EXECUTED
+    evidence: retrieval/planner.py
+    classification: SOURCE_LEVEL_PROVEN
+  - failure_scenario: projection_async_ingest_lag
+    runtime_configuration: Graphiti queued add_memory
+    expected_behavior: removal waits without false completion
+    observed_behavior: removal fails closed and can dead-letter
+    canonical_impact: lifecycle record remains authoritative
+    layer2_impact: derived copy may remain until replay
+    recovery_result: DEAD replay UNKNOWN
+    evidence: L2-004
+    classification: SOURCE_LEVEL_PROVEN
+  - failure_scenario: extraction_provider_bad_output
+    runtime_configuration: provider candidate outside source range
+    expected_behavior: candidate rejected
+    observed_behavior: rejected_items; no write for that item
+    canonical_impact: none for rejected item
+    layer2_impact: partial extraction receipt
+    recovery_result: caller may retry
+    evidence: extraction/atomic.py
+    classification: SOURCE_LEVEL_PROVEN
+  - failure_scenario: maintenance_worker_absent
+    runtime_configuration: no run invoked
+    expected_behavior: existing canonical records remain readable
+    observed_behavior: no inspected path deletes records merely because maintenance is down
+    canonical_impact: none from absence
+    layer2_impact: consolidation does not run
+    recovery_result: next authorized run
+    evidence: maintenance request has no ingestion surface
+    classification: SOURCE_LEVEL_PROVEN

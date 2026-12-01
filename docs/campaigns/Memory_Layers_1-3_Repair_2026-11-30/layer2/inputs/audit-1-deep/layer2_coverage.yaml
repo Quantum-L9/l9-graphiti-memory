@@ -1,0 +1,63 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+audit_complete: false
+source_files_fully_inspected:
+- src/l9_graphite_memory/retrieval/planner.py
+- src/l9_graphite_memory/retrieval/ranking.py
+- src/l9_graphite_memory/retrieval/budget.py
+- src/l9_graphite_memory/extraction/atomic.py
+- src/l9_graphite_memory/extraction/distiller.py
+- src/l9_graphite_memory/maintenance/planner.py
+- src/l9_graphite_memory/maintenance/service.py
+- src/l9_graphite_memory/graph/evidence.py
+- src/l9_graphite_memory/runtime.py
+- src/l9_graphite_memory/adapters/factory.py
+- src/l9_graphite_memory/admission/engine.py
+source_files_partially_inspected_truncated:
+- src/l9_graphite_memory/services/memory_service.py
+- src/l9_graphite_memory/services/outbox_worker.py
+- src/l9_graphite_memory/graph/service.py
+- src/l9_graphite_memory/adapters/graphiti_projection.py
+authority_files_read:
+- AGENTS.md
+- ARCHITECTURE.md
+- docs/adr/README.md
+- docs/adr/ADR-048-atomic-extraction-and-evidence-binding.md
+- docs/adr/ADR-087-graph-intelligence-contracts-and-evidence-binding.md
+tests_fully_read:
+- tests/unit/test_atomic_extraction.py
+- tests/unit/test_dry_run_write_receipt.py
+- tests/integration/test_distillation_profiles_sdk.py
+directory_inventories:
+- src/l9_graphite_memory
+- retrieval
+- projections
+- graph
+- extraction
+- maintenance
+- services
+- adapters
+- tests/unit
+- tests/integration
+uninspected_critical_paths:
+- adapters/postgres_store.py
+- adapters/sqlite_store.py
+- adapters/neo4j_graph_intelligence.py
+- adapters/neo4j_graph_templates.py
+- adapters/neo4j_gds_templates.py
+- transport.py
+- projections/runtime.py
+- contracts/*
+- authz/*
+- curation/*
+- retrieval/query_classifier.py
+limitations:
+- GitHub returned truncated source for four large files
+- Two reads rate-limited; ADR-087 retry succeeded; classifier remains uninspected
+- Raw and GitHub blob web fetches failed
+- No repository checkout or backend session used
+- No product tests run
+- Exact source line ranges remain UNKNOWN
+- Nested governing instructions and open PR census not resolved
+runtime_test_coverage: NOT_EXECUTED
+readiness: INSUFFICIENT_EVIDENCE
+bounded_extraction_assessment: 'NOT_READY: source-proven defects'

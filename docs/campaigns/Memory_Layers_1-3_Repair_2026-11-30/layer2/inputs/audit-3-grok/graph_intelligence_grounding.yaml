@@ -1,0 +1,38 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+observations:
+  - observation_type: node
+    canonical_evidence_requirement: at least one supporting episode id admitted as an ACTIVE in-scope record
+    identity_resolution: CONTRADICTED until Neo4j adapter is read; see L2-003
+    namespace_verification: record.namespace must be in request namespaces; group_id must be in derived groups
+    authorization_verification: READ required before execute continues
+    staleness_handling: as_of and recorded_before applied in admit
+    contradiction_handling: no graph fact overrides a missing or ineligible canonical record; observation becomes unsupported
+    observed_compliance: FAIL_CLOSED in linker
+    supporting_evidence: graph/evidence.py _nodes
+  - observation_type: edge
+    canonical_evidence_requirement: supporting episode ids admitted; temporal window applied to edge valid_at and invalid_at
+    identity_resolution: same as node
+    namespace_verification: edge.group_id must be in authorized groups
+    authorization_verification: READ gate in service
+    staleness_handling: temporal_excluded counter
+    contradiction_handling: unsupported edge excluded
+    observed_compliance: FAIL_CLOSED in linker
+    supporting_evidence: graph/evidence.py _edges
+  - observation_type: path
+    canonical_evidence_requirement: every node supported and every hop connected by an admitted edge in the requested direction
+    identity_resolution: path uses already admitted node and edge maps
+    namespace_verification: inherited from node and edge admission
+    authorization_verification: READ gate in service
+    staleness_handling: inherited
+    contradiction_handling: malformed or disconnected path unsupported
+    observed_compliance: SOURCE_LEVEL_PROVEN
+    supporting_evidence: graph/evidence.py _path_defect
+  - observation_type: score
+    canonical_evidence_requirement: scored nodes already admitted
+    identity_resolution: same as node
+    namespace_verification: score.group_id in authorized groups
+    authorization_verification: READ gate
+    staleness_handling: inherited
+    contradiction_handling: raw vectors omitted unless config allows; digest returned
+    observed_compliance: SOURCE_LEVEL_PROVEN in linker
+    supporting_evidence: graph/evidence.py _scores

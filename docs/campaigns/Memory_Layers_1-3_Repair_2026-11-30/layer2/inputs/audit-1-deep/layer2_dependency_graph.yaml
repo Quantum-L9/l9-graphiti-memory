@@ -1,0 +1,131 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+edges:
+- consumer_module: RetrievalPlanner
+  provider_module: RecordStore
+  dependency_classification: REQUIRED_FOR_CAPABILITY
+  actual_initialization_behavior: Constructor injected; search_records called
+  configuration_condition: Canonical search
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: Search failure is recorded; FAILED receipt with no hits
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: RetrievalPlanner
+  provider_module: ProjectionRuntime
+  dependency_classification: OPTIONAL_ENHANCEMENT
+  actual_initialization_behavior: Constructor coerces projection runtime; active targets
+    only
+  configuration_condition: Configured active projection strategies
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: Optional failures yield PARTIAL; required target failure yields
+    FAILED
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: RetrievalPlanner
+  provider_module: GraphIntelligenceService
+  dependency_classification: UNUSED
+  actual_initialization_behavior: No direct structural graph service call in planner
+  configuration_condition: Always for this capability
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: UNKNOWN beyond inspected boundary
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: GraphIntelligenceService
+  provider_module: RecordStore + NamespacePolicy
+  dependency_classification: REQUIRED_FOR_CAPABILITY
+  actual_initialization_behavior: Shared service store and policy injected; canonical
+    evidence linker constructed
+  configuration_condition: Always for this capability
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: UNKNOWN beyond inspected boundary
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: GraphIntelligenceService
+  provider_module: Neo4j graph port
+  dependency_classification: REQUIRED_WHEN_CONFIGURED
+  actual_initialization_behavior: Factory selects null or Neo4j backend
+  configuration_condition: graph_intelligence_backend=neo4j
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: Misconfiguration fails startup; outage handling not runtime
+    proven
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: Structural graph intelligence
+  provider_module: Graphiti MCP query transport
+  dependency_classification: UNUSED
+  actual_initialization_behavior: Neo4j port selected separately from projection transport
+  configuration_condition: Structural operations only; graph.search uses projection
+    strategies
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: UNKNOWN beyond inspected boundary
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: Layer 2
+  provider_module: Redis
+  dependency_classification: OPTIONAL_ENHANCEMENT
+  actual_initialization_behavior: Active memory is a sibling binding; none constructs
+    null adapters
+  configuration_condition: Redis selected only for active memory
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: Configured credential/dependency errors can abort shared runtime
+    startup; deliberate configuration policy not classified as defect
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: SourceDistiller
+  provider_module: MemoryService.write
+  dependency_classification: REQUIRED_FOR_CAPABILITY
+  actual_initialization_behavior: One canonical write per extracted candidate
+  configuration_condition: Each candidate
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: Write exception propagates; earlier commits may already exist
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: MaintenanceService
+  provider_module: MemoryService
+  dependency_classification: REQUIRED_FOR_CAPABILITY
+  actual_initialization_behavior: Uses _admit(MAINTAIN), transition_lifecycle, link_conflicts
+  configuration_condition: Applicable operations
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: Selected typed action failures recorded; complete concurrency
+    behavior UNKNOWN
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED
+- consumer_module: OutboxWorker
+  provider_module: ProjectionRuntime + RecordStore
+  dependency_classification: REQUIRED_FOR_CAPABILITY
+  actual_initialization_behavior: Verifies target identities then claims leases
+  configuration_condition: Configured projection targets
+  applicable_authority: ARCHITECTURE.md; accepted ADR ledger
+  source_evidence:
+  - 16491abad7e52f7d84f5a97c56101c314750d7cc
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  failure_propagation: Visible retry/dead and lease-loss handling; store and provider
+    semantics unverified
+  verification_status: SOURCE_BOUNDARY_INSPECTED; NOT_RUNTIME_VERIFIED

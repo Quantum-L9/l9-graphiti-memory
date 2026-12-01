@@ -1,0 +1,20 @@
+import psycopg2, tempfile, pathlib, uuid
+from l9_graphite_memory.adapters import NullProjection, SQLiteRecordStore, InMemoryRecordStore
+from l9_graphite_memory.adapters.postgres_store import PostgresRecordStore
+from l9_graphite_memory.contracts import EvidenceKind, EvidenceRef, MemoryPrincipal, MemoryWriteRequest, Provenance, MemorySearchRequest
+from l9_graphite_memory.services import MemoryService
+KV="host=127.0.0.1 port=55432 user=postgres dbname=integ"
+def pg():
+    s="f01_"+uuid.uuid4().hex[:8]; c=psycopg2.connect(KV); c.autocommit=True; c.cursor().execute(f"CREATE SCHEMA {s}")
+    return PostgresRecordStore(KV+f" options=-csearch_path={s}")
+P=MemoryPrincipal(principal_id="a",tenant_id="t",read_namespaces=("repo-a",),write_namespaces=("repo-a",))
+ev=(EvidenceRef(kind=EvidenceKind.EXPLICIT,description="t"),)
+for name,st in (("postgres",pg()),("sqlite",SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp())/"m.db")),("memory",InMemoryRecordStore())):
+    s=MemoryService(st,NullProjection()); s.initialize()
+    s.write(P,MemoryWriteRequest(namespace="repo-a",content="capsule zebra continuation",tags=("session_continuation",),provenance=Provenance(source="t"),evidence=ev))
+    for i in (0,401):
+        if i:
+            for j in range(401): s.write(P,MemoryWriteRequest(namespace="repo-a",content=f"noise {j}",provenance=Provenance(source="t"),evidence=ev))
+        r=s.search(P,MemorySearchRequest(namespaces=("repo-a",),query="zebra",tags=("session_continuation",)))
+        hits=r.hits
+        print(name,"newer noise",i,"-> hits",len(hits), "warnings", getattr(r,'warnings',()))
