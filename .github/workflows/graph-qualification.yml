@@ -57,6 +57,7 @@ jobs:
       L9_QUAL_MODEL_ROUTE: ${{ inputs.route || vars.L9_QUAL_MODEL_ROUTE || 'openai' }}
       MODEL_NAME: ${{ vars.L9_QUAL_MODEL_NAME || 'gpt-5.5' }}
       SMALL_MODEL_NAME: ${{ vars.L9_QUAL_SMALL_MODEL_NAME || 'gpt-5.6-luna' }}
+      L9_QUAL_REASONING_EFFORT: ${{ vars.L9_QUAL_REASONING_EFFORT || 'none' }}
       # Imported from the repository's Actions secrets (mirrors of the Infisical
       # names). Never echoed, never written to a file.
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
