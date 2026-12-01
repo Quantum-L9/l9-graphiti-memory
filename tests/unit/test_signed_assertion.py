@@ -265,8 +265,8 @@ def test_the_door_fails_closed_where_verify_assertion_alone_raises_typeerror() -
 # ---------------------------------------------------------------------------
 
 GOLDEN_KEY = "golden-identity-hmac-key"
-GOLDEN_DIGEST = "sha256:c4aeee04ded0cf6a1b3d306721e6b46e4f97f5551f8be112318eba9a65b2e499"
-GOLDEN_HMAC = "b60c76be6e2572a0d4f8f450ea762acd0b9ad2322988431a711dd94b032d5a34"
+GOLDEN_DIGEST = "sha256:88199c5a7c12202a8d05f0ca96f4ba1074692f1136d6e6a307c46b003b268def"
+GOLDEN_HMAC = "baa8f87e6f973e5aa5cc0d62b6f4e828506e127a42e7acd2e2bdd19892e01df0"
 _ACTOR = "l9.actor-registry/global@1#claude-code"
 _SURFACE = "l9.surface-registry/global@1#claude-code-cli"
 
@@ -332,7 +332,7 @@ def _golden_body() -> dict:
                 "sha256:34fbe4abc246e21c28401941025317be52c109c88335577616a2648cc93c6f6f"
             ),
             "agent_bindings_ref": "l9.cursor-governance/agent-bindings@2",
-            "global_identity_authority_revision": "08b2d072651083011a708c1ffd07497fc0d0e6b3",
+            "global_identity_authority_revision": "d0d292721046cc5e6e5083ee798aa652728d9af1",
             "identity_binding_ref": "l9.cursor-governance/identity-binding@1",
             "identity_projection_digest": (
                 "sha256:9d7491d507b7204caeaa9892019ab39a5e459cf507c59fa192fa238e3a953c5c"
