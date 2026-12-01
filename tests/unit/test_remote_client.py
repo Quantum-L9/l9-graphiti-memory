@@ -580,3 +580,38 @@ def test_hydrate_sends_the_m_c1_selectors_it_sets() -> None:
     assert arguments["author"] == "agent-a"
     assert arguments["idempotency_key"] == "op-1"
     assert "recorded_after" not in arguments
+
+
+def test_the_server_advertises_its_search_selector_canonicalization() -> None:
+    assert _capabilities()["search_selector_canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
+
+
+def test_a_3_1_0_shaped_client_connects_to_a_server_advertising_the_canonicalization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 3.1.0 client's capability model has no ``search_selector_canonicalization``
+    and forbids extra fields. M-0's tolerant response parsing must still bind a
+    3.2.0 server's receipt, dropping the field it does not know (D22)."""
+
+    from pydantic import ConfigDict, create_model
+
+    from l9_graphite_memory import remote_client as module
+    from l9_graphite_memory.contracts import ControlPlaneCapabilities
+
+    fields = {
+        name: (info.annotation, info)
+        for name, info in ControlPlaneCapabilities.model_fields.items()
+        if name != "search_selector_canonicalization"
+    }
+    shaped_3_1_0 = create_model(  # type: ignore[call-overload]
+        "ControlPlaneCapabilities",
+        __config__=ConfigDict(frozen=True, extra="forbid"),
+        **fields,
+    )
+    monkeypatch.setattr(module, "ControlPlaneCapabilities", shaped_3_1_0)
+
+    client = ScriptedClient(iter(handshake()))
+    capabilities = client.connect()
+    assert isinstance(capabilities, shaped_3_1_0)
+    assert capabilities.contract_version == _capabilities()["contract_version"]
+    assert not hasattr(capabilities, "search_selector_canonicalization")
