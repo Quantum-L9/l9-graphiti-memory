@@ -89,16 +89,11 @@ IDENTITY_RESOLVER_REF = "l9.cursor-governance/resolver/runtime-agent-identity@1"
 IDENTITY_PROJECTION_REF = "l9.projection/cursor-governance-identity@1"
 IDENTITY_BINDING_REF = "l9.cursor-governance/identity-binding@1"
 AGENT_BINDINGS_REF = "l9.cursor-governance/agent-bindings@2"
-#: Repository whose main revision the consumed identity projection is
-#: generated from.
-GLOBAL_IDENTITY_AUTHORITY_REPOSITORY = "Quantum-L9/.github"
 #: Server-side operator configuration holding the identity projection receipt
-#: (``l9.projection-receipt/v1``) every resolved assertion is bound to. The
-#: operator pins it; a request never supplies it (ADR-083, 2026-12-01).
+#: (``l9.projection-receipt/v1``) whose revision and digests a resolved
+#: assertion must carry. The operator pins it; a request never supplies it
+#: (ADR-083, 2026-12-01).
 IDENTITY_AUTHORITY_RECEIPT_ENV = "L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON"
-IDENTITY_PROJECTION_RECEIPT_SCHEMA = "l9.projection-receipt/v1"
-ACTOR_REGISTRY_REF = "l9.actor-registry/global@1"
-SURFACE_REGISTRY_REF = "l9.surface-registry/global@1"
 #: ``governing_coordinates`` keys a resolved assertion must carry.
 REQUIRED_GOVERNING_COORDINATES: tuple[str, ...] = (
     "global_identity_authority_revision",
@@ -287,77 +282,6 @@ class IdentityAssertion(BaseModel):
         lifted = dict(data)
         lifted["schema_name"] = lifted.pop("schema")
         return lifted
-
-
-_REVISION_PATTERN = r"^[0-9a-f]{40}$"
-_SEMANTIC_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
-
-
-class IdentityAuthorityReceipt(BaseModel):
-    """The four coordinates the operator-pinned projection receipt binds.
-
-    Built only by :meth:`from_receipt` from server-side configuration
-    (``IDENTITY_AUTHORITY_RECEIPT_ENV``). A resolved identity assertion must
-    carry exactly these values as ``global_identity_authority_revision``,
-    ``identity_projection_digest``, ``actor_registry_digest`` and
-    ``surface_registry_digest`` (ADR-083, 2026-12-01). It grants nothing.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    global_identity_authority_revision: str = Field(pattern=_REVISION_PATTERN)
-    identity_projection_digest: str = Field(pattern=_SEMANTIC_DIGEST_PATTERN)
-    actor_registry_digest: str = Field(pattern=_SEMANTIC_DIGEST_PATTERN)
-    surface_registry_digest: str = Field(pattern=_SEMANTIC_DIGEST_PATTERN)
-
-    @classmethod
-    def from_receipt(cls, receipt: Mapping[str, Any]) -> IdentityAuthorityReceipt:
-        """Read the bound coordinates from an ``l9.projection-receipt/v1`` mapping.
-
-        Raises ``ValueError`` (``TypeError`` for a non-object) naming the first
-        member that is missing or wrong.
-        Nothing is defaulted: a receipt for another projection, another
-        authority repository or another registry is refused.
-        """
-
-        def member(parent: Mapping[str, Any], key: str, where: str) -> Any:
-            value = parent.get(key)
-            if value is None:
-                raise ValueError(f"identity authority receipt lacks {where}{key}")
-            return value
-
-        def mapping(parent: Mapping[str, Any], key: str, where: str) -> Mapping[str, Any]:
-            value = member(parent, key, where)
-            if not isinstance(value, Mapping):
-                raise TypeError(f"identity authority receipt {where}{key} is not an object")
-            return value
-
-        def expect(parent: Mapping[str, Any], key: str, where: str, expected: str) -> None:
-            if member(parent, key, where) != expected:
-                raise ValueError(f"identity authority receipt {where}{key} is not {expected}")
-
-        if not isinstance(receipt, Mapping):
-            raise TypeError("identity authority receipt is not an object")
-        expect(receipt, "schema", "", IDENTITY_PROJECTION_RECEIPT_SCHEMA)
-        projection = mapping(receipt, "projection", "")
-        expect(projection, "artifact_ref", "projection.", IDENTITY_PROJECTION_REF)
-        expect(projection, "source_repository", "projection.", GLOBAL_IDENTITY_AUTHORITY_REPOSITORY)
-        sources = mapping(projection, "sources", "projection.")
-        actor = mapping(sources, "actor_registry", "projection.sources.")
-        expect(actor, "artifact_ref", "projection.sources.actor_registry.", ACTOR_REGISTRY_REF)
-        surface = mapping(sources, "surface_registry", "projection.sources.")
-        expect(
-            surface, "artifact_ref", "projection.sources.surface_registry.", SURFACE_REGISTRY_REF
-        )
-        output = mapping(receipt, "output", "")
-        return cls(
-            global_identity_authority_revision=member(projection, "source_revision", "projection."),
-            identity_projection_digest=member(output, "digest", "output."),
-            actor_registry_digest=member(actor, "digest", "projection.sources.actor_registry."),
-            surface_registry_digest=member(
-                surface, "digest", "projection.sources.surface_registry."
-            ),
-        )
 
 
 #: Tool arguments a caller must not use to name an actor or a surface.

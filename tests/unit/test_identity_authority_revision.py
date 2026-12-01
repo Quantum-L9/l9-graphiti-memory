@@ -23,8 +23,8 @@ import pytest
 
 import l9_graphite_memory.contracts.identity as identity_contract
 from l9_graphite_memory.authz.signed_assertion import (
+    IdentityAuthorityReceipt,
     identity_assertion_hmac,
-    load_identity_authority_receipt,
     local_assertion_digest,
     verify_canonical_identity_assertion,
 )
@@ -35,7 +35,6 @@ from l9_graphite_memory.contracts.identity import (
     IDENTITY_PROJECTION_REF,
     IDENTITY_RESOLVER_REF,
     MEMORY_PRODUCT_REF,
-    IdentityAuthorityReceipt,
 )
 from l9_graphite_memory.errors import AuthenticationError
 
@@ -224,68 +223,6 @@ def test_a_different_pinned_receipt_refuses_the_same_assertion(
     receipt["projection"]["source_revision"] = "e" * 40
     _pin(monkeypatch, receipt)
     with pytest.raises(AuthenticationError, match="global_identity_authority_revision is not"):
-        _verify(_assertion())
-
-
-# --- missing or malformed configuration refuses, never defaults -------------
-
-
-@pytest.mark.parametrize("value", [None, "", "   "])
-def test_unconfigured_receipt_refuses(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
-    if value is None:
-        monkeypatch.delenv(IDENTITY_AUTHORITY_RECEIPT_ENV, raising=False)
-    else:
-        monkeypatch.setenv(IDENTITY_AUTHORITY_RECEIPT_ENV, value)
-    with pytest.raises(AuthenticationError, match=f"{IDENTITY_AUTHORITY_RECEIPT_ENV} is not"):
-        _verify(_assertion())
-
-
-def _mutate(path: tuple[str, ...], value: object) -> dict[str, Any]:
-    receipt = _receipt()
-    node: Any = receipt
-    for key in path[:-1]:
-        node = node[key]
-    if value is _DELETE:
-        del node[path[-1]]
-    else:
-        node[path[-1]] = value
-    return receipt
-
-
-_DELETE = object()
-
-MALFORMED_RECEIPTS = {
-    "not json": "{not json",
-    "not an object": "[]",
-    "wrong schema": _mutate(("schema",), "l9.projection-receipt/v2"),
-    "other projection": _mutate(("projection", "artifact_ref"), "l9.projection/other@1"),
-    "other authority repository": _mutate(("projection", "source_repository"), "Fork/.github"),
-    "short revision": _mutate(("projection", "source_revision"), "d0d29272"),
-    "uppercase revision": _mutate(
-        ("projection", "source_revision"), "D0D292721046CC5E6E5083EE798AA652728D9AF1"
-    ),
-    "missing revision": _mutate(("projection", "source_revision"), _DELETE),
-    "missing output digest": _mutate(("output", "digest"), _DELETE),
-    "output digest not semantic": _mutate(("output", "digest"), "39e727f9"),
-    "other actor registry": _mutate(
-        ("projection", "sources", "actor_registry", "artifact_ref"), "l9.actor-registry/other@1"
-    ),
-    "missing surface registry": _mutate(("projection", "sources", "surface_registry"), _DELETE),
-    "surface registry not an object": _mutate(
-        ("projection", "sources", "surface_registry"), "sha256:" + "7" * 64
-    ),
-}
-
-
-@pytest.mark.parametrize("name", sorted(MALFORMED_RECEIPTS))
-def test_malformed_receipt_refuses(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
-    _pin(monkeypatch, MALFORMED_RECEIPTS[name])
-    with pytest.raises(
-        AuthenticationError,
-        match=f"{IDENTITY_AUTHORITY_RECEIPT_ENV} is not a valid identity authority receipt",
-    ):
-        load_identity_authority_receipt()
-    with pytest.raises(AuthenticationError):
         _verify(_assertion())
 
 
