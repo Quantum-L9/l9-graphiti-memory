@@ -291,6 +291,90 @@ def test_a_zero_record_envelope_refuses_every_write() -> None:
         enforce_hook_envelope(principal, "memory.ingest", {"memory_class": "observation"})
 
 
+# --- governed candidates: the envelope checks the resolved class (M-H1, D21) ------
+
+
+def _candidate(primary_class: Any) -> dict[str, Any]:
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    return {
+        "schema_version": "1.0.0",
+        "kind": "MemoryCandidate",
+        "candidate_id": f"hook-mh1:{primary_class}",
+        "source": {
+            "repository": "Quantum-L9/l9-graphiti-memory",
+            "sha": sha,
+            "visibility": "namespace_local",
+            "namespace": NAMESPACE,
+        },
+        "knowledge": {
+            "primary_class": primary_class,
+            "statement": f"candidate of type {primary_class}",
+            "confidence": 0.9,
+            "invalidation_conditions": [
+                {"condition_type": "repository_state_changed", "selector": sha}
+            ],
+        },
+        "governance": {
+            "authority_class": "advisory",
+            "route": "memory",
+            "promotion_decision": "promote",
+            "may_override_repository_state": False,
+            "may_override_canonical_authority": False,
+        },
+    }
+
+
+def _semantic_only_principal() -> MemoryPrincipal:
+    return _registry(_binding(record_classes=["semantic"], max_bytes=65536)).principal_for(
+        CLIENT_ID
+    )
+
+
+@pytest.mark.parametrize(
+    ("primary_class", "stored"),
+    [
+        ("rejected_approach", "decision"),
+        ("context_requirement", "constraint"),
+        ("dependency_finding", "observation"),
+    ],
+)
+def test_a_candidate_mapped_outside_the_envelope_is_refused(service, primary_class, stored) -> None:
+    principal = _semantic_only_principal()
+    with pytest.raises(AuthorizationError, match=f"record class '{stored}'"):
+        MCPToolApplication(service).call(
+            principal,
+            "memory.ingest_governed_candidate",
+            {"candidate": _candidate(primary_class)},
+        )
+
+
+def test_a_session_continuation_candidate_is_still_allowed_as_semantic(service) -> None:
+    principal = _semantic_only_principal()
+    result = MCPToolApplication(service).call(
+        principal,
+        "memory.ingest_governed_candidate",
+        {"candidate": _candidate("session_continuation")},
+    )
+    assert result.status.value == "admitted", result.reason
+
+
+@pytest.mark.parametrize("primary_class", ["session_daydream", "semantic", None])
+def test_a_candidate_of_unknown_type_is_refused(primary_class) -> None:
+    principal = _semantic_only_principal()
+    with pytest.raises(AuthorizationError, match="unsupported generated-data class"):
+        enforce_hook_envelope(
+            principal,
+            "memory.ingest_governed_candidate",
+            {"candidate": _candidate(primary_class)},
+        )
+
+
+def test_a_candidate_without_knowledge_is_refused() -> None:
+    principal = _semantic_only_principal()
+    with pytest.raises(AuthorizationError, match="unsupported generated-data class"):
+        enforce_hook_envelope(principal, "memory.ingest_governed_candidate", {"candidate": {}})
+
+
 def test_the_namespace_is_still_decided_by_memory_service(service, principal) -> None:
     receipt = _write(service, principal, namespace="repo-z")
     assert receipt.status is not WriteStatus.ADMITTED
