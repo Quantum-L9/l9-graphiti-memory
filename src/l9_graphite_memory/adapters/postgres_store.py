@@ -32,7 +32,6 @@ from l9_graphite_memory.contracts import (
     LegacyProjectionReleaseReceipt,
     LifecycleTransitionReceipt,
     MaintenanceRunReceipt,
-    MemoryClass,
     MemoryRecord,
     MemorySearchRequest,
     MemoryState,
@@ -51,7 +50,12 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceSelectorRecord,
     source_selectors_for_record,
 )
-from l9_graphite_memory.contracts.listing import ListPosition, RecordPage
+from l9_graphite_memory.contracts.listing import (
+    NO_LIST_SELECTORS,
+    ListPosition,
+    ListSelectors,
+    RecordPage,
+)
 from l9_graphite_memory.errors import (
     ConfigurationError,
     IdempotencyConflict,
@@ -168,6 +172,56 @@ def _compose_search(request: MemorySearchRequest) -> tuple[str, list[Any]]:
     values: list[Any] = []
     for selector in _SEARCH_SELECTORS:
         value = selector.bind(request)
+        if value is None:
+            continue
+        fragments.append(selector.fragment)
+        values.append(value)
+    return "".join(fragments), values
+
+
+# memory.list (M-C2): the same literal selector fragments as search, over a
+# base predicate without the search-only coordinates (confidence, valid time),
+# then an exclusive keyset position and ascending order. record_id is TEXT,
+# compared and sorted under the "C" collation so its order is the byte order of
+# the canonical UUID text on every database, as in the other stores.
+_LIST_PAGE_PREDICATES = (
+    "SELECT record_json FROM memory_records "
+    "WHERE tenant_id = %s AND namespace IN %s AND state IN %s"
+)
+_LIST_PAGE_AFTER = ' AND (recorded_at > %s OR (recorded_at = %s AND record_id COLLATE "C" > %s))'
+_LIST_PAGE_ORDER = ' ORDER BY recorded_at ASC, record_id COLLATE "C" ASC LIMIT %s'
+
+
+@dataclass(frozen=True)
+class _ListSelector:
+    """One optional list selector: a search fragment literal and its bound value."""
+
+    fragment: str
+    bind: Callable[[ListSelectors], Any | None]
+
+
+_LIST_SELECTORS: tuple[_ListSelector, ...] = (
+    _ListSelector(
+        fragment=_SEARCH_BY_CLASS,
+        bind=lambda s: tuple(item.value for item in s.memory_classes) or None,
+    ),
+    _ListSelector(fragment=_SEARCH_BY_TAGS, bind=lambda s: _json(list(s.tags)) if s.tags else None),
+    _ListSelector(fragment=_SEARCH_RECORDED_AFTER, bind=lambda s: s.recorded_after),
+    _ListSelector(fragment=_SEARCH_BY_AUTHOR, bind=lambda s: s.author),
+    _ListSelector(fragment=_SEARCH_BY_IDEMPOTENCY_KEY, bind=lambda s: s.idempotency_key),
+)
+
+
+def _compose_list(selectors: ListSelectors) -> tuple[str, list[Any]]:
+    """The selector SQL suffix and bound values for one list page.
+
+    Like :func:`_compose_search`, the suffix is built only from literal
+    fragments; request values travel as bound parameters.
+    """
+    fragments: list[str] = []
+    values: list[Any] = []
+    for selector in _LIST_SELECTORS:
+        value = selector.bind(selectors)
         if value is None:
             continue
         fragments.append(selector.fragment)
@@ -1109,52 +1163,33 @@ class PostgresRecordStore:
             rows = cursor.fetchall()
         return [self._row_to_record(row) for row in rows]
 
-    # One literal statement: an absent class or position filter is a NULL
-    # parameter the predicate passes through, and an absent tag filter is the
-    # empty array, which every array contains. record_id is TEXT, compared and
-    # sorted under the "C" collation so its order is the byte order of the
-    # canonical UUID text on every database, as in the other stores.
-    _LIST_PAGE_SQL = (
-        "SELECT record_json FROM memory_records "
-        "WHERE tenant_id = %s AND namespace IN %s AND state IN %s "
-        "AND (%s::text[] IS NULL OR memory_class = ANY(%s::text[])) "
-        "AND tags_json::jsonb @> %s::jsonb "
-        "AND (%s::timestamptz IS NULL OR recorded_at > %s::timestamptz "
-        'OR (recorded_at = %s::timestamptz AND record_id COLLATE "C" > %s)) '
-        'ORDER BY recorded_at ASC, record_id COLLATE "C" ASC LIMIT %s'
-    )
-
     def list_record_page(
         self,
         tenant_id: str,
         namespaces: tuple[str, ...],
         *,
         states: tuple[MemoryState, ...],
-        memory_classes: tuple[MemoryClass, ...] = (),
-        tags: tuple[str, ...] = (),
+        selectors: ListSelectors = NO_LIST_SELECTORS,
         after: ListPosition | None = None,
         limit: int,
     ) -> RecordPage:
         if not namespaces or not states:
             return RecordPage(records=(), has_more=False)
-        classes = [item.value for item in memory_classes] or None
-        position_at = after.recorded_at if after is not None else None
-        position_id = after.record_id if after is not None else None
+        suffix, values = _compose_list(selectors)
         params: list[Any] = [
             tenant_id,
             tuple(namespaces),
             tuple(item.value for item in states),
-            classes,
-            classes,
-            _json(list(tags)),
-            position_at,
-            position_at,
-            position_at,
-            position_id,
-            limit + 1,
+            *values,
         ]
+        statement = _LIST_PAGE_PREDICATES + suffix
+        if after is not None:
+            statement += _LIST_PAGE_AFTER
+            params.extend([after.recorded_at, after.recorded_at, after.record_id])
+        statement += _LIST_PAGE_ORDER
+        params.append(limit + 1)
         with self._cursor() as cursor:
-            cursor.execute(self._LIST_PAGE_SQL, params)
+            cursor.execute(statement, params)
             rows = cursor.fetchall()
         return RecordPage(
             records=tuple(self._row_to_record(row) for row in rows[:limit]),

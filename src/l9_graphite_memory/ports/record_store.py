@@ -25,7 +25,6 @@ from l9_graphite_memory.contracts import (
     LegacyProjectionReleaseReceipt,
     LifecycleTransitionReceipt,
     MaintenanceRunReceipt,
-    MemoryClass,
     MemoryRecord,
     MemorySearchRequest,
     MemoryState,
@@ -43,7 +42,12 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceInvalidationEvent,
     SourceSelectorRecord,
 )
-from l9_graphite_memory.contracts.listing import ListPosition, RecordPage
+from l9_graphite_memory.contracts.listing import (
+    NO_LIST_SELECTORS,
+    ListPosition,
+    ListSelectors,
+    RecordPage,
+)
 
 from .phase_lock import PhaseLockPrecondition
 from .service_capability import ServiceWriteCapability
@@ -186,16 +190,15 @@ class RecordStore(Protocol):
         namespaces: tuple[str, ...],
         *,
         states: tuple[MemoryState, ...],
-        memory_classes: tuple[MemoryClass, ...] = (),
-        tags: tuple[str, ...] = (),
+        selectors: ListSelectors = NO_LIST_SELECTORS,
         after: ListPosition | None = None,
         limit: int,
     ) -> RecordPage:
         """One page of ``memory.list``, in ascending ``(recorded_at, record_id)`` order.
 
         Every filter is part of the store's own predicate: tenant, namespaces,
-        lifecycle states, memory classes, and tags (every requested tag must be
-        on the record). ``after`` is exclusive: the page starts at the first
+        lifecycle states, and every selector in ``selectors``, each matched as
+        :meth:`ListSelectors.admits` defines it. ``after`` is exclusive: the page starts at the first
         record strictly after that position, with ties on ``recorded_at``
         broken by ``record_id`` as canonical lowercase text, so all stores
         return the same pages. ``has_more`` is proven by reading one row past

@@ -29,7 +29,7 @@ from l9_graphite_memory.contracts import (
     Provenance,
     WriteReceipt,
 )
-from l9_graphite_memory.contracts.listing import ListPosition, list_order_key
+from l9_graphite_memory.contracts.listing import ListPosition, ListSelectors, list_order_key
 from l9_graphite_memory.ports.service_capability import SERVICE_WRITE_CAPABILITY
 from l9_graphite_memory.services import MemoryService
 from tests.conftest import STORE_BACKENDS, make_store
@@ -50,6 +50,11 @@ class World:
         """Commit a copy of the template with exact coordinates, ids and selectors."""
 
         record_id = changes.pop("record_id", None) or uuid4()
+        author = changes.pop("provenance", None)
+        if author is not None:
+            changes["provenance"] = self.template.provenance.model_copy(
+                update={"source_agent_id": author}
+            )
         recorded_at = changes.pop("recorded_at")
         record = self.template.model_copy(
             update={
@@ -94,8 +99,7 @@ class World:
             filters.get("tenant_id", TENANT),
             filters.get("namespaces", ("repo-a", "repo-b")),
             states=filters.get("states", (MemoryState.ACTIVE,)),
-            memory_classes=filters.get("memory_classes", ()),
-            tags=filters.get("tags", ()),
+            selectors=_selectors(filters),
             after=after,
             limit=limit,
         )
@@ -137,7 +141,11 @@ def _seed(world: World) -> list[MemoryRecord]:
         {"record_id": _id(3), "recorded_at": BASE, "tags": ("a",)},
         {"record_id": _id(1), "recorded_at": BASE, "tags": ("a", "b")},
         {"record_id": _id(2), "recorded_at": BASE},
-        {"record_id": _id(4), "recorded_at": BASE + timedelta(microseconds=1)},
+        {
+            "record_id": _id(4),
+            "recorded_at": BASE + timedelta(microseconds=1),
+            "provenance": "agent-x",
+        },
         {"record_id": _id(5), "recorded_at": BASE + timedelta(seconds=1), "namespace": "repo-b"},
         {
             "record_id": _id(6),
@@ -162,24 +170,34 @@ def _seed(world: World) -> list[MemoryRecord]:
             "recorded_at": BASE + timedelta(seconds=7),
             "tenant_id": "tenant-b",
         },
-        {"record_id": _id(12), "recorded_at": BASE + timedelta(days=1), "tags": ("a",)},
+        {
+            "record_id": _id(12),
+            "recorded_at": BASE + timedelta(days=1),
+            "tags": ("a",),
+            "provenance": "agent-x",
+        },
     ]
     return [world.commit(**spec) for spec in specs]
+
+
+_SELECTOR_KEYS = ("memory_classes", "tags", "author", "recorded_after", "idempotency_key")
+
+
+def _selectors(filters: dict[str, Any]) -> ListSelectors:
+    return ListSelectors(**{key: filters[key] for key in _SELECTOR_KEYS if key in filters})
 
 
 def _expected(records: list[MemoryRecord], **filters: Any) -> list[UUID]:
     namespaces = set(filters.get("namespaces", ("repo-a", "repo-b")))
     states = set(filters.get("states", (MemoryState.ACTIVE,)))
-    classes = set(filters.get("memory_classes", ()))
-    tags = set(filters.get("tags", ()))
+    selectors = _selectors(filters)
     matching = [
         record
         for record in records
         if record.tenant_id == filters.get("tenant_id", TENANT)
         and record.namespace in namespaces
         and record.state in states
-        and (not classes or record.memory_class in classes)
-        and tags <= set(record.tags)
+        and selectors.admits(record)
     ]
     return [record.record_id for record in sorted(matching, key=list_order_key)]
 
@@ -194,6 +212,14 @@ FILTER_CASES: list[dict[str, Any]] = [
     {"states": (MemoryState.ACTIVE, MemoryState.SUPERSEDED)},
     {"states": (MemoryState.ACTIVE, MemoryState.QUARANTINED)},
     {"tenant_id": "tenant-b", "namespaces": ("repo-a",)},
+    # M-C1 selectors, as search applies them.
+    {"author": "agent-x"},
+    {"author": "agent-x", "tags": ("a",)},
+    {"author": "nobody"},
+    {"recorded_after": BASE},
+    {"recorded_after": BASE + timedelta(seconds=2), "namespaces": ("repo-a",)},
+    {"idempotency_key": f"list:{_id(6)}"},
+    {"idempotency_key": f"list:{_id(6)}", "memory_classes": (MemoryClass.SEMANTIC,)},
 ]
 
 

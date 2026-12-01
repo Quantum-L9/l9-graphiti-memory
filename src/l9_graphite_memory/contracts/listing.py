@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .enums import MemoryClass, MemoryState, OperationStatus
 from .identity import require_namespaces
 from .memory import MemoryRecord
-from .temporal import coerce_utc
+from .temporal import coerce_utc, require_utc
 
 #: Bumped whenever the meaning of a list filter or of the cursor changes, so a
 #: cursor minted under another canonicalization is refused, never reinterpreted.
@@ -66,6 +66,37 @@ class ListPosition:
         return ListPosition.of(record) > self
 
 
+@dataclass(frozen=True)
+class ListSelectors:
+    """What a page selects besides its namespaces and states.
+
+    The same selectors ``search`` has (M-C1), each matched exactly as there:
+    ``author`` is ``provenance.source_agent_id``, ``recorded_after`` is
+    exclusive, ``idempotency_key`` is equality, and every tag must be held.
+    """
+
+    memory_classes: tuple[MemoryClass, ...] = ()
+    tags: tuple[str, ...] = ()
+    author: str | None = None
+    recorded_after: datetime | None = None
+    idempotency_key: str | None = None
+
+    def admits(self, record: MemoryRecord) -> bool:
+        """The reference predicate; every store must agree with it."""
+
+        return (
+            (not self.memory_classes or record.memory_class in self.memory_classes)
+            and set(self.tags) <= set(record.tags)
+            and (self.recorded_after is None or record.temporal.recorded_at > self.recorded_after)
+            and (self.author is None or record.provenance.source_agent_id == self.author)
+            and (self.idempotency_key is None or record.idempotency_key == self.idempotency_key)
+        )
+
+
+#: No selector: every record of the namespaces and states.
+NO_LIST_SELECTORS: Final[ListSelectors] = ListSelectors()
+
+
 def list_order_key(record: MemoryRecord) -> ListPosition:
     """The ascending sort key every store must agree with."""
 
@@ -80,6 +111,10 @@ class MemoryListRequest(BaseModel):
     namespaces: tuple[str, ...] = Field(min_length=1)
     memory_classes: tuple[MemoryClass, ...] = ()
     tags: tuple[str, ...] = ()
+    # M-C1 selectors, with the meaning they have on ``search``.
+    author: str | None = Field(default=None, min_length=1, max_length=200)
+    recorded_after: datetime | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
     include_superseded: bool = False
     include_archived: bool = False
     #: Quarantined records are visible to an administrator only, as ``get``.
@@ -91,6 +126,20 @@ class MemoryListRequest(BaseModel):
     @classmethod
     def _namespaces(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(require_namespaces(value))
+
+    @field_validator("recorded_after")
+    @classmethod
+    def _recorded_after(cls, value: datetime | None) -> datetime | None:
+        return require_utc(value)
+
+    def selectors(self) -> ListSelectors:
+        return ListSelectors(
+            memory_classes=self.memory_classes,
+            tags=self.tags,
+            author=self.author,
+            recorded_after=self.recorded_after,
+            idempotency_key=self.idempotency_key,
+        )
 
     def states(self) -> tuple[MemoryState, ...]:
         """The lifecycle states this page reads, in a fixed order."""
@@ -113,6 +162,11 @@ class MemoryListRequest(BaseModel):
             "states": sorted(state.value for state in self.states()),
             "memory_classes": sorted({item.value for item in self.memory_classes}),
             "tags": sorted(set(self.tags)),
+            "author": self.author,
+            "recorded_after": (
+                None if self.recorded_after is None else self.recorded_after.isoformat()
+            ),
+            "idempotency_key": self.idempotency_key,
         }
         encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
         return "sha256:" + hashlib.sha256(encoded).hexdigest()
@@ -146,7 +200,7 @@ def decode_list_cursor(token: str, *, filter_digest: str) -> ListPosition:
         raise InvalidListCursor("list cursor is not a cursor this server issued")
     if payload.get("f") != filter_digest:
         raise InvalidListCursor(
-            "list cursor belongs to a listing with other namespaces, states, classes or tags"
+            "list cursor belongs to a listing with other namespaces, states or selectors"
         )
     try:
         recorded_at = coerce_utc(datetime.fromisoformat(str(payload["at"])))
@@ -180,6 +234,9 @@ class MemoryListReceipt(BaseModel):
     states: tuple[MemoryState, ...]
     memory_classes: tuple[MemoryClass, ...] = ()
     tags: tuple[str, ...] = ()
+    author: str | None = None
+    recorded_after: datetime | None = None
+    idempotency_key: str | None = None
     limit: int
     records: tuple[MemoryRecord, ...] = ()
     #: Present when another page may follow; pass it back unchanged.
@@ -190,8 +247,10 @@ __all__ = [
     "LIST_CANONICALIZATION",
     "LIST_DEFAULT_LIMIT",
     "LIST_MAX_LIMIT",
+    "NO_LIST_SELECTORS",
     "InvalidListCursor",
     "ListPosition",
+    "ListSelectors",
     "MemoryListReceipt",
     "MemoryListRequest",
     "RecordPage",
