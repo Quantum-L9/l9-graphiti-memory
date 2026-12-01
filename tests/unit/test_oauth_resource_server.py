@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from tests.secret_fixtures import credentialed_url, placeholder
+
 pytest.importorskip("jwt", reason="OAuth validation requires the [server] extra")
 pytest.importorskip("cryptography", reason="OAuth validation requires the [server] extra")
 
@@ -421,7 +423,10 @@ def test_an_issuer_that_is_not_https_is_a_startup_refusal(value: str) -> None:
 @pytest.mark.parametrize(
     "value",
     [
-        "https://user:pw@issuer.example.test/",
+        pytest.param(
+            credentialed_url("https", "user", placeholder("userinfo"), "issuer.example.test/"),
+            id="userinfo-in-url",
+        ),
         "https://issuer.example.test/?tenant=a",
         "https://issuer.example.test/#frag",
     ],

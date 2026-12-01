@@ -44,6 +44,7 @@ from tests.deployment.carrier.profile_contract import (
     schema_errors,
     violations,
 )
+from tests.secret_fixtures import credentialed_url, placeholder
 
 Mutation = Callable[[dict[str, Any]], None]
 
@@ -405,8 +406,13 @@ AWKWARD_PASSWORD = "p w'\"$(id)`x`;&"
 
 DSN_FORMS = {
     "url": (
-        "postgresql://l9_memory:s3cr3t-value@l9-graphiti-memory-postgres:5432/l9_memory",
-        "s3cr3t-value",
+        credentialed_url(
+            "postgresql",
+            "l9_memory",
+            placeholder("dsn-password"),
+            "l9-graphiti-memory-postgres:5432/l9_memory",
+        ),
+        placeholder("dsn-password"),
         "",
     ),
     "keyword": (
