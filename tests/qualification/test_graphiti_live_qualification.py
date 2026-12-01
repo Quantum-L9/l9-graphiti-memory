@@ -21,12 +21,12 @@ Real extraction is not deterministic, so every assertion is a property:
 scoping, provenance, canonical support and lifecycle — never an exact graph.
 See ``docs/graph-intelligence/QUALIFICATION.md``. Skips unless
 ``graphiti_core`` is importable and ``L9_MEMORY_TEST_NEO4J_URI`` names a Neo4j
-with GDS; fails, never falls back, when ``OPENAI_API_KEY`` is not bound.
+with GDS; fails, never falls back, when a model role is unconfigured or its
+credential is not bound (``graphiti_harness.model_config``).
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -68,7 +68,7 @@ from l9_graphite_memory.graph.service import GraphIntelligenceService
 from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.services.outbox_worker import OutboxWorker
 from tests.integration.neo4j_graph_fixture import live_neo4j_settings
-from tests.qualification.graphiti_harness import GraphitiCoreTransport, model_stack
+from tests.qualification.graphiti_harness import GraphitiCoreTransport, model_config, model_stack
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -479,10 +479,13 @@ def test_graphiti_process_restart_recovers_and_keeps_the_projection(world) -> No
         restarted.close()
 
 
-def test_the_qualified_model_stack_is_the_harvested_one(world) -> None:
-    """Receipt of what ran: the settled stack, with the manifest's embedder."""
+def test_the_qualified_model_stack_is_the_configured_one(world) -> None:
+    """Receipt of what ran: the configured roles, with the manifest's embedder."""
 
+    config = model_config()
     assert world.stack["embedder"].endswith("text-embedding-3-large")
     assert world.stack["embedding_dim"] == 3072
-    assert world.stack["llm"].endswith(("gpt-5.5", os.environ.get("MODEL_NAME") or "gpt-5.5"))
-    assert world.stack["route"] in ("openai", "openrouter")
+    assert world.stack["llm"] == config.model
+    assert world.stack["small_llm"] == config.small_model
+    assert world.stack["reranker"] == config.reranker_model
+    assert world.stack["protocol"] == config.protocol
