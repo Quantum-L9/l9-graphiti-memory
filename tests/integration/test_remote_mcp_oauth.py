@@ -11,7 +11,7 @@ import json
 import time
 from collections.abc import Iterator
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -681,3 +681,147 @@ def test_a_person_token_is_unchanged_beside_a_hook_binding(hook_client, issuer, 
     assert receipt["status"] == "admitted", receipt
     record = service.store.get_record(UUID(receipt["record_id"]))
     assert record is not None and record.provenance.source_agent_id == "claude-code"
+
+
+# --- one memory, two agents (ADR-103) -----------------------------------------
+#
+# Production binds one subject through two public clients: the Claude account
+# connector to actor #claude-code and the Cursor native client to #cursor. These
+# tests prove over the wire that what the first writes, the second reads back
+# with the writer's provenance. The client ids are test-local.
+
+CLAUDE_CLIENT = CLIENT_ID
+CURSOR_CLIENT = "cursor-public-client-for-tests"
+CLAUDE_BINDING = {
+    "actor_ref": "l9.actor-registry/global@1#claude-code",
+    "surface_ref": "l9.surface-registry/global@1#claude-code-cli",
+}
+CURSOR_BINDING = {
+    "actor_ref": "l9.actor-registry/global@1#cursor",
+    "surface_ref": "l9.surface-registry/global@1#cursor-ide",
+}
+CROSS_AGENT_ACTORS = {
+    SUBJECT: {CLAUDE_CLIENT: CLAUDE_BINDING, CURSOR_CLIENT: CURSOR_BINDING},
+    READER: {CURSOR_CLIENT: CURSOR_BINDING},
+    # Bound like the reader, so its refusal below is the missing grant and not
+    # a missing actor binding.
+    STRANGER: {CURSOR_CLIENT: CURSOR_BINDING},
+}
+
+
+@pytest.fixture
+def cross_agent_client(
+    issuer: FakeIssuer, service: MemoryService, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Any]:
+    """A server whose operator bound one subject through a Claude and a Cursor client."""
+
+    monkeypatch.setenv(OAUTH_ACTORS_ENV, json.dumps(CROSS_AGENT_ACTORS))
+    runtime = MemoryRuntime(settings=_settings(), service=service)
+    try:
+        with (
+            serve(create_http_app(runtime)) as url,
+            httpx2.Client(base_url=url, timeout=10) as http,
+        ):
+            yield http
+    finally:
+        runtime.close()
+
+
+def _claude_write(http: Any, issuer: FakeIssuer, content: str) -> dict[str, Any]:
+    """Write *content* as SUBJECT through the Claude client; return the receipt."""
+
+    response = _post(
+        http,
+        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": content}),
+        token=issuer.access_token(sub=SUBJECT, azp=CLAUDE_CLIENT),
+    )
+    assert response.status_code == 200, response.text
+    receipt = tool_payload(response.json())
+    assert receipt["status"] == "admitted", receipt
+    assert receipt["record_id"], receipt
+    return receipt
+
+
+def _assert_cursor_reads_claude_record(
+    http: Any, token: str, record_id: str, content: str, nonce: str
+) -> None:
+    """memory.get and memory.search both return the record with Claude provenance."""
+
+    got = _post(http, tool("memory.get", {"record_id": record_id}), token=token)
+    assert got.status_code == 200, got.text
+    fetched = tool_payload(got.json())
+    assert fetched["found"] is True, fetched
+    assert fetched["record"]["record_id"] == record_id
+    assert fetched["record"]["content"] == content
+    assert fetched["record"]["provenance"]["source_agent_id"] == "claude-code"
+
+    searched = _post(
+        http,
+        tool("memory.search", {"query": nonce, "namespaces": [HOME_NAMESPACE]}),
+        token=token,
+    )
+    assert searched.status_code == 200, searched.text
+    hits = [
+        hit["record"]
+        for hit in tool_payload(searched.json())["hits"]
+        if hit["record"]["record_id"] == record_id
+    ]
+    assert len(hits) == 1, tool_payload(searched.json())
+    assert hits[0]["content"] == content
+    assert hits[0]["provenance"]["source_agent_id"] == "claude-code"
+
+
+def _assert_refused_read(http: Any, token: str, record_id: str, nonce: str) -> None:
+    for message in (
+        tool("memory.get", {"record_id": record_id}),
+        tool("memory.search", {"query": nonce, "namespaces": [HOME_NAMESPACE]}),
+    ):
+        denied = _post(http, message, token=token)
+        assert denied.status_code == 200, denied.text
+        body = denied.json()
+        assert "result" not in body, body
+        assert body["error"]["data"]["type"] == "AuthorizationError", body
+        assert nonce not in denied.text
+
+
+def test_claude_writes_and_cursor_reads_back_for_one_subject(
+    cross_agent_client, issuer, service
+) -> None:
+    nonce = f"xagent-{uuid4().hex}"
+    content = f"Claude Code wrote this for Cursor to read: {nonce}"
+    receipt = _claude_write(cross_agent_client, issuer, content)
+
+    cursor_token = issuer.access_token(sub=SUBJECT, azp=CURSOR_CLIENT)
+    _assert_cursor_reads_claude_record(
+        cross_agent_client, cursor_token, receipt["record_id"], content, nonce
+    )
+
+    # The Cursor client is actor-bound in its own right: its agent-lane write is
+    # admitted (evaluated only), not refused as an unbound pair.
+    dry = _post(
+        cross_agent_client,
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "content": f"cursor dry run {nonce}", "dry_run": True},
+        ),
+        token=cursor_token,
+    )
+    assert dry.status_code == 200, dry.text
+    dry_receipt = tool_payload(dry.json())
+    assert dry_receipt["status"] == "admitted", dry_receipt
+    assert "dry_run: evaluated only; nothing was committed" in dry_receipt["warnings"]
+    assert service.store.get_record(UUID(dry_receipt["record_id"])) is None
+
+
+def test_claude_writes_and_a_granted_cursor_reader_reads_back(cross_agent_client, issuer) -> None:
+    nonce = f"xagent-{uuid4().hex}"
+    content = f"Claude Code wrote this for another subject's Cursor: {nonce}"
+    receipt = _claude_write(cross_agent_client, issuer, content)
+
+    reader_token = issuer.access_token(sub=READER, azp=CURSOR_CLIENT)
+    _assert_cursor_reads_claude_record(
+        cross_agent_client, reader_token, receipt["record_id"], content, nonce
+    )
+
+    stranger_token = issuer.access_token(sub=STRANGER, azp=CURSOR_CLIENT)
+    _assert_refused_read(cross_agent_client, stranger_token, receipt["record_id"], nonce)
