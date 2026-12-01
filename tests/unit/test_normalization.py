@@ -377,7 +377,9 @@ def test_the_original_digest_is_taken_over_the_redacted_content_only() -> None:
     secret = placeholder("digest-secret")
     content = "pull from " + credentialed_url("https", "u", secret, "h.example.test/x")
     result = normalize_candidate(content)
+    # The secret is checked by comparison, never hashed here (D47): the
+    # digest is exactly the redacted text's, and that text holds no secret.
     expected = hashlib.sha256(result.redacted_content.encode("utf-8")).hexdigest()
     assert result.original_digest == expected
-    assert result.original_digest != hashlib.sha256(content.encode("utf-8")).hexdigest()
     assert secret not in result.redacted_content
+    assert result.redacted_content != content
