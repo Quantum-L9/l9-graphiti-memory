@@ -51,7 +51,10 @@ from l9_graphite_memory.contracts import (
     LegacyProjectionReleaseReceipt,
     LifecycleTransition,
     LifecycleTransitionReceipt,
+    ListPosition,
     MemoryClass,
+    MemoryListReceipt,
+    MemoryListRequest,
     MemoryPrincipal,
     MemoryRecord,
     MemorySearchRequest,
@@ -74,6 +77,7 @@ from l9_graphite_memory.contracts import (
     TemporalCoordinates,
     WriteReceipt,
     WriteStatus,
+    encode_list_cursor,
 )
 from l9_graphite_memory.contracts.generated_data import (
     RevalidationRequirement,
@@ -81,12 +85,6 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceInvalidationReceipt,
     SourceInvalidationRequest,
     SourceInvalidationStatus,
-)
-from l9_graphite_memory.contracts.listing import (
-    ListPosition,
-    MemoryListReceipt,
-    MemoryListRequest,
-    encode_list_cursor,
 )
 from l9_graphite_memory.contracts.projection import (
     LEGACY_COPIES_KEY,
