@@ -67,6 +67,7 @@ from l9_graphite_memory.ports.service_capability import (
     require_service_write_capability,
 )
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
+from l9_graphite_memory.retrieval.deadline import sqlite_progress_interrupt
 from l9_graphite_memory.schema import schema_registry
 
 # Register built-in migrations.
@@ -75,6 +76,8 @@ from l9_graphite_memory.schema import upcasters as _upcasters  # noqa: F401
 log = logging.getLogger("l9.memory.store.sqlite")
 
 _SCHEMA_VERSION = 9
+#: SQLite virtual-machine steps between deadline checks while a statement runs.
+_PROGRESS_STEPS = 1_000
 
 # Schema 9: structured source selectors, applied source invalidations, and the
 # revalidation requirements they create (ADR-095).
@@ -189,6 +192,10 @@ class SQLiteRecordStore:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = NORMAL")
             connection.execute("PRAGMA busy_timeout = 30000")
+            # Bounds reads by an active retrieval deadline (M-G): the handler
+            # interrupts the running statement only once a deadline is active
+            # and expired, and is a no-op otherwise.
+            connection.set_progress_handler(sqlite_progress_interrupt, _PROGRESS_STEPS)
             self._local.connection = connection
         return connection
 
