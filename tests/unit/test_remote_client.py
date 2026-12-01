@@ -33,6 +33,7 @@ from l9_graphite_memory.remote_client import (
     RemoteMemoryError,
     normalize_endpoint,
 )
+from tests.secret_fixtures import credentialed_url, placeholder
 
 NOW = 1_800_000_000
 ASSERTION = f"cursor.{NOW + 600}.{'ab' * 16}.{'cd' * 32}"
@@ -76,7 +77,10 @@ def test_endpoint_normalization(url: str, endpoint: str) -> None:
         "http://10.0.0.5:9000",
         "ftp://memory.example",
         "memory.example",
-        "https://user:pass@memory.example",
+        pytest.param(
+            credentialed_url("https", "user", placeholder("userinfo"), "memory.example"),
+            id="userinfo-in-url",
+        ),
         "https://memory.example/mcp?token=abc",
         "https://memory.example/mcp#frag",
         "https://memory.example:99999",

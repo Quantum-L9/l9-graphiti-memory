@@ -50,6 +50,18 @@
 		{
 			"node_id": "tests/unit/test_hook_principal.py::test_a_caller_cannot_forge_hook_provenance",
 			"reason": "Behaviour changed by decision D25 (ADR-044 amendment 2026-12-01): a hook principal's caller hook-surface: tag is no longer refused by enforce_hook_envelope; mcp_tools._write_tags stores a value other than the envelope stamp as claimed-hook-surface:<s> with a warning, so it still cannot become hook provenance. Covered by tests/unit/test_hook_principal.py::test_a_mismatched_hook_surface_tag_cannot_become_hook_provenance; the matching carrier tag is covered by tests/unit/test_hook_principal.py::test_the_governance_carrier_tag_shape_is_accepted_with_one_stamp."
+		},
+		{
+			"node_id": "tests/regression/test_oauth_pkce_receipt.py::test_an_unsafe_memory_url_is_refused[https://user:pw@memory.example.test]",
+			"reason": "Renamed parameter id, same case (DOC-2B placeholder migration): the id was derived from a literal credentialed URL, which tests now build at runtime with tests/secret_fixtures.py. Covered by tests/regression/test_oauth_pkce_receipt.py::test_an_unsafe_memory_url_is_refused[userinfo-in-url], which asserts the same refusal of a URL carrying userinfo."
+		},
+		{
+			"node_id": "tests/unit/test_oauth_resource_server.py::test_an_issuer_with_extra_url_parts_is_a_startup_refusal[https://user:pw@issuer.example.test/]",
+			"reason": "Renamed parameter id, same case (DOC-2B placeholder migration): the id was derived from a literal credentialed URL, which tests now build at runtime with tests/secret_fixtures.py. Covered by tests/unit/test_oauth_resource_server.py::test_an_issuer_with_extra_url_parts_is_a_startup_refusal[userinfo-in-url], which asserts the same refusal of a URL carrying userinfo."
+		},
+		{
+			"node_id": "tests/unit/test_remote_client.py::test_endpoint_refusals[https://user:pass@memory.example]",
+			"reason": "Renamed parameter id, same case (DOC-2B placeholder migration): the id was derived from a literal credentialed URL, which tests now build at runtime with tests/secret_fixtures.py. Covered by tests/unit/test_remote_client.py::test_endpoint_refusals[userinfo-in-url], which asserts the same refusal of a URL carrying userinfo."
 		}
 	]
 }

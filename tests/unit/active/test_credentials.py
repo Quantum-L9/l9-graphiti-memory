@@ -22,6 +22,7 @@ from l9_graphite_memory.active.credentials import (
     RedisCredentialSettings,
     resolve_redis_credential,
 )
+from tests.secret_fixtures import credentialed_url, placeholder
 
 
 def test_no_source_configured_raises(tmp_path: Path) -> None:
@@ -49,7 +50,7 @@ def test_url_file_resolves(tmp_path: Path) -> None:
 
 def test_password_file_resolves_with_host(tmp_path: Path) -> None:
     password_file = tmp_path / "password"
-    password_file.write_text("s3cret-value\n")
+    password_file.write_text(placeholder("redis-password") + "\n")
     settings = RedisCredentialSettings(
         username="active-memory",
         password_file=password_file,
@@ -59,7 +60,9 @@ def test_password_file_resolves_with_host(tmp_path: Path) -> None:
         tls=False,
     )
     resolved = resolve_redis_credential(settings)
-    assert resolved.redis_url == "redis://active-memory:s3cret-value@active-redis:6379/0"
+    assert resolved.redis_url == credentialed_url(
+        "redis", "active-memory", placeholder("redis-password"), "active-redis:6379/0"
+    )
     assert resolved.credential_source == "password_file"
 
 
