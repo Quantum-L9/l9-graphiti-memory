@@ -16,12 +16,12 @@ Quantum-L9/Cursor-Governance#1270 (head ``35f4bc38``),
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 from typing import Any
 
 import pytest
 
-import l9_graphite_memory.contracts.identity as identity_contract
 from l9_graphite_memory.authz.signed_assertion import (
     IdentityAuthorityReceipt,
     identity_assertion_hmac,
@@ -155,6 +155,7 @@ def _verify(body: dict[str, Any], **kwargs: Any):
 
 
 def test_no_built_in_authority_revision_remains() -> None:
+    identity_contract = importlib.import_module("l9_graphite_memory.contracts.identity")
     assert not hasattr(identity_contract, "GLOBAL_IDENTITY_AUTHORITY_REVISION")
 
 
