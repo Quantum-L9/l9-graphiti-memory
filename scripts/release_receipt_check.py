@@ -18,6 +18,25 @@ release proceeds unless it exits 0:
     receipt. The document must list exactly the admitted wheel and sdist, by
     file name and sha256.
 
+``plan``
+    Before any write. It decides each idempotent step from the observed state
+    and refuses every state that is not admitted:
+
+    * tag: ``create`` when absent; ``reuse`` when ``v<version>`` is an
+      annotated tag peeling to the admitted commit; otherwise refuse (never
+      re-created or moved).
+    * pypi: ``publish`` when PyPI has no such version; ``skip`` when PyPI
+      lists exactly the admitted wheel and sdist digests; otherwise refuse.
+    * release: ``create`` when no GitHub Release exists for the tag;
+      ``verify`` when one exists, is bound to the tag, and its assets (hashed
+      locally) are exactly the admitted wheel, sdist and SHA256SUMS; otherwise
+      refuse. A present Release is never changed.
+
+``assets``
+    It checks that a directory holds exactly the admitted wheel and sdist,
+    each byte-equal to the receipt digest. A ``SHA256SUMS`` is allowed only
+    when its lines are exactly the admitted ones.
+
 The receipt table is parsed by ``tools/assurance/verify_release_admission.py``
 (``parse_receipt``), the same parser publish.yml's admission gate uses, so the
 two checks cannot read the receipt differently. This script is read-only: it
@@ -116,6 +135,131 @@ def check_pypi(rows: dict[str, str], document: dict[str, Any]) -> list[str]:
     return failures
 
 
+DEFAULT_EPOCH = "1784592000"
+_EPOCH = re.compile(r"SOURCE_DATE_EPOCH=(\d+)")
+
+
+def build_epoch(rows: dict[str, str]) -> str:
+    """The receipt's recorded SOURCE_DATE_EPOCH, else the repository default."""
+
+    match = _EPOCH.search(rows.get("Build recipe", ""))
+    return match.group(1) if match else DEFAULT_EPOCH
+
+
+def sha256sums(rows: dict[str, str]) -> str:
+    """The exact SHA256SUMS text for the admitted wheel and sdist."""
+
+    return f"{rows['Wheel sha256']}  {rows['Wheel']}\n{rows['Sdist sha256']}  {rows['Sdist']}\n"
+
+
+def decide_tag(
+    ref_type: str | None, peeled: str | None, admitted_commit: str
+) -> tuple[str | None, list[str]]:
+    """``create`` when absent, ``reuse`` when it peels to the commit, else refuse."""
+
+    if ref_type is None:
+        return "create", []
+    if ref_type != "tag":
+        return None, [f"the release tag exists but is not annotated (object type {ref_type!r})"]
+    if peeled != admitted_commit:
+        return None, [f"the release tag peels to {peeled!r}, not the admitted {admitted_commit!r}"]
+    return "reuse", []
+
+
+def decide_pypi(
+    rows: dict[str, str], document: dict[str, Any] | None
+) -> tuple[str | None, list[str]]:
+    """``publish`` when absent, ``skip`` when the digests are admitted, else refuse."""
+
+    if document is None:
+        return "publish", []
+    failures = check_pypi(rows, document)
+    return (None, failures) if failures else ("skip", [])
+
+
+def check_assets(rows: dict[str, str], directory: Path, *, sums_required: bool) -> list[str]:
+    """Failures unless ``directory`` holds exactly the admitted files, byte-equal."""
+
+    if not directory.is_dir():
+        return [f"asset directory does not exist: {directory}"]
+    admitted = {rows["Wheel"]: rows["Wheel sha256"], rows["Sdist"]: rows["Sdist sha256"]}
+    present = {path.name: path for path in directory.iterdir()}
+    allowed = set(admitted) | {"SHA256SUMS"}
+    failures = [f"unadmitted asset: {name}" for name in sorted(set(present) - allowed)]
+    for name, digest in sorted(admitted.items()):
+        path = present.get(name)
+        if path is None or not path.is_file():
+            failures.append(f"missing admitted asset: {name}")
+            continue
+        observed = ADMISSION._sha256(path)
+        if observed != digest:
+            failures.append(f"{name} sha256 {observed} is not the admitted {digest}")
+    sums = present.get("SHA256SUMS")
+    if sums is None:
+        if sums_required:
+            failures.append("missing asset: SHA256SUMS")
+    elif not sums.is_file() or sums.read_text(encoding="utf-8") != sha256sums(rows):
+        failures.append("SHA256SUMS is not exactly the admitted digests")
+    return failures
+
+
+def decide_release(
+    rows: dict[str, str], tag: str, release: dict[str, Any] | None, assets: Path | None
+) -> tuple[str | None, list[str]]:
+    """``create`` when absent, ``verify`` when bound and exactly admitted, else refuse."""
+
+    if release is None:
+        return "create", []
+    failures: list[str] = []
+    if release.get("tag_name") != tag:
+        failures.append(f"the Release is bound to {release.get('tag_name')!r}, not {tag!r}")
+    if release.get("draft"):
+        failures.append("the Release is a draft")
+    if assets is None:
+        failures.append("the Release exists but its assets were not downloaded")
+    else:
+        failures += check_assets(rows, assets, sums_required=True)
+    return (None, failures) if failures else ("verify", [])
+
+
+def _load_json(path: Path | None) -> tuple[Any, list[str]]:
+    if path is None:
+        return None, []
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), []
+    except (OSError, ValueError) as exc:
+        return None, [f"cannot read {path}: {exc}"]
+
+
+def plan(args: argparse.Namespace, rows: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    """Every step's decision, or every reason the run must stop."""
+
+    tag = f"v{args.version}"
+    failures = check_receipt(rows, args.version, args.admitted_commit)
+    tag_action, tag_failures = decide_tag(args.tag_type, args.tag_peeled, args.admitted_commit)
+    pypi_doc, pypi_read = _load_json(args.pypi_json)
+    release_doc, release_read = _load_json(args.release_json)
+    failures += tag_failures + pypi_read + release_read
+    if pypi_doc is not None and not isinstance(pypi_doc, dict):
+        failures.append("the PyPI document is not a JSON object")
+        pypi_doc = {}
+    if release_doc is not None and not isinstance(release_doc, dict):
+        failures.append("the Release document is not a JSON object")
+        release_doc = {}
+    pypi_action, pypi_failures = decide_pypi(rows, pypi_doc)
+    release_action, release_failures = decide_release(rows, tag, release_doc, args.release_assets)
+    failures += pypi_failures + release_failures
+    if tag_action == "create" and (pypi_action == "skip" or release_action == "verify"):
+        failures.append("PyPI or a Release already holds this version, but the tag is absent")
+    decisions = {
+        "tag_action": tag_action or "",
+        "pypi_action": pypi_action or "",
+        "release_action": release_action or "",
+        "epoch": build_epoch(rows),
+    }
+    return decisions, failures
+
+
 def _write_outputs(path: Path, rows: dict[str, str]) -> None:
     with path.open("a", encoding="utf-8") as handle:
         for output, key in (
@@ -135,7 +279,23 @@ def main(argv: list[str] | None = None) -> int:
     receipt.add_argument("--github-output", type=Path)
     pypi = sub.add_parser("pypi", help="compare PyPI's published digests with the receipt")
     pypi.add_argument("--pypi-json", type=Path, required=True)
-    for each in (receipt, pypi):
+    planner = sub.add_parser("plan", help="decide each idempotent release step")
+    planner.add_argument("--admitted-commit", required=True)
+    planner.add_argument("--tag-type", help="object type of refs/tags/v<version>; omit if absent")
+    planner.add_argument("--tag-peeled", help="commit the annotated tag peels to")
+    planner.add_argument("--pypi-json", type=Path, help="PyPI version document; omit if absent")
+    planner.add_argument("--release-json", type=Path, help="GitHub Release; omit if absent")
+    planner.add_argument("--release-assets", type=Path, help="downloaded assets of that Release")
+    planner.add_argument("--github-output", type=Path)
+    assets = sub.add_parser("assets", help="a directory holds exactly the admitted files")
+    assets.add_argument("--dir", type=Path, required=True)
+    assets.add_argument("--require-sums", action="store_true")
+    assets.add_argument(
+        "--write-sums",
+        action="store_true",
+        help="after a pass, write the admitted SHA256SUMS into the directory",
+    )
+    for each in (receipt, pypi, planner, assets):
         each.add_argument(
             "--receipt-root",
             type=Path,
@@ -146,8 +306,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     rows, failures = read_receipt(args.receipt_root, args.version)
+    decisions: dict[str, str] = {}
     if not failures:
-        if args.mode == "receipt":
+        if args.mode == "plan":
+            decisions, failures = plan(args, rows)
+        elif args.mode == "assets":
+            failures = check_assets(rows, args.dir, sums_required=args.require_sums)
+            if not failures and args.write_sums:
+                (args.dir / "SHA256SUMS").write_text(sha256sums(rows), encoding="utf-8")
+        elif args.mode == "receipt":
             failures = check_receipt(rows, args.version, args.admitted_commit)
         else:
             try:
@@ -159,8 +326,12 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         sys.stdout.write("".join(f"FAIL: {failure}\n" for failure in failures))
         return 1
-    if args.mode == "receipt" and args.github_output is not None:
+    if args.mode in {"receipt", "plan"} and args.github_output is not None:
         _write_outputs(args.github_output, rows)
+        with args.github_output.open("a", encoding="utf-8") as handle:
+            handle.write("".join(f"{key}={value}\n" for key, value in decisions.items()))
+    if decisions:
+        sys.stdout.write("".join(f"{key}: {value}\n" for key, value in decisions.items()))
     sys.stdout.write(
         f"PASS: {args.mode}: the default-branch receipt admits"
         f" {ADMISSION.DISTRIBUTION} {args.version} at {rows['Admitted source']}"
