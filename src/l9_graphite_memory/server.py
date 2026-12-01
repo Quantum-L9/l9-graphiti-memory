@@ -51,6 +51,7 @@ from l9_graphite_memory.authz.remote_agent import (
 from l9_graphite_memory.authz.signed_assertion import (
     agent_grant_from_config,
     agent_principal,
+    load_identity_authority_receipt,
     signing_keys_from_config,
     verify_assertion,
     verify_canonical_identity_assertion,
@@ -639,6 +640,22 @@ def _origin_allowed(origin: str | None, allowed: tuple[str, ...]) -> bool:
     }
 
 
+def require_identity_authority_receipt() -> None:
+    """Refuse to start a door that verifies canonical identity without its receipt.
+
+    Every canonical identity assertion is bound to the operator-pinned
+    projection receipt (ADR-083, 2026-12-01). A signed-agent server started
+    without a valid one would refuse every agent request, so it stops here
+    instead. The stdio agents door already resolves at startup and refuses the
+    same way.
+    """
+
+    try:
+        load_identity_authority_receipt()
+    except AuthenticationError as exc:
+        raise ConfigurationError(f"signed-agent identity cannot start: {exc}") from exc
+
+
 def create_http_app(runtime: MemoryRuntime) -> Any:
     try:
         from fastapi import FastAPI
@@ -674,6 +691,8 @@ def create_http_app(runtime: MemoryRuntime) -> Any:
         if settings.http_auth_required and settings.http_auth_mode == "signed-agent"
         else None
     )
+    if agent_authenticator is not None:
+        require_identity_authority_receipt()
     server = MCPServer(runtime, protocol_versions=HTTP_MCP_PROTOCOL_VERSIONS)
     # Auth-disabled HTTP is the local trust model, established server-side
     # before any body is read and never wider than stdio. It is never the

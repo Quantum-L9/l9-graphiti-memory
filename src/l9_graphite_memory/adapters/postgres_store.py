@@ -15,8 +15,9 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -84,8 +85,9 @@ _SCHEMA_VERSION = 9
 log = logging.getLogger("l9.memory.store.postgres")
 
 
-# Fixed query text. Retrieval varies only by selecting one of these constants,
-# so no value is ever formatted into a statement.
+# Fixed query text. A search statement is composed only from the literal
+# fragments below, so no value is ever formatted into a statement: every value
+# travels as a bound parameter.
 _SEARCH_RECORDS_PREDICATES = (
     "SELECT record_json FROM memory_records "
     "WHERE tenant_id = %s AND namespace IN %s AND state IN %s "
@@ -99,12 +101,80 @@ _SEARCH_RECORDS_ORDER = " ORDER BY recorded_at DESC LIMIT %s"
 # rule the planner applies.
 _SEARCH_BY_CLASS = " AND memory_class IN %s"
 _SEARCH_BY_TAGS = " AND tags_json::jsonb @> %s::jsonb"
-_SEARCH_RECORDS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_RECORDS_ORDER
-_SEARCH_RECORDS_BY_CLASS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_CLASS + _SEARCH_RECORDS_ORDER
-_SEARCH_RECORDS_BY_TAGS_SQL = _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_TAGS + _SEARCH_RECORDS_ORDER
-_SEARCH_RECORDS_BY_CLASS_AND_TAGS_SQL = (
-    _SEARCH_RECORDS_PREDICATES + _SEARCH_BY_CLASS + _SEARCH_BY_TAGS + _SEARCH_RECORDS_ORDER
+# M-C1 read selectors. The author term is written exactly as the expression
+# index ``idx_records_source_agent`` so the planner can use it.
+_SEARCH_RECORDED_AFTER = " AND recorded_at > %s"
+_SEARCH_BY_AUTHOR = " AND (provenance_json::jsonb->>'source_agent_id') = %s"
+_SEARCH_BY_IDEMPOTENCY_KEY = " AND idempotency_key = %s"
+
+
+@dataclass(frozen=True)
+class _SearchSelector:
+    """One optional search selector: a literal SQL fragment and its bound value.
+
+    ``fragment`` is a module literal holding exactly one ``%s`` placeholder.
+    ``bind`` returns the parameter for that placeholder, or ``None`` when the
+    request does not use the selector, in which case the fragment is omitted.
+    """
+
+    fragment: str
+    bind: Callable[[MemorySearchRequest], Any | None]
+
+
+def _bind_memory_classes(request: MemorySearchRequest) -> Any | None:
+    if not request.memory_classes:
+        return None
+    return tuple(item.value for item in request.memory_classes)
+
+
+def _bind_tags(request: MemorySearchRequest) -> Any | None:
+    if not request.tags:
+        return None
+    return _json(list(request.tags))
+
+
+def _bind_recorded_after(request: MemorySearchRequest) -> Any | None:
+    return request.recorded_after
+
+
+def _bind_author(request: MemorySearchRequest) -> Any | None:
+    return request.author
+
+
+def _bind_idempotency_key(request: MemorySearchRequest) -> Any | None:
+    return request.idempotency_key
+
+
+# The fixed, ordered selector table. A statement is the base predicate, then the
+# fragment of each selector the request uses in this order, then the order and
+# limit clause; parameters follow the same order. A new selector is a new row,
+# never a new statement per combination.
+_SEARCH_SELECTORS: tuple[_SearchSelector, ...] = (
+    _SearchSelector(fragment=_SEARCH_BY_CLASS, bind=_bind_memory_classes),
+    _SearchSelector(fragment=_SEARCH_BY_TAGS, bind=_bind_tags),
+    _SearchSelector(fragment=_SEARCH_RECORDED_AFTER, bind=_bind_recorded_after),
+    _SearchSelector(fragment=_SEARCH_BY_AUTHOR, bind=_bind_author),
+    _SearchSelector(fragment=_SEARCH_BY_IDEMPOTENCY_KEY, bind=_bind_idempotency_key),
 )
+
+
+def _compose_search(request: MemorySearchRequest) -> tuple[str, list[Any]]:
+    """Return the selector SQL suffix and its bound values for ``request``.
+
+    The suffix is a concatenation of literal fragments from
+    :data:`_SEARCH_SELECTORS` only; request values never enter it.
+    """
+    fragments: list[str] = []
+    values: list[Any] = []
+    for selector in _SEARCH_SELECTORS:
+        value = selector.bind(request)
+        if value is None:
+            continue
+        fragments.append(selector.fragment)
+        values.append(value)
+    return "".join(fragments), values
+
+
 _LIST_RECORDS_PREDICATES = (
     "SELECT record_json FROM memory_records WHERE tenant_id = %s AND namespace = %s"
 )
@@ -305,6 +375,10 @@ class PostgresRecordStore:
             "CREATE INDEX IF NOT EXISTS idx_records_namespace_time ON memory_records(tenant_id, namespace, valid_from, valid_to)",
             "CREATE INDEX IF NOT EXISTS idx_records_state_class ON memory_records(state, memory_class)",
             "CREATE INDEX IF NOT EXISTS idx_records_digest ON memory_records(tenant_id, namespace, normalized_digest)",
+            # M-C1 read selectors: index-only DDL, no schema version bump. The
+            # idempotency selector reuses the existing unique index.
+            "CREATE INDEX IF NOT EXISTS idx_records_source_agent ON memory_records(tenant_id, ((provenance_json::jsonb->>'source_agent_id')))",
+            "CREATE INDEX IF NOT EXISTS idx_records_recorded ON memory_records(tenant_id, namespace, recorded_at)",
             """
             CREATE TABLE IF NOT EXISTS memory_status_events (
                 event_id TEXT PRIMARY KEY,
@@ -993,21 +1067,12 @@ class PostgresRecordStore:
             request.valid_at,
             request.recorded_before or request.valid_at,
         ]
-        # Every statement below is a literal. Nothing is interpolated into SQL:
-        # values travel as bound parameters, and the only variation is which
-        # constant string is selected.
-        if request.memory_classes:
-            params.append(tuple(item.value for item in request.memory_classes))
-        if request.tags:
-            params.append(_json(list(request.tags)))
-        if request.memory_classes and request.tags:
-            statement = _SEARCH_RECORDS_BY_CLASS_AND_TAGS_SQL
-        elif request.memory_classes:
-            statement = _SEARCH_RECORDS_BY_CLASS_SQL
-        elif request.tags:
-            statement = _SEARCH_RECORDS_BY_TAGS_SQL
-        else:
-            statement = _SEARCH_RECORDS_SQL
+        # The statement is composed only from literal fragments. Nothing is
+        # interpolated into SQL: values travel as bound parameters, in the same
+        # order as the fragments that name them.
+        selector_sql, selector_params = _compose_search(request)
+        params.extend(selector_params)
+        statement = _SEARCH_RECORDS_PREDICATES + selector_sql + _SEARCH_RECORDS_ORDER
         # One row past the window proves whether the window was exhausted.
         params.append(window + 1)
         with self._cursor() as cursor:
