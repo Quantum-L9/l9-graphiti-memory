@@ -46,6 +46,26 @@
 		{
 			"node_id": "tests/unit/test_remote_client.py::test_a_server_outside_the_contract_is_refused[overrides4]",
 			"reason": "Behaviour inverted by M-0 (MEM-STATE-01 EXECUTABLE_SPEC section 4, correction X1; decisions D13, D18): a capability or response receipt carrying an unknown field now binds instead of being refused. Replacement asserting the new contract: tests/unit/test_remote_client.py::test_a_capability_receipt_with_an_unknown_field_binds (also tests/unit/test_remote_client.py::test_a_nested_unknown_field_is_dropped_not_refused and tests/unit/test_remote_client.py::test_a_search_response_with_extra_fields_parses). Paired guard, so unknown input is still refused on the request side: tests/unit/test_mcp_unknown_arguments.py::test_an_unknown_search_selector_is_refused_not_ignored (UnknownToolArgumentsError)."
+		},
+		{
+			"node_id": "tests/unit/test_hook_principal.py::test_a_caller_cannot_forge_hook_provenance",
+			"reason": "Behaviour changed by decision D25 (ADR-044 amendment 2026-12-01): a hook principal's caller hook-surface: tag is no longer refused by enforce_hook_envelope; mcp_tools._write_tags stores a value other than the envelope stamp as claimed-hook-surface:<s> with a warning, so it still cannot become hook provenance. Covered by tests/unit/test_hook_principal.py::test_a_mismatched_hook_surface_tag_cannot_become_hook_provenance; the matching carrier tag is covered by tests/unit/test_hook_principal.py::test_the_governance_carrier_tag_shape_is_accepted_with_one_stamp."
+		},
+		{
+			"node_id": "tests/regression/test_oauth_pkce_receipt.py::test_an_unsafe_memory_url_is_refused[https://user:pw@memory.example.test]",
+			"reason": "Renamed parameter id, same case (DOC-2B placeholder migration): the id was derived from a literal credentialed URL, which tests now build at runtime with tests/secret_fixtures.py. Covered by tests/regression/test_oauth_pkce_receipt.py::test_an_unsafe_memory_url_is_refused[userinfo-in-url], which asserts the same refusal of a URL carrying userinfo."
+		},
+		{
+			"node_id": "tests/unit/test_oauth_resource_server.py::test_an_issuer_with_extra_url_parts_is_a_startup_refusal[https://user:pw@issuer.example.test/]",
+			"reason": "Renamed parameter id, same case (DOC-2B placeholder migration): the id was derived from a literal credentialed URL, which tests now build at runtime with tests/secret_fixtures.py. Covered by tests/unit/test_oauth_resource_server.py::test_an_issuer_with_extra_url_parts_is_a_startup_refusal[userinfo-in-url], which asserts the same refusal of a URL carrying userinfo."
+		},
+		{
+			"node_id": "tests/unit/test_remote_client.py::test_endpoint_refusals[https://user:pass@memory.example]",
+			"reason": "Renamed parameter id, same case (DOC-2B placeholder migration): the id was derived from a literal credentialed URL, which tests now build at runtime with tests/secret_fixtures.py. Covered by tests/unit/test_remote_client.py::test_endpoint_refusals[userinfo-in-url], which asserts the same refusal of a URL carrying userinfo."
+		},
+		{
+			"node_id": "tests/unit/test_control_plane_transport_parity.py::test_a_strict_pre_m0_client_validates_this_capability_receipt",
+			"reason": "Behaviour deliberately changed (D31, #215): 3.2.0 adds ControlPlaneCapabilities.search_selector_canonicalization (D22), so pre-M-0 (3.0.x) clients are unsupported against >=3.2.0. Replaced by tests/unit/test_control_plane_transport_parity.py::test_pre_m0_clients_are_unsupported_against_3_2_0_capability_receipts, which asserts every pre-M-0 field is still present and that a strict pre-M-0 client refuses only the added field; 3.1.0+ clients binding it is proven by tests/unit/test_remote_client.py::test_a_3_1_0_shaped_client_connects_to_a_server_advertising_the_canonicalization."
 		}
 	]
 }

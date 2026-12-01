@@ -42,6 +42,7 @@ from l9_graphite_memory.projections.manifest import parse_projection_manifest_da
 from l9_graphite_memory.projections.runtime import ProjectionRuntime
 from l9_graphite_memory.runtime import READINESS_FAMILIES, MemoryRuntime, _family, _full_capability
 from tests.conftest import make_store
+from tests.secret_fixtures import credentialed_url, placeholder
 from tests.unit.test_projection_runtime import GRAPHITI, ZEP, StubAdapter, with_modes
 
 # --- settings ----------------------------------------------------------------
@@ -132,13 +133,17 @@ def _redis_settings(**overrides: object) -> MemorySettings:
 
 
 def test_factory_resolves_the_named_credential_source_without_connecting(monkeypatch) -> None:
-    monkeypatch.setenv("L9_TEST_FLEET_REDIS_URL", "redis://:secret-value@redis.invalid:6379/0")
+    monkeypatch.setenv(
+        "L9_TEST_FLEET_REDIS_URL",
+        credentialed_url("redis", "", placeholder("redis-password"), "redis.invalid:6379/0"),
+    )
     binding = build_active_memory(_redis_settings(active_memory_required=True))
     assert binding.backend == "redis" and binding.enabled and binding.required
     assert binding.credential_source == "url_env"
     assert binding.deployment_id == "fleet-a" and binding.trust_domain == "org"
     described = binding.describe()
-    assert "secret-value" not in repr(described) and "redis.invalid" not in repr(described)
+    assert placeholder("redis-password") not in repr(described)
+    assert "redis.invalid" not in repr(described)
     client = binding.client()
     assert client._deployment_id == "fleet-a"
     assert client._runtime_config.lease_ttl_seconds == 30

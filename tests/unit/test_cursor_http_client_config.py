@@ -42,6 +42,7 @@ from l9_graphite_memory.client_config import (
 from l9_graphite_memory.client_config.cursor import LAUNCHER_COMMAND_ENV
 from l9_graphite_memory.errors import ConfigurationError
 from l9_graphite_memory.version import MEMORY_RESOURCE_IDENTIFIER
+from tests.secret_fixtures import credentialed_url, placeholder
 
 EXPECTED_HTTP_ENTRY = {
     "type": "http",
@@ -123,7 +124,11 @@ def test_resolve_transport_rejects_unknown_names() -> None:
     "fields",
     [
         {"url": "http://memory.quantumaipartners.com/mcp"},
-        {"url": "https://user:pw@memory.quantumaipartners.com/mcp"},
+        {
+            "url": credentialed_url(
+                "https", "user", placeholder("userinfo"), "memory.quantumaipartners.com/mcp"
+            )
+        },
         {"url": "https://memory.quantumaipartners.com/mcp?token=x"},
         {"client_id": " "},
         {"scopes": ()},
@@ -236,7 +241,12 @@ def test_http_inspect_and_status_report_transport(tmp_path: Path) -> None:
     [
         lambda entry: entry["auth"].__setitem__("CLIENT_SECRET", "s3cr3t"),
         lambda entry: entry.__setitem__("headers", {"Authorization": "Bearer abc"}),
-        lambda entry: entry.__setitem__("url", "https://u:p@memory.quantumaipartners.com/mcp"),
+        lambda entry: entry.__setitem__(
+            "url",
+            credentialed_url(
+                "https", "u", placeholder("userinfo"), "memory.quantumaipartners.com/mcp"
+            ),
+        ),
     ],
 )
 def test_http_status_flags_a_credential_as_drift(tmp_path: Path, tamper) -> None:

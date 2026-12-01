@@ -77,7 +77,6 @@ from l9_graphite_memory.contracts.listing import (
     MemoryListReceipt,
     MemoryListRequest,
 )
-from l9_graphite_memory.contracts.requests import SEARCH_SELECTOR_CANONICALIZATION
 from l9_graphite_memory.errors import L9MemoryError
 from l9_graphite_memory.version import (
     CONTROL_PLANE_CONTRACT_VERSION,
@@ -1124,15 +1123,17 @@ class RemoteMemoryClient:
             arguments["recorded_before"] = request.recorded_before.isoformat()
         arguments.update(_read_selector_arguments(request))
         receipt = self._typed(SearchReceipt, self.call("search", arguments))
-        # The selectors this client sent mean what its canonicalization says.
-        # A server applying another one (or reporting none) may have ignored a
-        # selector, so its hits could be unfiltered: refuse them (M-0).
-        if receipt.selector_canonicalization != SEARCH_SELECTOR_CANONICALIZATION:
+        # The selectors this client sent mean what their canonicalization
+        # says: v1 for the 3.1.0 selector set, v2 once an M-C1 selector is
+        # used (D27). A server applying another one (or reporting none) may
+        # have ignored a selector, so its hits could be unfiltered: refuse them
+        # (M-0).
+        expected = request.selector_canonicalization
+        if receipt.selector_canonicalization != expected:
             raise RemoteMemoryError(
                 RemoteFailureKind.CONTRACT_MISMATCH,
                 "memory.search answered with selector canonicalization "
-                f"{receipt.selector_canonicalization!r}; this client sends "
-                f"{SEARCH_SELECTOR_CANONICALIZATION!r}",
+                f"{receipt.selector_canonicalization!r}; this request needs {expected!r}",
             )
         return receipt
 

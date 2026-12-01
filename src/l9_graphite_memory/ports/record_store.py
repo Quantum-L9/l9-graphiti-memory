@@ -142,6 +142,18 @@ class RecordStore(Protocol):
         idempotency_key: str,
     ) -> MemoryRecord | None: ...
 
+    def find_by_digest(
+        self,
+        tenant_id: str,
+        namespace: str,
+        normalized_digest: str,
+    ) -> MemoryRecord | None:
+        """The oldest active record in this tenant and namespace with this digest.
+
+        Advisory only: it feeds the same-digest hint on a write receipt and
+        never governs admission (ADR-071). Served by ``idx_records_digest``.
+        """
+
     def search_records(
         self,
         tenant_id: str,

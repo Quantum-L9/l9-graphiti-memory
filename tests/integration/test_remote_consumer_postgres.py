@@ -240,6 +240,11 @@ def test_read_selectors_cross_the_wire_and_filter_on_the_shared_store(
         assert by_key["idempotency_key"] == keys[1]
         assert by_key["selector_canonicalization"] == "memory.search-selectors/v2"
 
+        # D27 (3): only 3.1.0 selectors, so the search is answered under v1.
+        code, plain, err = consumer(url, READER, base)
+        assert code == 0, err
+        assert plain["selector_canonicalization"] == "memory.search-selectors/v1"
+
         code, by_author, err = consumer(url, READER, [*base, "--author", WRITER])
         assert code == 0, err
         assert {hit["record"]["record_id"] for hit in by_author["hits"]} >= set(written)
@@ -257,3 +262,81 @@ def test_read_selectors_cross_the_wire_and_filter_on_the_shared_store(
         assert written[0] not in later_ids
         assert {written[1], written[2]} <= later_ids
     consumer.assert_no_local_ledger()
+
+
+#: The 3.1.0 release head: main after M-0 (#208) and the 3.1.0 change summary
+#: (#207). D27 names this exact revision as the pinned client.
+PINNED_3_1_0_REVISION = "e9ce2ef"
+
+
+def _pinned_3_1_0_package(tmp_path: Path) -> Path:
+    """The whole ``l9_graphite_memory`` package at the 3.1.0 revision, from git.
+
+    Not a vendored copy of one module: the pinned client must run with its own
+    contracts and parsing, so the package tree is extracted from the exact
+    revision. CI checks out full history (``fetch-depth: 0``); a missing object
+    fails this test loudly rather than skipping it.
+    """
+
+    root = Path(__file__).resolve().parents[2]
+    target = tmp_path / "pinned-3.1.0"
+    target.mkdir()
+    archive = subprocess.run(
+        ["git", "-C", str(root), "archive", PINNED_3_1_0_REVISION, "src/l9_graphite_memory"],
+        capture_output=True,
+        check=False,
+    )
+    assert archive.returncode == 0, (
+        f"revision {PINNED_3_1_0_REVISION} is not in this checkout: "
+        f"{archive.stderr.decode(errors='replace')}"
+    )
+    subprocess.run(["tar", "-x", "-C", str(target)], input=archive.stdout, check=True)
+    package = target / "src"
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from l9_graphite_memory.contracts import requests as r; "
+                "print(r.SEARCH_SELECTOR_CANONICALIZATION)"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=tmp_path,
+        env={
+            **{k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+            "PYTHONPATH": str(package),
+        },
+    )
+    assert probe.stdout.strip() == "memory.search-selectors/v1", probe.stdout
+    return package
+
+
+def test_a_pinned_3_1_0_client_searches_this_server(
+    tmp_path: Path, schema: str, import_root: Path
+) -> None:
+    """D27 (1): the 3.1.0 client, unchanged, searches a server carrying M-C1.
+
+    It sends only v1 selectors, receives a v1 receipt it accepts, and tolerates
+    the fields this server added to the receipt (M-0)."""
+
+    pinned = _pinned_3_1_0_package(tmp_path)
+    for name in ("writer", "pinned"):
+        (tmp_path / name).mkdir()
+    writer = Consumer(tmp_path / "writer", import_root)
+    old_client = Consumer(tmp_path / "pinned", pinned)
+    marker = uuid.uuid4().hex[:12]
+    with server(tmp_path, schema, root=import_root) as (url, _):
+        code, written, err = writer(
+            url, WRITER, ["write", f"pinned client {marker}", "--group-id", HOME_NAMESPACE]
+        )
+        assert code == 0, err
+        code, found, err = old_client(
+            url, READER, ["search", f"pinned client {marker}", "--group-id", HOME_NAMESPACE]
+        )
+        assert code == 0, err
+        assert written["record_id"] in [hit["record"]["record_id"] for hit in found["hits"]]
+        assert found["selector_canonicalization"] == "memory.search-selectors/v1"
+    old_client.assert_no_local_ledger()

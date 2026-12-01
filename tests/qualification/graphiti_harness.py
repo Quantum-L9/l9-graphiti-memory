@@ -63,6 +63,12 @@ from graphiti_core.nodes import EpisodeType
 
 DEFAULT_MODEL = "gpt-5.5"
 DEFAULT_SMALL_MODEL = "gpt-5.6-luna"
+#: Reasoning effort sent to both models. graphiti-core's "auto" picks "none"
+#: for the gpt-5.5 family and "minimal" for every other reasoning model, which
+#: gpt-5.6-luna refuses (400 unsupported_value; it accepts none, low, medium,
+#: high, xhigh, max). "none" is what gpt-5.5 already received and luna's
+#: cheapest tier. ``L9_QUAL_REASONING_EFFORT`` overrides it.
+DEFAULT_REASONING_EFFORT = "none"
 MANIFEST = Path(__file__).resolve().parents[2] / "config" / "projections" / "facts-v8.yaml"
 ROUTE_ENV = "L9_QUAL_MODEL_ROUTE"
 #: route -> (credential vault name, OpenAI-compatible base URL, model prefix)
@@ -126,6 +132,7 @@ def model_stack() -> dict[str, Any]:
         "embedder": prefix + embedding_model,
         "embedding_dim": dimensions,
         "reranker": f"openai-reranker:{prefix}{small}",
+        "reasoning_effort": os.environ.get("L9_QUAL_REASONING_EFFORT") or DEFAULT_REASONING_EFFORT,
     }
 
 
@@ -137,7 +144,8 @@ def real_clients() -> dict[str, Any]:
         "llm_client": OpenAIClient(
             config=LLMConfig(
                 api_key=key, model=stack["llm"], small_model=stack["small_llm"], base_url=base_url
-            )
+            ),
+            reasoning=stack["reasoning_effort"],
         ),
         "embedder": OpenAIEmbedder(
             config=OpenAIEmbedderConfig(
