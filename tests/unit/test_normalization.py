@@ -213,26 +213,37 @@ def test_real_phone_and_ssn_shapes_are_redacted_at_any_punctuation_boundary(
 
 
 # --- MEM-STATE-01 M-D: server-side credential redaction ------------------------
-# Synthetic, format-valid fixtures assembled at runtime; none is a real
-# credential, and none appears whole in this file.
-_JWT = "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiJ0ZXN0In0" + "." + "c2lnbmF0dXJl"
+# Fixture convention (DOC-2): no literal token shape sits in this source. Every
+# credential is assembled at runtime from split prefixes and filler, so secret
+# scanners see no token and none is real.
+
+
+def _b64url(value: str) -> str:
+    import base64
+
+    return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+
+_GH = "g" + "h"
+_JWT_HEAD = _b64url('{"alg":"HS256","typ":"JWT"}')
+_JWT = ".".join((_JWT_HEAD, _b64url('{"sub":"l9-test-placeholder-jwt"}'), _b64url("signature")))
 CREDENTIALS = pytest.mark.parametrize(
     ("pii_type", "token"),
     [
-        ("github_token", "ghp_" + "A1b2C3d4E5" * 4),
-        ("github_token", "gho_" + "Z9y8X7w6V5" * 4),
-        ("github_token", "ghu_" + "0123456789" * 4),
-        ("github_token", "ghs_" + "abcdefghij" * 4),
-        ("github_token", "ghr_" + "KLMNOPQRST" * 4),
-        ("github_token", "ghs_12345_" + _JWT),
-        ("github_pat", "github_pat_" + "11ABCDEFG0" * 3 + "_" + "xYz" * 20),
-        ("aws_access_key", "AKIA" + "EXAMPLE0SYNTH1CQ"),
-        ("aws_access_key", "ASIA" + "EXAMPLE0SYNTH1CQ"),
-        ("slack_token", "xoxb-" + "0000000000-0000000000-" + "synthetic0token0"),
-        ("slack_token", "xoxp-" + "1111111111-2222222222-" + "synthetic0token1"),
-        ("slack_token", "xapp-" + "1-A0000000000-" + "0000000000000-" + "abc"),
-        ("slack_token", "xoxe.xapp-" + "1-A0000000000-" + "synthetic"),
-        ("slack_token", "xwfp-" + "synthetic0workflow0token"),
+        ("github_token", _GH + "p_" + "A1b2C3d4E5" * 4),
+        ("github_token", _GH + "o_" + "Z9y8X7w6V5" * 4),
+        ("github_token", _GH + "u_" + "0123456789" * 4),
+        ("github_token", _GH + "s_" + "abcdefghij" * 4),
+        ("github_token", _GH + "r_" + "KLMNOPQRST" * 4),
+        ("github_token", _GH + "s_" + "12345_" + _JWT),
+        ("github_pat", "git" + "hub_pat_" + "11ABCDEFG0" * 3 + "_" + "xYz" * 20),
+        ("aws_access_key", "AK" + "IA" + "PLACEHOLDER" + "0" * 5),
+        ("aws_access_key", "AS" + "IA" + "PLACEHOLDER" + "1" * 5),
+        ("slack_token", "xo" + "xb-" + "0" * 10 + "-" + "0" * 10 + "-placeholder0"),
+        ("slack_token", "xo" + "xp-" + "1" * 10 + "-" + "2" * 10 + "-placeholder1"),
+        ("slack_token", "xa" + "pp-" + "1-A" + "0" * 10 + "-placeholder"),
+        ("slack_token", "xo" + "xe.xa" + "pp-" + "1-A" + "0" * 10),
+        ("slack_token", "xw" + "fp-" + "placeholder0workflow"),
         ("jwt", _JWT),
         ("jwt", _JWT.rsplit(".", 1)[0] + "."),
     ],
@@ -268,11 +279,11 @@ def test_bearer_jwt_keeps_the_scheme_and_names_the_token() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "branch ghp_short is not a token",
+        "branch " + _GH + "p_short is not a token",
         "commit 5f2b9c1e0d4a7b3c6e8f9a0b1c2d3e4f5a6b7c8d",
-        "ids AKIA1234 and AKIAABCDEFGHIJKLMNOPQRS",
-        "the xoxb- prefix names a Slack bot token",
-        "header eyJhbGciOiJIUzI1NiJ9 alone",
+        "ids " + "AK" + "IA1234 and " + "AK" + "IA" + "B" * 19,
+        "the " + "xo" + "xb- prefix names a Slack bot token",
+        "header " + _JWT_HEAD + " alone",
         "record 44bfc173-9797-4647-a97d-0123456789ab",
     ],
 )

@@ -385,13 +385,26 @@ def test_rollback_of_a_connection_the_server_closed_does_not_mask_the_store_erro
 
 
 # -- server-side credential redaction (MEM-STATE-01 M-D) ------------------------
-# Synthetic, format-valid tokens assembled at runtime; none is a real credential.
+# Fixture convention (DOC-2): every token is assembled at runtime from split
+# prefixes, so no literal token shape sits in this source and none is real.
+def _b64url(value: str) -> str:
+    import base64
+
+    return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+
 _SEEDED_CREDENTIALS: dict[str, str] = {
-    "github_token": "ghp_" + "Syn7hetic0" * 4,
-    "github_pat": "github_pat_" + "11SYNTHET1C" * 2 + "_" + "q" * 59,
-    "aws_access_key": "AKIA" + "SYNTHETIC0EXAMPL",
-    "slack_token": "xoxb-" + "0000000000-0000000000-" + "synthetic0token0",
-    "jwt": "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiJzeW50aCJ9" + "." + "c3ludGhldGlj",
+    "github_token": "g" + "hp_" + "Placeholdr" * 4,
+    "github_pat": "git" + "hub_pat_" + "11PLACEHOLD" * 2 + "_" + "q" * 59,
+    "aws_access_key": "AK" + "IA" + "PLACEHOLDER" + "0" * 5,
+    "slack_token": "xo" + "xb-" + "0" * 10 + "-" + "0" * 10 + "-placeholder0",
+    "jwt": ".".join(
+        (
+            _b64url('{"alg":"HS256"}'),
+            _b64url('{"sub":"l9-test-placeholder-jwt"}'),
+            _b64url("signature"),
+        )
+    ),
 }
 
 
