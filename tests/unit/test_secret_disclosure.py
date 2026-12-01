@@ -382,3 +382,75 @@ def test_rollback_of_a_connection_the_server_closed_does_not_mask_the_store_erro
     store = _postgres_store("host=unused")
     store._rollback(_ClosedConnection())
     store._rollback(_DroppedDuringRollback())
+
+
+# -- server-side credential redaction (MEM-STATE-01 M-D) ------------------------
+# Fixture convention (DOC-2): every token is assembled at runtime from split
+# prefixes, so no literal token shape sits in this source and none is real.
+def _b64url(value: str) -> str:
+    import base64
+
+    return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+
+_SEEDED_CREDENTIALS: dict[str, str] = {
+    "github_token": "g" + "hp_" + "Placeholdr" * 4,
+    "github_pat": "git" + "hub_pat_" + "11PLACEHOLD" * 2 + "_" + "q" * 59,
+    "aws_access_key": "AK" + "IA" + "PLACEHOLDER" + "0" * 5,
+    "slack_token": "xo" + "xb-" + "0" * 10 + "-" + "0" * 10 + "-placeholder0",
+    "jwt": ".".join(
+        (
+            _b64url('{"alg":"HS256"}'),
+            _b64url('{"sub":"l9-test-placeholder-jwt"}'),
+            _b64url("signature"),
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize("pii_type", _SEEDED_CREDENTIALS, ids=_SEEDED_CREDENTIALS.keys())
+def test_a_written_credential_never_reaches_the_store_or_the_receipt(
+    pii_type: str, tmp_path: Path
+) -> None:
+    from l9_graphite_memory.adapters import SQLiteRecordStore
+    from l9_graphite_memory.contracts import (
+        MemoryPrincipal,
+        MemoryWriteRequest,
+        Provenance,
+        WriteStatus,
+    )
+
+    token = _SEEDED_CREDENTIALS[pii_type]
+    database = tmp_path / "secrets.sqlite3"
+    store = SQLiteRecordStore(database)
+    service = MemoryService(store, NullProjection())
+    service.initialize()
+    principal = MemoryPrincipal(
+        principal_id="tester",
+        tenant_id="tenant-a",
+        read_namespaces=("repo-a",),
+        write_namespaces=("repo-a",),
+    )
+    receipt = service.write(
+        principal,
+        MemoryWriteRequest(
+            namespace="repo-a",
+            content=f"the deploy job authenticates with {token}",
+            provenance=Provenance(source="test", tool="m-d-secrets"),
+        ),
+    )
+    store.close()
+
+    # The default policy admits PII redacted (``quarantine_on_pii`` is off);
+    # the receipt names the credential type, never the value.
+    assert receipt.status is WriteStatus.ADMITTED
+    assert any(pii_type in warning for warning in receipt.admission.warnings)
+    assert token not in receipt.model_dump_json()
+    record = SQLiteRecordStore(database).get_record(receipt.record_id)
+    assert record is not None
+    assert token not in record.content
+    assert "[SECRET_REDACTED]" in record.content
+    assert record.metadata["pii_types"] == [pii_type]
+    # Nothing the store persisted (row, index, journal) carries the token.
+    for path in tmp_path.iterdir():
+        assert token.encode() not in path.read_bytes(), path.name
