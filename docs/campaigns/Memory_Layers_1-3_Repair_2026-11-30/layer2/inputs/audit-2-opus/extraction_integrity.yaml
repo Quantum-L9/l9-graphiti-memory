@@ -1,0 +1,3 @@
+- {source: text/file, impl: DeterministicAtomicExtractor, provenance: WRONG line ranges (L2-003), admission: via MemoryService.write, duplicates: idempotency key (breaks >~200 chars, L2-004), verified: FAIL}
+- {source: provider, impl: EvidenceBoundProviderExtractor, grounding: substring only (L2-005), failure: provider exceptions propagate (explicit), verified: FAIL}
+- {source: topology plans, impl: ingestion/topology_publication.py, verified: NOT_INSPECTED}

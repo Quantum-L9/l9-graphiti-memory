@@ -1,0 +1,5 @@
+from l9_graphite_memory.extraction import SourceDistiller
+def test_sqlite_persists_wrong_range(sqlite_service, principal):
+    SourceDistiller(sqlite_service).distill_text(principal, "Service uses PostgreSQL. Workers require receipts.", source_id="s.md", namespace="repo-a")
+    recs = sqlite_service.store.list_records("tenant-a", "repo-a")
+    print("sqlite_ranges", sorted((r.content, r.provenance.source_range.start_line, r.evidence[0].source_range.start_line) for r in recs))

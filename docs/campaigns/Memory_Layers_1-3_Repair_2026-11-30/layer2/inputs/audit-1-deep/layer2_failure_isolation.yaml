@@ -1,0 +1,103 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+scenarios:
+- failure_scenario: Graphiti unavailable
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: Canonical writes should commit; projection work remains durable
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED
+- failure_scenario: Neo4j unavailable
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: Structural graph degrades; canonical search remains usable
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED
+- failure_scenario: Projection backlog
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: Canonical state remains authoritative; stale derived observations
+    filtered
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED
+- failure_scenario: Extraction provider unavailable
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: Explicit extraction failure; existing memory remains available
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED
+- failure_scenario: Maintenance worker unavailable
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: Canonical access remains; maintenance backlog/recovery observable
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED
+- failure_scenario: Graph intelligence disabled
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: Canonical retrieval works without structural graph service
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED
+- failure_scenario: Redis unavailable
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: No Redis requirement when active memory disabled
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED
+- failure_scenario: PostgreSQL unavailable
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: Canonical operations fail closed, with no derived-store fallback
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED
+- failure_scenario: Optional capability explicitly required
+  runtime_configuration: NOT_EXECUTED
+  expected_behavior: Aggregate readiness follows configured policy; subsystem operation
+    distinguished
+  observed_behavior: SOURCE_BOUNDARY_ONLY; no outage injected
+  canonical_impact: UNKNOWN_AT_RUNTIME
+  layer2_impact: UNKNOWN_AT_RUNTIME
+  recovery_result: UNVERIFIED
+  evidence:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  classification: UNVERIFIED

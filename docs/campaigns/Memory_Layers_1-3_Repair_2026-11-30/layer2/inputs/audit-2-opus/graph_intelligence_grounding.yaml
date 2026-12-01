@@ -1,0 +1,8 @@
+observations: [node, edge, path, score]
+requirement: >=1 supporting episode resolving (memory:<record_id> name) to ACTIVE record in tenant+authorized namespace+temporal window
+namespace: GraphScopeKey groups enforced in Cypher (all nodes/rels) and again in linker
+authorization: NamespacePolicy READ before submit and inside worker
+staleness: edges filtered by valid/invalid/expired; non-ACTIVE support dropped
+contradiction: not resolved; graph facts carry authority_class marker only
+failure: FAILED/PARTIAL typed receipts, bounded pools, deadline
+compliance: SOURCE_LEVEL_PROVEN strong; residual L2-016; provider-side summary residue from erased episodes UNVERIFIED

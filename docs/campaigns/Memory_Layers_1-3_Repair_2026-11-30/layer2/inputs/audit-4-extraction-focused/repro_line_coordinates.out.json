@@ -1,0 +1,296 @@
+{
+  "revision": "16491abad7e52f7d84f5a97c56101c314750d7cc",
+  "cases": {
+    "C1_two_sentences_one_line": {
+      "input": "Service uses PostgreSQL. Workers require receipts.",
+      "physical_line_count": 1,
+      "candidates": [
+        {
+          "content": "Service uses PostgreSQL.",
+          "declared": [
+            1,
+            1
+          ],
+          "physical_lines_containing": [
+            1
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        },
+        {
+          "content": "Workers require receipts.",
+          "declared": [
+            2,
+            2
+          ],
+          "physical_lines_containing": [
+            1
+          ],
+          "in_bounds": false,
+          "grounded_in_declared_lines": false,
+          "ok": false
+        }
+      ],
+      "rejected_items": []
+    },
+    "C2_blank_line_paragraphs": {
+      "input": "Service uses PostgreSQL.\n\nWorkers require receipts.",
+      "physical_line_count": 3,
+      "candidates": [
+        {
+          "content": "Service uses PostgreSQL.",
+          "declared": [
+            1,
+            1
+          ],
+          "physical_lines_containing": [
+            1
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        },
+        {
+          "content": "Workers require receipts.",
+          "declared": [
+            2,
+            2
+          ],
+          "physical_lines_containing": [
+            3
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": false,
+          "ok": false
+        }
+      ],
+      "rejected_items": []
+    },
+    "C3_sentence_then_newline": {
+      "input": "Service uses PostgreSQL.\nWorkers require receipts.",
+      "physical_line_count": 2,
+      "candidates": [
+        {
+          "content": "Service uses PostgreSQL.",
+          "declared": [
+            1,
+            1
+          ],
+          "physical_lines_containing": [
+            1
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        },
+        {
+          "content": "Workers require receipts.",
+          "declared": [
+            2,
+            2
+          ],
+          "physical_lines_containing": [
+            2
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        }
+      ],
+      "rejected_items": []
+    },
+    "C4_leading_blank_lines": {
+      "input": "\n\nService uses PostgreSQL.",
+      "physical_line_count": 3,
+      "candidates": [
+        {
+          "content": "Service uses PostgreSQL.",
+          "declared": [
+            2,
+            2
+          ],
+          "physical_lines_containing": [
+            3
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": false,
+          "ok": false
+        }
+      ],
+      "rejected_items": []
+    },
+    "C5_hard_wrapped_sentence": {
+      "input": "The memory service uses\nPostgreSQL for canonical records.",
+      "physical_line_count": 2,
+      "candidates": [
+        {
+          "content": "The memory service uses",
+          "declared": [
+            1,
+            1
+          ],
+          "physical_lines_containing": [
+            1
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        },
+        {
+          "content": "PostgreSQL for canonical records.",
+          "declared": [
+            2,
+            2
+          ],
+          "physical_lines_containing": [
+            2
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        }
+      ],
+      "rejected_items": []
+    },
+    "C6_markdown_doc": {
+      "input": "# Memory\n\nThe ledger is canonical. Projections are advisory.\n\n- Workers require receipts.\n- Operators prefer typed receipts.",
+      "physical_line_count": 6,
+      "candidates": [
+        {
+          "content": "# Memory",
+          "declared": [
+            1,
+            1
+          ],
+          "physical_lines_containing": [
+            1
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        },
+        {
+          "content": "The ledger is canonical.",
+          "declared": [
+            2,
+            2
+          ],
+          "physical_lines_containing": [
+            3
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": false,
+          "ok": false
+        },
+        {
+          "content": "Projections are advisory.",
+          "declared": [
+            3,
+            3
+          ],
+          "physical_lines_containing": [
+            3
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        },
+        {
+          "content": "- Workers require receipts.",
+          "declared": [
+            4,
+            4
+          ],
+          "physical_lines_containing": [
+            5
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": false,
+          "ok": false
+        },
+        {
+          "content": "- Operators prefer typed receipts.",
+          "declared": [
+            5,
+            5
+          ],
+          "physical_lines_containing": [
+            6
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": false,
+          "ok": false
+        }
+      ],
+      "rejected_items": []
+    },
+    "C7_baseline_existing_test": {
+      "input": "The memory service is canonical.\nOperators prefer typed receipts.",
+      "physical_line_count": 2,
+      "candidates": [
+        {
+          "content": "The memory service is canonical.",
+          "declared": [
+            1,
+            1
+          ],
+          "physical_lines_containing": [
+            1
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        },
+        {
+          "content": "Operators prefer typed receipts.",
+          "declared": [
+            2,
+            2
+          ],
+          "physical_lines_containing": [
+            2
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        }
+      ],
+      "rejected_items": []
+    },
+    "C8_crlf": {
+      "input": "Service uses PostgreSQL.\r\n\r\nWorkers require receipts.",
+      "physical_line_count": 3,
+      "candidates": [
+        {
+          "content": "Service uses PostgreSQL.",
+          "declared": [
+            1,
+            1
+          ],
+          "physical_lines_containing": [
+            1
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": true,
+          "ok": true
+        },
+        {
+          "content": "Workers require receipts.",
+          "declared": [
+            2,
+            2
+          ],
+          "physical_lines_containing": [
+            3
+          ],
+          "in_bounds": true,
+          "grounded_in_declared_lines": false,
+          "ok": false
+        }
+      ],
+      "rejected_items": []
+    }
+  },
+  "defective_candidates": 7
+}
