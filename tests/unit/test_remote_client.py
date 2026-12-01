@@ -77,7 +77,10 @@ def test_endpoint_normalization(url: str, endpoint: str) -> None:
         "http://10.0.0.5:9000",
         "ftp://memory.example",
         "memory.example",
-        credentialed_url("https", "user", placeholder("userinfo"), "memory.example"),
+        pytest.param(
+            credentialed_url("https", "user", placeholder("userinfo"), "memory.example"),
+            id="userinfo-in-url",
+        ),
         "https://memory.example/mcp?token=abc",
         "https://memory.example/mcp#frag",
         "https://memory.example:99999",

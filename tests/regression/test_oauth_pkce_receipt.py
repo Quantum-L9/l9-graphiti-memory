@@ -348,7 +348,10 @@ def test_the_memory_endpoint_is_the_canonical_path(base: str, endpoint: str) -> 
     [
         "http://memory.example.test",
         "memory.example.test",
-        credentialed_url("https", "user", placeholder("userinfo"), "memory.example.test"),
+        pytest.param(
+            credentialed_url("https", "user", placeholder("userinfo"), "memory.example.test"),
+            id="userinfo-in-url",
+        ),
         "https://memory.example.test/?token=x",
         "ftp://memory.example.test",
     ],
