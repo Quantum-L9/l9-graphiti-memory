@@ -87,9 +87,9 @@ written into `plan.json` as `pending_names`, and a plan made with other names is
 
 | Name | Source | Status |
 |---|---|---|
-| search selectors `author`, `recorded_after` | M-C1 (lane L2, spec §4) | spec names; confirm against L2 when it publishes |
-| receipt echo `author`, `recorded_after` | M-C1 "echo selectors on `SearchReceipt`" | UNKNOWN until L2 publishes |
-| receipt reader field `reader_agent_id` | #204 inside the M-C1 lane | **provisional**: #204 as published puts `reader_agent_id` on an access-log line only; the receipt field name is set by L2 |
+| search selectors `author`, `recorded_after` | M-C1 (lane L2, #215) | confirmed: `MemorySearchRequest` and the `memory.search` input schema in #215 |
+| receipt echo `author`, `recorded_after` | M-C1 "echo selectors on `SearchReceipt`" (#215) | confirmed: `SearchReceipt.author`, `SearchReceipt.recorded_after` in #215 |
+| receipt reader field `reader_agent_id` | #204 inside the M-C1 lane | **provisional, no owner yet**: #204 (merged) puts `reader_agent_id` on an access-log line only, and #215 adds no reader field to `SearchReceipt`. Until a slice adds it, criterion 3 fails |
 | `source_trust_clamped`, `surface_tag_claimed`, `claimed-` | M-D (#210) | from #210's head; confirm on merge |
 
 ## Limits
