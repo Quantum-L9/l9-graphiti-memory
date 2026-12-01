@@ -5,8 +5,8 @@
 #   layer: repository
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-22
+#   version: 2.3.0
+#   updated: 2026-12-01
 
 schema_version: "1.0.0"
 integration: cursor_governance_generated_data
@@ -22,6 +22,19 @@ candidate_ingress:
     - rejected_approach
     - context_requirement
     - artifact_lineage
+    - session_continuation
+  # Governed-candidate type -> the MemoryClass the record is stored as
+  # (MEM-STATE-01 M-H1). A type is never a class; an unsupported type is
+  # refused, never defaulted. Mirrors contracts.generated_data.CANDIDATE_CLASS_MAP.
+  stored_memory_class:
+    repository_fact: semantic
+    dependency_finding: observation
+    implementation_surface: semantic
+    rejected_approach: decision
+    context_requirement: constraint
+    artifact_lineage: meta
+    session_continuation: semantic
+  unsupported_class_policy: refuse
   rejected_classes:
     - architecture_boundary
     - ownership_finding

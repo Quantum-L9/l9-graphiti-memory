@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-22
+#   version: 2.3.0
+#   updated: 2026-12-01
 
 from __future__ import annotations
 
@@ -55,9 +55,37 @@ class CapabilityManifestTests(unittest.TestCase):
             "rejected_approach",
             "context_requirement",
             "artifact_lineage",
+            "session_continuation",
         }
         actual = set(self.manifest["candidate_ingress"]["supported_classes"])
         self.assertEqual(actual, expected)
+
+    def test_supported_classes_match_the_runtime_contract(self) -> None:
+        from l9_graphite_memory.contracts.generated_data import SUPPORTED_CLASSES
+
+        actual = set(self.manifest["candidate_ingress"]["supported_classes"])
+        self.assertEqual(actual, set(SUPPORTED_CLASSES))
+
+    def test_stored_memory_class_mirrors_the_runtime_map(self) -> None:
+        from l9_graphite_memory.contracts.generated_data import CANDIDATE_CLASS_MAP
+
+        ingress = self.manifest["candidate_ingress"]
+        declared = dict(ingress["stored_memory_class"])
+        self.assertEqual(
+            declared,
+            {name: cls.value for name, cls in CANDIDATE_CLASS_MAP.items()},
+        )
+        self.assertEqual(set(declared), set(ingress["supported_classes"]))
+        self.assertEqual(ingress["unsupported_class_policy"], "refuse")
+
+    def test_no_candidate_type_is_stored_as_a_consent_bound_class(self) -> None:
+        stored = set(self.manifest["candidate_ingress"]["stored_memory_class"].values())
+        self.assertFalse(stored & {"identity", "preference"}, stored)
+
+    def test_session_continuation_is_a_type_not_a_class(self) -> None:
+        ingress = self.manifest["candidate_ingress"]
+        self.assertIn("session_continuation", ingress["supported_classes"])
+        self.assertEqual(ingress["stored_memory_class"]["session_continuation"], "semantic")
 
     def test_supported_and_rejected_classes_do_not_overlap(
         self,
