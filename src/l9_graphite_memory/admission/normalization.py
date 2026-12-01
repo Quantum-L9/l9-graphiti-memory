@@ -35,6 +35,18 @@ _TOKEN_END = r"(?![0-9A-Za-z])"
 
 _PII_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
+        # A URL carrying userinfo with a password (RFC 3986 section 3.2.1:
+        # scheme "://" user ":" password "@" host). The userinfo is redacted,
+        # and scheme and host stay readable. It runs before the token patterns,
+        # so a token used as the password is reported as this type. A URL
+        # without userinfo, or a ":" or "@" after the authority, is untouched.
+        # It also runs before the email pattern, which would otherwise read
+        # "password@host" as an address.
+        "credentialed_url",
+        re.compile(r"(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/?#@:]*:[^\s/?#@]+@"),
+        r"\1[SECRET_REDACTED]@",
+    ),
+    (
         "email",
         re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),
         "[EMAIL_REDACTED]",

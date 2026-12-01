@@ -293,3 +293,42 @@ def test_token_shaped_text_that_is_not_a_credential_is_kept(text: str) -> None:
     assert not {"github_token", "github_pat", "aws_access_key", "slack_token", "jwt"} & set(
         result.pii_types
     )
+
+
+# -- D44: a URL carrying a user and password is redacted and typed ---------------
+
+
+@pytest.mark.parametrize(
+    ("scheme", "user", "location"),
+    [
+        ("https", "user", "memory.example.test/mcp"),
+        ("redis", "", "redis.invalid:6379/0"),
+        ("postgresql", "memsvc", "db.invalid:5432/memdb?sslmode=require"),
+    ],
+)
+def test_a_credentialed_url_is_redacted_keeping_scheme_and_host(
+    scheme: str, user: str, location: str
+) -> None:
+    from tests.secret_fixtures import credentialed_url, placeholder
+
+    secret = placeholder("url-password")
+    result = normalize_candidate(f"connect with {credentialed_url(scheme, user, secret, location)}")
+    assert secret not in result.redacted_content
+    assert result.redacted_content == f"connect with {scheme}:/" + f"/[SECRET_REDACTED]@{location}"
+    assert result.pii_types == ("credentialed_url",)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "see https://memory.example.test/mcp",
+        "see postgresql://db.invalid:5432/memdb",
+        "see http://h.example.test/a:b@c",
+        "see https://h.example.test/?q=a:b@c",
+        "the pair user:pw@host has no scheme",
+    ],
+)
+def test_a_url_without_userinfo_is_neither_redacted_nor_typed(text: str) -> None:
+    result = normalize_candidate(text)
+    assert result.redacted_content == text
+    assert "credentialed_url" not in result.pii_types

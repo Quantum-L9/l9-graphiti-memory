@@ -50,10 +50,11 @@ class QuarantineReviewPolicy(BaseModel):
     #: carried a credential. Those are escalated whatever the verdict says.
     #: v2 (D44) adds the credential types admission redacts since MEM-STATE-01
     #: M-D: GitHub classic and fine-grained tokens, AWS access key ids, Slack
-    #: tokens and JWT-shaped tokens.
+    #: tokens and JWT-shaped tokens, and URLs carrying a user and password.
     blocker_pii_types: tuple[str, ...] = (
         "openai_key",
         "bearer",
+        "credentialed_url",
         "github_token",
         "github_pat",
         "aws_access_key",
