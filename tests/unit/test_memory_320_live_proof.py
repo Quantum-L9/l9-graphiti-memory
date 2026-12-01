@@ -39,12 +39,13 @@ NONCES = {
     key: f"l9q{index:016x}"
     for index, key in enumerate(("s1-claude-code", "s1-cursor", "s2", "s4", "s5"), start=1)
 }
+RELEASE = "3.3.0"
 LATER = (STARTED + timedelta(minutes=5)).isoformat()
 
 
 @pytest.fixture
 def plan() -> dict[str, Any]:
-    return tool.build_plan(RUN_ID, nonces=NONCES, started_at=STARTED)
+    return tool.build_plan(RUN_ID, nonces=NONCES, started_at=STARTED, release=RELEASE)
 
 
 def _put(root: Path, relative: str, data: dict[str, Any]) -> None:
@@ -109,7 +110,7 @@ def _read(root: Path, relative: str, reader: str, tool_name: str, arguments, res
 
 
 def _evidence(plan: dict[str, Any], root: Path) -> Path:
-    _put(root, "healthz.json", {"status": "complete", "package_version": "3.2.0"})
+    _put(root, "healthz.json", {"status": "complete", "package_version": RELEASE})
     for author, spec in plan["s1_author_read"].items():
         record_id = _write(root, spec["evidence"]["write"], author, spec["write"])
         _read(
@@ -222,11 +223,19 @@ def test_plan_covers_the_five_criteria(plan: dict[str, Any]) -> None:
 
 def test_plan_refuses_bad_input_and_never_overwrites(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
-        tool.build_plan("no spaces allowed")
+        tool.build_plan("no spaces allowed", release=RELEASE)
     with pytest.raises(ValueError):
-        tool.build_plan(RUN_ID, nonces={key: "l9q" + "0" * 16 for key in NONCES})
-    assert tool.main(["plan", "--out-dir", str(tmp_path), "--run-id", RUN_ID]) == 0
-    assert tool.main(["plan", "--out-dir", str(tmp_path), "--run-id", RUN_ID]) == 2
+        tool.build_plan(RUN_ID, release="latest")
+    with pytest.raises(ValueError):
+        tool.build_plan(RUN_ID, nonces={key: "l9q" + "0" * 16 for key in NONCES}, release=RELEASE)
+    assert (
+        tool.main(["plan", "--out-dir", str(tmp_path), "--run-id", RUN_ID, "--release", RELEASE])
+        == 0
+    )
+    assert (
+        tool.main(["plan", "--out-dir", str(tmp_path), "--run-id", RUN_ID, "--release", RELEASE])
+        == 2
+    )
 
 
 # ------------------------------------------------------------------------ validate
@@ -334,3 +343,12 @@ def test_plan_built_for_other_field_names_is_refused(plan: dict[str, Any], tmp_p
     stale["pending_names"]["receipt_reader"] = "reader"
     checks = tool.validate(stale, _evidence(plan, tmp_path))
     assert len(checks) == 1 and not checks[0].passed
+
+
+def test_healthz_must_be_the_deployed_final_release(plan: dict[str, Any], tmp_path: Path) -> None:
+    evidence = _evidence(plan, tmp_path)
+    _edit(evidence / "healthz.json", lambda d: d.update(package_version="3.2.0"))
+    assert _failed(tool.validate(plan, evidence)) == ["healthz"]
+    unversioned = copy.deepcopy(plan)
+    unversioned.pop("expected_package_version")
+    assert not tool.validate(unversioned, evidence)[0].passed

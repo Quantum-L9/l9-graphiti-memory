@@ -12,8 +12,14 @@ updated: 2026-12-01
 # 3.2.0 live proof kit
 
 This kit is the live proof of the 3.2.0 exit criteria in
-[`EXECUTABLE_SPEC.md` §8](../MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md). The operator runs it after
-3.2.0 is deployed to C1; nothing in it runs before then.
+[`EXECUTABLE_SPEC.md` §8](../MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md).
+
+**When it runs (D29).** The operator runs it **once**, against **the deployed final release**, after the single C1
+deploy of that release. This is the same occasion as the five-actor proof (`PROOF_KIT.md`), not one run per release.
+The criteria were introduced in 3.2.0, and the final release must still meet them. Nothing in this kit runs
+before that deploy.
+
+Until then, every check is validatable offline: CI runs the helper's unit tests against fixture evidence.
 
 Client login and the evidence envelope conventions are the same as the five-actor kit (`PROOF_KIT.md`, #209); this
 kit adds only the 3.2.0 scenarios. The offline helper is
@@ -37,11 +43,17 @@ Criteria 2, 4 and 5 are written by `claude-code`. Its agent registry grants writ
 
 ```bash
 RUN=proof320-$(date -u +%Y%m%dT%H%M%SZ)
-python tools/assurance/memory_320_live_proof.py plan --out-dir "$RUN" --run-id "${RUN#proof320-}"
+RELEASE=<version of the deployed final release>
+python tools/assurance/memory_320_live_proof.py plan --out-dir "$RUN" --run-id "${RUN#proof320-}" --release "$RELEASE"
 curl -sS https://memory.quantumaipartners.com/healthz > "$RUN/healthz.json"
 ```
 
-`plan.json` holds `recorded_after`, the time the plan was made. Make every write after generating the plan.
+`plan.json` holds:
+
+- `recorded_after`, the time the plan was made;
+- `expected_package_version`, the `--release` given, which `/healthz` must report.
+
+Make every write after generating the plan.
 
 **Writing.** For each scenario, call `memory.write_agent` with the planned `write` arguments from `plan.json`. On a
 host with a Cursor-Governance checkout, the arguments can be built with `python -m ops.memory.agent_write build ...
@@ -65,7 +77,7 @@ The file names are in `plan.json`.
 python tools/assurance/memory_320_live_proof.py validate --plan "$RUN/plan.json" --evidence "$RUN"
 ```
 
-There are nine checks: plan, healthz (`package_version` `3.2.0`, `status` `complete`), two author reads, two
+There are nine checks: plan, healthz (`package_version` equal to the planned release, `status` `complete`), two author reads, two
 reader checks, campaign fact, trust clamp and surface claim. Exit 0 only when all pass.
 
 ## Names pending on unmerged slices

@@ -9,10 +9,12 @@
 #   version: 3.2.0
 #   updated: 2026-12-01
 
-"""Offline kit for the 3.2.0 live criteria (MEM-STATE-01 EXECUTABLE_SPEC section 8).
+"""Offline kit for the 3.2.0 exit criteria (MEM-STATE-01 EXECUTABLE_SPEC section 8).
 
-The operator runs five scenarios on the hosted door after 3.2.0 is deployed;
-this tool covers the part that needs no network:
+The operator runs five scenarios ONCE, on the hosted door, after the single C1
+deploy of the final release (decision D29); the criteria were introduced in
+3.2.0 and every later release must still meet them. This tool covers the part
+that needs no network, and every check is validatable offline in CI:
 
 1. cross-host author read: a ``claude-code`` write is found from ``cursor`` by
    ``author`` + ``recorded_after``, and the reverse;
@@ -50,7 +52,9 @@ PLAN_SCHEMA = "l9.memory.320-live-proof-plan/v1"
 WRITE_SCHEMA = "l9.memory.320-live-proof-write/v1"
 READ_SCHEMA = "l9.memory.320-live-proof-read/v1"
 
-EXPECTED_PACKAGE_VERSION = "3.2.0"
+#: The release the proof runs against is the deployed final release, named at
+#: ``plan`` time (``--release``) and checked against the public ``/healthz``.
+_RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 PRIMARY_NAMESPACE = "l9-graphiti-memory"
 SECOND_NAMESPACE = "cursor-governance"
 WRITE_TOOL = "memory.write_agent"
@@ -91,19 +95,22 @@ def new_nonce() -> str:
 
 
 def _content(run_id: str, label: str, nonce: str) -> str:
-    return f"3.2.0 live proof run {run_id}: {label} nonce {nonce}."
+    return f"Live proof run {run_id}: {label} nonce {nonce}."
 
 
 def build_plan(
     run_id: str,
     *,
     nonces: dict[str, str] | None = None,
+    release: str,
     started_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Every argument the operator passes, and where each result is filed."""
 
     if not _RUN_ID.match(run_id):
         raise ValueError("run id must be 4-40 characters of [A-Za-z0-9-]")
+    if not _RELEASE.match(release):
+        raise ValueError("release must be the deployed final release version, e.g. 3.3.0")
     keys = ("s1-claude-code", "s1-cursor", "s2", "s4", "s5")
     nonces = nonces or {key: new_nonce() for key in keys}
     if set(nonces) != set(keys) or len(set(nonces.values())) != len(keys):
@@ -159,7 +166,7 @@ def build_plan(
         "schema": PLAN_SCHEMA,
         "run_id": run_id,
         "recorded_after": recorded_after,
-        "expected_package_version": EXPECTED_PACKAGE_VERSION,
+        "expected_package_version": release,
         "pending_names": {
             "selector_author": SELECTOR_AUTHOR,
             "selector_recorded_after": SELECTOR_RECORDED_AFTER,
@@ -517,6 +524,8 @@ def _plan_reasons(plan: dict[str, Any]) -> list[str]:
         return ["plan scenario 1 does not cover both hosts"]
     if any(spec.get("reader") == author for author, spec in plan["s1_author_read"].items()):
         return ["plan scenario 1 has a host reading its own write"]
+    if not _RELEASE.match(str(plan.get("expected_package_version", ""))):
+        return ["plan names no release version"]
     if _parse_time(plan.get("recorded_after")) is None:
         return ["plan recorded_after is not a timestamp"]
     if plan.get("pending_names") != {
@@ -536,7 +545,7 @@ def validate(
     problems = _plan_reasons(plan)
     if problems:
         return [Check("plan", False, problems)]
-    expected = expected_version or plan.get("expected_package_version", EXPECTED_PACKAGE_VERSION)
+    expected = expected_version or plan["expected_package_version"]
     checks = [Check("plan", True, []), _check_health(evidence, plan, expected)]
     for author in AUTHORS:
         checks.extend(_check_author_read(evidence, plan, author))
@@ -554,6 +563,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan", help="write <out-dir>/plan.json")
     p.add_argument("--out-dir", required=True, type=Path)
+    p.add_argument(
+        "--release", required=True, help="version of the deployed final release (e.g. 3.3.0)"
+    )
     p.add_argument("--run-id", default=datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
     v = sub.add_parser("validate", help="check collected evidence against the plan")
     v.add_argument("--plan", required=True, type=Path)
@@ -564,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "plan":
         try:
-            plan = build_plan(args.run_id)
+            plan = build_plan(args.run_id, release=args.release)
         except ValueError as exc:
             sys.stderr.write(f"FAIL: {exc}\n")
             return 2
@@ -603,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for check in checks:
             sys.stdout.write(check.line() + "\n")
-        sys.stdout.write(("PASS" if passed else "FAIL") + " 3.2.0 live proof\n")
+        sys.stdout.write(("PASS" if passed else "FAIL") + " live proof (3.2.0 criteria)\n")
     return 0 if passed else 1
 
 
