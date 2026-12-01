@@ -33,6 +33,7 @@ from l9_graphite_memory.errors import (
     ConfigurationError,
 )
 from l9_graphite_memory.mcp_tools import (
+    HOOK_SURFACE_RELAYED_WARNING,
     OAUTH_SUBJECT_CONSENT_EVIDENCE,
     MCPToolApplication,
     oauth_hosted_coordinates,
@@ -390,7 +391,7 @@ def test_the_oauth_surface_is_stamped_from_the_binding(issuer, service) -> None:
     [
         f"surface:{SURFACE_REF}",
         "surface:l9.surface-registry/global@1#cursor-ide",
-        "hook-surface:claude-code",
+        "relayed-hook-surface:claude-code",
         "actor:l9.actor-registry/global@1#cursor",
         "  Surface:forged",
     ],
@@ -400,3 +401,20 @@ def test_an_oauth_caller_cannot_supply_a_server_reserved_tag(issuer, service, ta
     with pytest.raises(AuthorizationError, match="the server stamps it"):
         _write(service, principal, tags=[tag])
     assert service.store.list_records(principal.tenant_id, NAMESPACE) == []
+
+
+def test_the_governance_relay_tag_shape_is_relayed_on_the_oauth_door(issuer, service) -> None:
+    """Cursor-Governance's relay: memory.write_agent through the account connector (D23)."""
+
+    receipt = _write(
+        service,
+        _principal(issuer),
+        tags=["decision", "carrier:hosted", "hook-surface:claude-code-web"],
+    )
+    assert receipt.status is WriteStatus.ADMITTED
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert "relayed-hook-surface:claude-code-web" in record.tags
+    assert f"surface:{SURFACE_REF}" in record.tags
+    assert not any(tag.startswith("hook-surface:") for tag in record.tags)
+    assert any(warning.startswith(HOOK_SURFACE_RELAYED_WARNING) for warning in receipt.warnings)

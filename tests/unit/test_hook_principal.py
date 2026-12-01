@@ -338,7 +338,12 @@ def test_a_hook_close_carries_the_hook_cap(service, principal) -> None:
 
 
 @pytest.mark.parametrize(
-    "tag", ["surface:l9.surface-registry/global@1#claude-code-web", "actor:claude-code"]
+    "tag",
+    [
+        "surface:l9.surface-registry/global@1#claude-code-web",
+        "actor:claude-code",
+        "relayed-hook-surface:claude-code",
+    ],
 )
 def test_a_hook_cannot_supply_a_surface_or_actor_tag(service, principal, tag) -> None:
     with pytest.raises(AuthorizationError, match="the server stamps it"):
@@ -350,3 +355,8 @@ def test_a_hook_stamp_is_not_an_oauth_surface_stamp(service, principal) -> None:
     record = service.store.get_record(receipt.record_id)
     assert record is not None
     assert not any(tag.startswith("surface:") for tag in record.tags)
+
+
+def test_a_hook_cannot_supply_another_surface_hook_tag(service, principal) -> None:
+    with pytest.raises(AuthorizationError, match="hook-surface"):
+        _write(service, principal, tags=["hook-surface:claude-code-web"])

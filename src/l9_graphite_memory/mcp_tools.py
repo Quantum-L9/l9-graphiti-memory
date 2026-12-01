@@ -693,24 +693,38 @@ def _hook_provenance_evidence(principal: MemoryPrincipal) -> EvidenceRef | None:
 #: surface and the actor are server-derived coordinates, so a caller on any
 #: door that names one in a tag is refused, never silently stripped.
 SURFACE_TAG_PREFIX = "surface:"
+#: A caller ``hook-surface:<s>`` tag from a non-hook door is rewritten to this
+#: prefix (decision D23): the Cursor-Governance relay stamps its carrier tag
+#: client-side, and the rewrite keeps it from impersonating a server stamp.
+RELAYED_HOOK_SURFACE_PREFIX = "relayed-hook-surface:"
 SERVER_RESERVED_TAG_PREFIXES: tuple[str, ...] = (
     SURFACE_TAG_PREFIX,
-    HOOK_SURFACE_PROVENANCE_PREFIX,
     "actor:",
+    RELAYED_HOOK_SURFACE_PREFIX,
 )
+#: Receipt warning prefix for a caller ``hook-surface:`` tag that was rewritten.
+HOOK_SURFACE_RELAYED_WARNING = "hook_surface_tag_relayed"
 
 
-def _write_tags(principal: MemoryPrincipal, args: dict[str, Any]) -> tuple[str, ...]:
-    """Caller tags, plus the server-stamped surface tag for this door.
+def _write_tags(
+    principal: MemoryPrincipal, args: dict[str, Any]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Caller tags plus the server-stamped surface tag, and receipt warnings.
 
-    A hook principal's records carry ``hook-surface:<surface>`` from its
-    envelope; an OAuth principal's carry ``surface:<surface_ref>`` from the
-    operator binding when one was bound. A caller tag that starts with a
-    server-reserved prefix is refused on every door.
+    The server stamps ``hook-surface:<surface>`` from a hook envelope and
+    ``surface:<surface_ref>`` from an OAuth actor binding when one was bound.
+    A caller ``surface:``, ``actor:`` or ``relayed-hook-surface:`` tag is
+    refused on every door. A caller ``hook-surface:`` tag is accepted from a
+    hook only when it equals the envelope stamp (and is then that stamp); from
+    any other door it is rewritten to ``relayed-hook-surface:<s>`` with a
+    warning, so it can never equal a server stamp (decision D23).
     """
 
-    tags = tuple(str(value) for value in args.get("tags", []))
-    for tag in tags:
+    envelope = principal.hook_envelope if principal.principal_type == HOOK_PRINCIPAL_TYPE else None
+    tags: list[str] = []
+    warnings: list[str] = []
+    for value in args.get("tags", []):
+        tag = str(value)
         folded = tag.strip().lower()
         reserved = next(
             (prefix for prefix in SERVER_RESERVED_TAG_PREFIXES if folded.startswith(prefix)),
@@ -720,12 +734,36 @@ def _write_tags(principal: MemoryPrincipal, args: dict[str, Any]) -> tuple[str, 
             raise AuthorizationError(
                 f"tags cannot set {reserved}* provenance; the server stamps it"
             )
-    envelope = principal.hook_envelope
-    if principal.principal_type == HOOK_PRINCIPAL_TYPE and envelope is not None:
-        tags = (*tags, envelope.provenance)
+        if not folded.startswith(HOOK_SURFACE_PROVENANCE_PREFIX):
+            tags.append(tag)
+            continue
+        if envelope is not None:
+            if tag.strip() != envelope.provenance:
+                raise AuthorizationError(
+                    f"tags cannot set {HOOK_SURFACE_PROVENANCE_PREFIX}* provenance other than "
+                    "this hook's own; the server stamps it"
+                )
+            continue  # a duplicate of the server stamp added below
+        surface = tag.strip()[len(HOOK_SURFACE_PROVENANCE_PREFIX) :]
+        relayed = f"{RELAYED_HOOK_SURFACE_PREFIX}{surface}"
+        tags.append(relayed)
+        warnings.append(
+            f"{HOOK_SURFACE_RELAYED_WARNING}: caller tag {tag.strip()!r} stored as "
+            f"{relayed!r}; only a hook principal's server stamp is hook-surface (ADR-044)"
+        )
+    if envelope is not None:
+        tags.append(envelope.provenance)
     elif principal.auth_method == OAUTH_AUTH_METHOD and principal.surface_ref:
-        tags = (*tags, f"{SURFACE_TAG_PREFIX}{principal.surface_ref}")
-    return tags
+        tags.append(f"{SURFACE_TAG_PREFIX}{principal.surface_ref}")
+    return tuple(dict.fromkeys(tags)), tuple(warnings)
+
+
+def _with_tag_warnings(receipt: Any, warnings: tuple[str, ...]) -> Any:
+    """Append tag-normalization warnings to a write receipt."""
+
+    if not warnings:
+        return receipt
+    return receipt.model_copy(update={"warnings": (*receipt.warnings, *warnings)})
 
 
 def _dt(value: Any) -> datetime | None:
@@ -970,9 +1008,8 @@ class MCPToolApplication:
             raise RuntimeError(f"internal error in {canonical}") from exc
 
     def _ingest(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
-        return self.service.write(
-            principal, self._write_request(principal, args, tool="memory.ingest")
-        )
+        request, warnings = self._write_request_and_warnings(principal, args, tool="memory.ingest")
+        return _with_tag_warnings(self.service.write(principal, request), warnings)
 
     def _write_agent(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
         # The vocabulary and the agent-lane allowlist both live in
@@ -982,9 +1019,10 @@ class MCPToolApplication:
         # against one lane silently missed everything the other wrote.
         resolved = agent_writable_class(str(args.get("memory_class", "observation")))
         patched_args = {**args, "memory_class": resolved.value}
-        return self.service.write(
-            principal, self._write_request(principal, patched_args, tool=WRITE_AGENT_TOOL)
+        request, warnings = self._write_request_and_warnings(
+            principal, patched_args, tool=WRITE_AGENT_TOOL
         )
+        return _with_tag_warnings(self.service.write(principal, request), warnings)
 
     def _write_request(
         self,
@@ -993,6 +1031,18 @@ class MCPToolApplication:
         *,
         tool: str,
     ) -> MemoryWriteRequest:
+        return self._write_request_and_warnings(principal, args, tool=tool)[0]
+
+    def _write_request_and_warnings(
+        self,
+        principal: MemoryPrincipal,
+        args: dict[str, Any],
+        *,
+        tool: str,
+    ) -> tuple[MemoryWriteRequest, tuple[str, ...]]:
+        """The typed write request and the tag warnings for its receipt."""
+
+        tags, tag_warnings = _write_tags(principal, args)
         subject = args.get("subject")
         predicate = args.get("predicate")
         object_value = args.get("object")
@@ -1013,7 +1063,7 @@ class MCPToolApplication:
             memory_class=memory_class,
             principal=principal,
         )
-        return MemoryWriteRequest(
+        request = MemoryWriteRequest(
             namespace=str(args["namespace"]),
             memory_class=memory_class,
             content=str(args["content"]),
@@ -1036,7 +1086,7 @@ class MCPToolApplication:
             confidence=Confidence(score=float(args.get("confidence", 1.0)), evidence_count=1),
             valid_from=_dt(args.get("valid_from")) or datetime.now(timezone.utc),
             valid_to=_dt(args.get("valid_to")),
-            tags=_write_tags(principal, args),
+            tags=tags,
             idempotency_key=str(args.get("idempotency_key"))
             if args.get("idempotency_key")
             else None,
@@ -1046,13 +1096,16 @@ class MCPToolApplication:
             metadata=_declaration_metadata(args),
             dry_run=bool(args.get("dry_run", False)),
         )
+        return request, tag_warnings
 
     def _write_governed(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
-        return self.service.write_governed(
-            principal,
-            self._write_request(principal, args, tool="memory.write_governed"),
-            task_signature=str(args["task_signature"]),
+        request, warnings = self._write_request_and_warnings(
+            principal, args, tool="memory.write_governed"
         )
+        receipt = self.service.write_governed(
+            principal, request, task_signature=str(args["task_signature"])
+        )
+        return _with_tag_warnings(receipt, warnings)
 
     def _search(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
         request = MemorySearchRequest(

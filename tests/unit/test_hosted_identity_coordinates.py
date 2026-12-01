@@ -214,11 +214,11 @@ def test_an_unbound_surface_stays_unknown_and_is_not_stamped() -> None:
     [
         "surface:l9.surface-registry/global@1#cursor-ide",
         f"surface:{_BOUND_SURFACE}",
-        "hook-surface:claude-code",
+        "relayed-hook-surface:claude-code",
         "actor:l9.actor-registry/global@1#cursor",
     ],
 )
-def test_a_forged_surface_or_hook_surface_tag_is_refused(tag: str) -> None:
+def test_a_forged_surface_actor_or_relayed_tag_is_refused(tag: str) -> None:
     service = _service()
     principal = _bound_oauth_principal()
     with pytest.raises(AuthorizationError, match="the server stamps it"):
@@ -226,3 +226,16 @@ def test_a_forged_surface_or_hook_surface_tag_is_refused(tag: str) -> None:
             principal, "memory.write_agent", {"namespace": "repo", "content": "x", "tags": [tag]}
         )
     assert service.store.list_records(principal.tenant_id, "repo") == []
+
+
+def test_a_caller_hook_surface_tag_can_never_equal_a_server_stamp() -> None:
+    service = _service()
+    receipt = MCPToolApplication(service).call(
+        _bound_oauth_principal(),
+        "memory.write_agent",
+        {"namespace": "repo", "content": "x", "tags": ["hook-surface:claude-code"]},
+    )
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    assert "hook-surface:claude-code" not in record.tags
+    assert "relayed-hook-surface:claude-code" in record.tags

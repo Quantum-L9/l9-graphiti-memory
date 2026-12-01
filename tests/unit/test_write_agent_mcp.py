@@ -24,7 +24,12 @@ from l9_graphite_memory.authz.signed_assertion import (
 from l9_graphite_memory.config import MemorySettings
 from l9_graphite_memory.contracts import MemoryClass, MemoryPrincipal
 from l9_graphite_memory.errors import AuthenticationError, AuthorizationError
-from l9_graphite_memory.mcp_tools import ALIASES, MCPToolApplication, tool_definitions
+from l9_graphite_memory.mcp_tools import (
+    ALIASES,
+    HOOK_SURFACE_RELAYED_WARNING,
+    MCPToolApplication,
+    tool_definitions,
+)
 from l9_graphite_memory.server import _stdio_principal
 from l9_graphite_memory.services.memory_service import (
     AGENT_TRUST_CAP,
@@ -472,7 +477,13 @@ def test_every_door_has_a_cap_and_an_unknown_door_fails_closed(auth_method, cap)
 
 
 @pytest.mark.parametrize(
-    "tag", ["surface:cursor-ide", "hook-surface:cursor", "actor:cursor", "ACTOR:cursor"]
+    "tag",
+    [
+        "surface:cursor-ide",
+        "actor:cursor",
+        "ACTOR:cursor",
+        "relayed-hook-surface:cursor",
+    ],
 )
 def test_a_signed_agent_cannot_supply_a_server_reserved_tag(
     monkeypatch, memory_service, tag
@@ -493,3 +504,38 @@ def test_the_operator_door_cannot_supply_a_server_reserved_tag(memory_service, p
             "memory.ingest",
             {"namespace": "repo-a", "content": "forged", "tags": ["surface:x"]},
         )
+
+
+# ---------------------------------------------------------------------------
+# A caller hook-surface: tag from a non-hook door is relayed (decision D23)
+# ---------------------------------------------------------------------------
+
+_GOVERNANCE_RELAY_TAGS = ["decision", "carrier:hosted", "hook-surface:claude-code-web"]
+
+
+def _relayed_write(service, principal, tool: str = "memory.write_agent"):
+    receipt = MCPToolApplication(service).call(
+        principal,
+        tool,
+        {"namespace": "repo-a", "content": "relayed hook record", "tags": _GOVERNANCE_RELAY_TAGS},
+    )
+    record = service.store.get_record(receipt.record_id)
+    assert record is not None
+    return receipt, record
+
+
+def _assert_relayed(receipt, record) -> None:
+    assert "relayed-hook-surface:claude-code-web" in record.tags
+    assert not any(tag.startswith("hook-surface:") for tag in record.tags)
+    assert {"decision", "carrier:hosted"} <= set(record.tags)
+    assert any(warning.startswith(HOOK_SURFACE_RELAYED_WARNING) for warning in receipt.warnings)
+
+
+def test_a_signed_agent_hook_surface_tag_is_relayed_with_a_warning(
+    monkeypatch, memory_service
+) -> None:
+    _assert_relayed(*_relayed_write(memory_service, _signed_agent_principal(monkeypatch)))
+
+
+def test_an_operator_hook_surface_tag_is_relayed_with_a_warning(memory_service, principal) -> None:
+    _assert_relayed(*_relayed_write(memory_service, principal, tool="memory.ingest"))
