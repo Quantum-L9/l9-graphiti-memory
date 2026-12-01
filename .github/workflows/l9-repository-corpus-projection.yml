@@ -20,8 +20,9 @@
 # (default main), regenerates the corpus, its receipt and both generated
 # group_registry.yaml mirrors (ADR-107: the mirror header records the corpus
 # source_revision), and opens a refresh pull request when any of them
-# materially differs. The pull request is opened with a governance GitHub App
-# installation token, because GITHUB_TOKEN may not create pull requests here.
+# materially differs. The branch push and the pull request use the
+# organization secret GH_TOKEN, because GITHUB_TOKEN may not create pull
+# requests here.
 # It never merges. User-controlled refs reach
 # the shell only through `env:` so they are data, not script source.
 name: L9 Repository Corpus Projection
@@ -159,10 +160,10 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
-    # GITHUB_TOKEN only pushes the update branch; the governance App token
-    # opens the pull request.
+    # GITHUB_TOKEN only reads. The organization secret GH_TOKEN is used by the
+    # single step that pushes the update branch and opens the pull request.
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout memory repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,49 +252,41 @@ jobs:
             src/l9_graphite_memory/resources/group_registry.yaml \
             config/group_registry.yaml
           git commit -m "chore(memory): project canonical L9 repository corpus"
-          git push --force-with-lease origin "$branch"
           printf 'branch=%s\n' "$branch" >> "$GITHUB_OUTPUT"
           printf 'authority_sha=%s\n' "$authority_sha" >> "$GITHUB_OUTPUT"
       # GITHUB_TOKEN may not open pull requests here, and the repository and
       # organization settings that would allow it are locked by enterprise
-      # policy. The projection pull request is opened as the organization's
-      # governance GitHub App (its l9-governance-seeder installation). The
-      # installation token is minted for this repository only, carries only
-      # contents and pull-requests write, and is revoked when the job ends.
-      # Variable GOVERNANCE_APP_ID and secret GOVERNANCE_APP_PRIVATE_KEY must
-      # be available to this repository. Inputs, outputs and revocation:
-      # https://github.com/actions/create-github-app-token/blob/64ab729a6294000f5aa4a4bc0b73d1f32bc45510/README.md
-      # App and credential names: Quantum-L9/.github docs/DISTRIBUTION.md
-      # ("Credentials").
-      - name: Require the governance App credentials
+      # policy. The update branch is pushed and the pull request opened with
+      # the organization secret GH_TOKEN, which this repository already
+      # consumes (release-container.yml passes it as the deployment broker
+      # token). It reaches this one step only. A pull request opened by that
+      # token, unlike one opened by GITHUB_TOKEN, starts CI on the projection
+      # branch.
+      - name: Require the GH_TOKEN organization secret
         if: steps.diff.outputs.changed == 'true'
         shell: bash
         env:
-          APP_ID: ${{ vars.GOVERNANCE_APP_ID }}
-          APP_KEY_PRESENT: ${{ secrets.GOVERNANCE_APP_PRIVATE_KEY != '' }}
+          TOKEN_PRESENT: ${{ secrets.GH_TOKEN != '' }}
         run: |
-          if [[ -z "$APP_ID" || "$APP_KEY_PRESENT" != "true" ]]; then
-            echo "::error::variable GOVERNANCE_APP_ID and secret GOVERNANCE_APP_PRIVATE_KEY must be available to this repository; GITHUB_TOKEN may not open the projection pull request" >&2
+          if [[ "$TOKEN_PRESENT" != "true" ]]; then
+            echo "::error::organization secret GH_TOKEN must be available to this repository; GITHUB_TOKEN may not open the projection pull request" >&2
             exit 1
           fi
-      - name: Mint governance App installation token
-        if: steps.diff.outputs.changed == 'true'
-        id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          app-id: ${{ vars.GOVERNANCE_APP_ID }}
-          private-key: ${{ secrets.GOVERNANCE_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
       - name: Open projection pull request
         if: steps.diff.outputs.changed == 'true'
         working-directory: memory
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
           BRANCH: ${{ steps.branch.outputs.branch }}
           AUTHORITY_SHA: ${{ steps.branch.outputs.authority_sha }}
         shell: bash
         run: |
+          # The checkout persisted the read-only GITHUB_TOKEN; push with GH_TOKEN.
+          git config --local --unset-all http.https://github.com/.extraheader || true
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            push --force-with-lease origin "$BRANCH"
           existing="$(
             gh pr list \
               --head "$BRANCH" \
