@@ -1,0 +1,48 @@
+"""L2-EXT-001 regression cases (expected to FAIL at 16491ab; pass after a correct fix).
+
+Place under tests/unit/ (pure cases) — the persistence case uses the repo's
+existing `memory_service` and `principal` fixtures from tests/conftest.py.
+"""
+from __future__ import annotations
+
+import pytest
+
+from l9_graphite_memory.extraction import DeterministicAtomicExtractor, SourceDistiller
+
+CASES = [
+    ("same_line", "Service uses PostgreSQL. Workers require receipts.",
+     [("Service uses PostgreSQL.", 1, 1), ("Workers require receipts.", 1, 1)]),
+    ("blank_line", "Service uses PostgreSQL.\n\nWorkers require receipts.",
+     [("Service uses PostgreSQL.", 1, 1), ("Workers require receipts.", 3, 3)]),
+    ("leading_blank", "\n\nService uses PostgreSQL.", [("Service uses PostgreSQL.", 3, 3)]),
+    ("crlf", "Service uses PostgreSQL.\r\n\r\nWorkers require receipts.",
+     [("Service uses PostgreSQL.", 1, 1), ("Workers require receipts.", 3, 3)]),
+]
+
+
+@pytest.mark.parametrize(("name", "text", "expected"), CASES, ids=[c[0] for c in CASES])
+def test_deterministic_ranges_select_physical_lines(name, text, expected) -> None:
+    result = DeterministicAtomicExtractor().extract(text, source_id=f"{name}.md")
+    got = [(c.content, c.source_range.start_line, c.source_range.end_line) for c in result.candidates]
+    assert got == expected
+
+
+def test_every_deterministic_range_is_grounded_and_in_bounds() -> None:
+    """Deterministic output must satisfy the same ADR-048 rule the provider path enforces."""
+    text = "# Memory\n\nThe ledger is canonical. Projections are advisory.\n\n- Workers require receipts."
+    lines = text.splitlines()
+    for c in DeterministicAtomicExtractor().extract(text, source_id="doc.md").candidates:
+        s, e = c.source_range.start_line, c.source_range.end_line
+        assert e <= len(lines)
+        assert c.content in "\n".join(lines[s - 1 : e])
+
+
+def test_persisted_evidence_carries_physical_range(memory_service, principal) -> None:
+    receipt = SourceDistiller(memory_service).distill_text(
+        principal, "Service uses PostgreSQL. Workers require receipts.",
+        source_id="same-line.md", namespace="repo-a",
+    )
+    assert receipt.written_count == 2
+    records = memory_service.store.list_records("tenant-a", "repo-a")
+    ranges = {r.content: (r.provenance.source_range.start_line, r.evidence[0].source_range.end_line) for r in records}
+    assert ranges["Workers require receipts."] == (1, 1)

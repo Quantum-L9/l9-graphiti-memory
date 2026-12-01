@@ -1,0 +1,20 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+assessment: INSUFFICIENT_EVIDENCE
+canonical_event:
+- memory.record.project
+- memory.record.retire
+- memory.record.erase
+outbox_contract: Service passes events into canonical commit_write / commit_lifecycle;
+  actual PostgreSQL transactions not read
+delivery_semantics: Visible leased claims, lease-bound settlement, retries and DEAD
+  state; runtime unknown
+graph_identity_mapping: Canonical memory:<record_id> name; provider-issued UUID or
+  episode-name locator
+retry_behavior: Worker exponential delay capped in exponent at 10; adapter writes
+  may duplicate provider episodes
+replay_behavior: No replay/idempotency runtime witness obtained
+consistency_guarantees: Visible checks before and after project; actual interleavings
+  unverified
+failure_evidence: NO_RUNTIME_EVIDENCE
+correctness_assessment: Do not certify exactly-once projection or provider idempotency
+  from this audit

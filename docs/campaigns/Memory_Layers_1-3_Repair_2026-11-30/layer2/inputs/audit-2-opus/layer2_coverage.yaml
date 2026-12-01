@@ -1,0 +1,7 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+fully_read: [retrieval/planner.py, retrieval/ranking.py, retrieval/query_classifier.py, retrieval/budget.py, extraction/atomic.py, extraction/distiller.py, maintenance/planner.py, maintenance/service.py, graph/evidence.py, adapters/neo4j_graph_templates.py, adapters/factory.py, runtime.py, contracts/requests.py, AGENTS.md, ARCHITECTURE.md]
+partially_read (truncated by connector): [services/outbox_worker.py, adapters/graphiti_projection.py, graph/service.py, adapters/neo4j_graph_intelligence.py]
+symbol_searched_only: [services/memory_service.py, adapters/postgres_store.py claim_outbox, mcp_tools.py _distill]
+not_inspected: [projections/runtime.py, graph/contracts.py, graph/algorithm_policy.py, adapters/neo4j_gds_templates.py, ingestion/*, curation/*, sqlite_store.py, tests/*, docs/adr/* (beyond search hits)]
+runtime_tests: NOT_EXECUTED (no Postgres/Neo4j/Graphiti here); 2 pure-logic reproductions executed (L2-003, L2-004/L2-005 arithmetic)
+limitations: line ranges UNKNOWN; test assertions not reviewed

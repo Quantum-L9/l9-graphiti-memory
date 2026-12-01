@@ -1,0 +1,4 @@
+      6 FAILED tests/unit/test_active_memory_runtime.py
+      1 FAILED tests/unit/test_graph_intelligence_factory.py
+      3 FAILED tests/unit/test_graph_public_surfaces.py
+      4 FAILED tests/unit/test_secret_disclosure.py

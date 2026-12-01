@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+expected=16491abad7e52f7d84f5a97c56101c314750d7cc
+actual=$(git rev-parse HEAD)
+if [[ "$actual" != "$expected" ]]; then
+  printf 'Refusing: expected %s, got %s\n' "$expected" "$actual" >&2
+  exit 2
+fi
+bundle=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+uv run --frozen --extra dev --extra server pytest -q "$bundle/test_layer2_audit_regressions.py"

@@ -1,0 +1,24 @@
+{
+  "revision": "16491abad7e52f7d84f5a97c56101c314750d7cc",
+  "files_sha256": {
+    "layer2_findings.yaml": "5f91c3ce5e13b924cbb81219f3b5db170d20fc51f062e6f1fd988c0f1f68d01e",
+    "layer2_dependency_graph.yaml": "ecac9b2a0ea3fbc1b4a5808295c9b44df606edc0504bec36a37dff619699e4a5",
+    "layer2_coverage.yaml": "41c5d994ad10874980306272193a4cc678362499bd7b728f2c676620a4a91347",
+    "layer2_integration_map.yaml": "1f3f816f23acfda4176270c8664ae469ffd0bd390f2907a121ac744b59f51454",
+    "graph_projection_integrity.yaml": "508502e343c433177421776f7e49e690a42940cc744cf209c67c1fc12df89b95",
+    "graph_intelligence_grounding.yaml": "28b627638755613e34c70057f783284fe655509f4f2598c14f85c31855a694a0",
+    "extraction_integrity.yaml": "831d166ffbd2855d2a376ded53dc4dde3d1c83192c5841211c06efd06f2e8cce",
+    "maintenance_integrity.yaml": "82a7b9f4b1ea1ca787fc0cda45a2e840f70c0bd9197beb084330b6d926322add",
+    "layer2_failure_isolation.yaml": "01feb0ea09811ecd79f086cf1375ec3b04e76d0073550d7e6dcbe6f11e95bd31",
+    "layer2_remediation.yaml": "63dc1b942cae28d79692fc569c8a5867b255145ce96140e64a09eadf207eeb7b",
+    "report.md": "9cb0d90cff81670b99873a8abc5539b4e6b5fb39f1de19c5493e0e324f0dbe91",
+    "README.md": "ba0833745691bc7b09e8b587eb3cd01b287d539550cba2a72b2cf4fcb9980e10",
+    "test_layer2_audit_regressions.py": "641d7424c3002c89b76f3c661a561f40b2d27a87ddee9fad445721aa86b3e04c",
+    "run_regressions.sh": "efd5d44974e9d4145c874993926e3c27d8c64ed8691b81c9b4a65e11dde0421f"
+  },
+  "validation": {
+    "python_test_syntax": "PASS",
+    "product_tests": "NOT_EXECUTED",
+    "backend_tests": "NOT_EXECUTED"
+  }
+}

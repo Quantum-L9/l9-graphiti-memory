@@ -1,0 +1,375 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+repository: Quantum-L9/l9-graphiti-memory
+findings:
+- finding_id: L1-F01
+  severity: P2_MEDIUM
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/adapters/postgres_store.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: _SEARCH_RECORDS_PREDICATES / _SEARCH_RECORDS_ORDER / search_records
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: RecordStore (PostgreSQL)
+  triggering_conditions: Requested namespaces hold more than limit*20 records passing the state/time/confidence
+    predicates (400 at the default limit of 20, 4000 at the maximum of 200).
+  expected_behavior: A canonical search returns matching records regardless of how many newer non-matching records
+    exist.
+  actual_behavior: The SQL has no query-text or tag predicate and is bounded by 'ORDER BY recorded_at DESC LIMIT
+    %s' with params.append(request.limit * 20). Any query/tag matching can only happen on that newest window, so
+    older matching records are unreachable.
+  evidence:
+  - _SEARCH_RECORDS_PREDICATES filters only tenant_id, namespace, state, confidence_score, valid_from, valid_to,
+    recorded_at (+ optional memory_class)
+  - 'search fragment: ''statement = _SEARCH_RECORDS_SQL'' / ''params.append(request.limit * 20)'''
+  - MemorySearchRequest.tags is documented as a selector ('every requested tag must be present'), contracts/requests.py
+  - 'NOT VERIFIED: the post-SQL filtering code in search_records and RetrievalPlanner (file truncated by the connector)'
+  root_cause: Candidate window is bounded by recency before query and tag selection are applied.
+  operational_consequence: Silent recall loss on canonical reads as a namespace grows; tag-selected records (for
+    example session_continuation capsules) older than the window are not returned and no warning is raised.
+  required_correction: Push tag and (at minimum lexical) query selection into the SQL predicate, or page the candidate
+    window until limit matches are found; report truncation on the receipt when the window is exhausted.
+  regression_requirements:
+  - 'Postgres test: insert limit*20+1 newer non-matching records, then assert an older tagged/matching record is
+    returned.'
+  - Same case in the shared store conformance suite.
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F02
+  severity: P2_MEDIUM
+  verification_status: CONTRACT_CONTRADICTION
+  source_path: src/l9_graphite_memory/config/models.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: MemorySettings.store_backend
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: Runtime assembly / RecordStore selection
+  triggering_conditions: Any deployment that does not set L9_MEMORY_STORE_BACKEND=postgres.
+  expected_behavior: 'Audit hypothesis: PostgreSQL is the required, sole canonical RecordStore.'
+  actual_behavior: 'store_backend: Literal[''sqlite'',''postgres''] = ''sqlite''. SQLite is a first-class canonical
+    backend and the default; build_store constructs SQLiteRecordStore for it.'
+  evidence:
+  - 'config/models.py: store_backend: Literal["sqlite", "postgres"] = "sqlite"'
+  - 'adapters/factory.py build_store: sqlite branch, postgres branch, else ConfigurationError'
+  - 'runtime.py _full_capability docstring: ''a process-local SQLite ledger is a valid canonical family for ready
+    but never qualifies the shared deployment (ADR-097)'''
+  root_cause: The repository's own design (ADR-072/ADR-097 as cited in code comments; ADR text not read) treats
+    PostgreSQL as required only for the shared deployment. The user-supplied hypothesis is stricter than the implementation.
+  operational_consequence: 'A misconfigured or unconfigured process reports ready on a process-local SQLite ledger.
+    This is not a fallback after failure: a postgres selection with no DSN or an unreachable server fails explicitly.'
+  required_correction: 'Decision for the owner: either amend the hypothesis to ''PostgreSQL required for shared
+    deployments'', or make postgres the only admitted backend outside an explicit local/dev profile.'
+  regression_requirements:
+  - Test that the hosted deployment profile refuses to start with store_backend != postgres (if that is the chosen
+    contract).
+  closure_evidence: Owner decision recorded in an ADR; test enforcing it.
+- finding_id: L1-F03
+  severity: P2_MEDIUM
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/adapters/postgres_store.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: PostgresRecordStore.initialize
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: RecordStore (PostgreSQL) schema/migrations
+  triggering_conditions: (a) An older binary starts against a database already migrated by a newer one. (b) A database
+    created at an earlier schema whose memory_records lacks a later-added column.
+  expected_behavior: Initialization refuses a database whose recorded schema version is newer than the binary, and
+    every column the binary writes is guaranteed by a migration.
+  actual_behavior: initialize() runs CREATE ... IF NOT EXISTS, then inserts version 9 into schema_migrations with
+    ON CONFLICT DO NOTHING. It never reads the maximum recorded version. The only ALTER TABLE ... ADD COLUMN statements
+    are the three outbox lease columns; all other tables rely on CREATE TABLE IF NOT EXISTS, which does not add
+    columns to an existing table.
+  evidence:
+  - _SCHEMA_VERSION = 9
+  - INSERT INTO schema_migrations(version, applied_at) VALUES (%s, %s) ON CONFLICT (version) DO NOTHING
+  - ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS lease_id / lease_owner / lease_expires_at (the only column
+    migrations in the statement list)
+  - 'NOT VERIFIED: whether any deployed PostgreSQL schema predates the current memory_records column set; whether
+    a guard exists outside initialize()'
+  root_cause: Schema management is idempotent DDL plus a version marker, not a versioned migration chain with a
+    compatibility check.
+  operational_consequence: Rollback to an older tag (the 3.1.0 release notes describe a rollback procedure) runs
+    old code against a newer schema with no refusal. Impact of (b) is UNKNOWN.
+  required_correction: Read max(version) inside the init transaction and raise UnsupportedSchemaVersion when it
+    exceeds _SCHEMA_VERSION; add explicit ADD COLUMN IF NOT EXISTS for every column introduced after the first PostgreSQL
+    schema.
+  regression_requirements:
+  - 'Test: schema_migrations holds version _SCHEMA_VERSION+1 -> initialize() raises.'
+  - 'Test: initialize() against a fixture of each historical schema, then a full commit_write.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F04
+  severity: P2_MEDIUM
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/adapters/postgres_store.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: _connection / close
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: RecordStore (PostgreSQL) connection lifecycle
+  triggering_conditions: The store is used from more than one thread (worker threads, thread-pool executors), then
+    closed.
+  expected_behavior: close() releases every connection the store opened; connection count is bounded.
+  actual_behavior: Connections live in threading.local(), one per thread, with no pool or cap. close() reads only
+    the calling thread's connection, so connections opened by other threads stay open until those threads die or
+    the process exits.
+  evidence:
+  - self._local = threading.local()
+  - 'close(): connection = getattr(self._local, ''connection'', None) ... self._local.connection = None; self._initialized
+    = False'
+  - 'NOT VERIFIED: which threads the MCP server and outbox worker actually call the store from'
+  root_cause: Per-thread connection ownership without a registry of opened connections.
+  operational_consequence: Connection leak on shutdown/reload and unbounded server connections under a large thread
+    pool; _initialized flips to False for all threads while their connections remain usable.
+  required_correction: Track opened connections in a lock-guarded registry and close them all in close(), or adopt
+    a bounded pool.
+  regression_requirements:
+  - 'Test: open the store from N threads, call close(), assert pg_stat_activity shows zero connections for the application.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F05
+  severity: P2_MEDIUM
+  verification_status: CONTRACT_CONTRADICTION
+  source_path: src/l9_graphite_memory/ports/record_store.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: RecordStore.complete_deletion, save_projection_link, save_projection_link_if_active, delete_projection_link,
+    save_projection_retirement, save_maintenance_run, update_outbox
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: Contracts / RecordStore protocol
+  triggering_conditions: Any in-process code holding a store reference (GraphIntelligenceService and the outbox
+    worker both receive the store).
+  expected_behavior: 'AGENTS.md invariant 6: ''Canonical store mutations require the MemoryService-issued write
+    capability at run time''.'
+  actual_behavior: Seven mutating protocol methods take no ServiceWriteCapability. complete_deletion changes a record's
+    lifecycle state (DELETION_PENDING to DELETED) and appends a lifecycle event without one.
+  evidence:
+  - 'ports/record_store.py signatures: complete_deletion(self, record_id, receipt_id, *, completed_at, actor=...)
+    has no capability parameter'
+  - 'transition_state docstring: ''A canonical mutation like the commit methods, so it carries the service-issued
+    capability (ADR-036)'''
+  - runtime.build_graph_service passes service.store to GraphIntelligenceService
+  - 'NOT VERIFIED: ADR-036 text, which may scope the capability to a named subset; the bypass scanner''s coverage'
+  root_cause: 'UNKNOWN: either ADR-036 intentionally exempts worker-owned mutations, or the protocol drifted from
+    the invariant.'
+  operational_consequence: The capability is a process-local defense-in-depth control (AGENTS.md says so), so this
+    is not an externally reachable bypass on its own. It weakens the stated invariant for lifecycle completion.
+  required_correction: Either add the capability to complete_deletion (and document the projection/outbox bookkeeping
+    methods as non-canonical), or amend invariant 6 to name the exempt methods.
+  regression_requirements:
+  - 'Conformance test: every protocol method classified canonical rejects a call without the capability.'
+  closure_evidence: ADR-036 and the protocol agree, with a test enumerating the classification.
+- finding_id: L1-F06
+  severity: P2_MEDIUM
+  verification_status: UNVERIFIED
+  source_path: src/l9_graphite_memory/services/memory_service.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: MemoryService._admit (supersedes loop)
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: MemoryService / Authorization
+  triggering_conditions: A principal holding only a WRITE grant submits a write whose supersedes names records in
+    the same tenant and namespace.
+  expected_behavior: Authority to retire current truth is consistent across paths.
+  actual_behavior: _admit authorizes with the caller's action (WRITE for write()) and then emits SUPERSEDED status
+    events for the named records. _LIFECYCLE_TRANSITIONS requires MAINTAIN for ACTIVE->SUPERSEDED. _SUPERSEDABLE_STATES
+    also admits SUPERSEDED and ARCHIVED sources, transitions absent from _LIFECYCLE_TRANSITIONS.
+  evidence:
+  - _SUPERSEDABLE_STATES = {ACTIVE, SUPERSEDED, ARCHIVED}
+  - _LIFECYCLE_TRANSITIONS[(ACTIVE, SUPERSEDED)] = AuthorizationAction.MAINTAIN
+  - 'write(): return self._admit(principal, request, action=AuthorizationAction.WRITE)'
+  - Tenant and namespace confinement of superseded records IS enforced (AuthorizationError otherwise)
+  - 'NOT VERIFIED: governing ADR; this may be the intended write-with-supersession contract'
+  root_cause: UNKNOWN (two authority tables for one state change).
+  operational_consequence: A write-only principal can retire any record in a namespace it can write, including moving
+    an ARCHIVED record to SUPERSEDED. Whether that is a defect depends on the ADR.
+  required_correction: 'Owner decision: document supersession-by-write as WRITE authority, or require MAINTAIN when
+    supersedes is non-empty.'
+  regression_requirements:
+  - 'Test pinning the chosen rule: WRITE-only principal with supersedes is admitted or rejected, as decided.'
+  closure_evidence: ADR reference plus pinned test.
+- finding_id: L1-F07
+  severity: P2_MEDIUM
+  verification_status: UNVERIFIED
+  source_path: src/l9_graphite_memory/services/memory_service.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: MemoryService._admit -> RecordStore.commit_write
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: MemoryService / RecordStore transaction integrity
+  triggering_conditions: Two writers supersede or transition the same prior record concurrently.
+  expected_behavior: The store re-checks each status event's previous_state inside the committing transaction.
+  actual_behavior: The prior record's state is read with get_record before the transaction and carried as previous_state.
+    Whether PostgresRecordStore.commit_write verifies it in-transaction could not be read (file truncated). commit_source_invalidation's
+    contract requires that check; commit_write's docstring does not mention it.
+  evidence:
+  - '_admit: prior = self.store.get_record(record_id) ... MemoryStatusEvent(previous_state=prior.state, new_state=SUPERSEDED)'
+  - 'ports/record_store.py commit_source_invalidation docstring: ''A status event whose expected previous state
+    no longer holds raises StoreError'''
+  - 'ports/record_store.py commit_write docstring: no equivalent clause'
+  root_cause: UNKNOWN
+  operational_consequence: 'If unchecked: lifecycle ledger entries whose previous_state is stale, and a record deleted
+    or quarantined between read and commit being moved to SUPERSEDED.'
+  required_correction: Inspect commit_write in both stores; if absent, add a compare-and-set on state per status
+    event and state it in the protocol docstring.
+  regression_requirements:
+  - 'Concurrency test on PostgreSQL: delete a record between the service read and commit; the superseding write
+    must fail and leave nothing behind.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F08
+  severity: P2_MEDIUM
+  verification_status: UNVERIFIED
+  source_path: tests/
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: tests/conftest.py, tests/unit/test_secret_disclosure.py
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: Test and runtime verification
+  triggering_conditions: Release validation in an environment without PostgreSQL.
+  expected_behavior: PostgreSQL RecordStore conformance executes in a required CI lane.
+  actual_behavior: Code search finds PostgresRecordStore referenced in only two test files (conftest and one unit
+    test), consistent with a parametrized conformance fixture. The HEAD commit message records '2208 passed, 205
+    skipped (no Postgres, Neo4j or carrier image in this environment)'.
+  evidence:
+  - commit 16491ab message, fix(service) section
+  - search_code PostgresRecordStore path:tests -> tests/conftest.py, tests/unit/test_secret_disclosure.py
+  - 'NOT VERIFIED: .github/workflows/ci.yml service containers; whether the validate lane sets a PostgreSQL DSN'
+  root_cause: UNKNOWN
+  operational_consequence: If CI's required lane also skips, PostgreSQL contract conformance is asserted by the
+    docstring ('the conformance suite runs both') but not gated.
+  required_correction: Confirm the validate lane provisions PostgreSQL and fails (not skips) when the DSN is absent.
+  regression_requirements:
+  - 'CI assertion: zero skipped tests carrying the postgres marker in the required lane.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F09
+  severity: P3_LOW
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/runtime.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: build_runtime
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: Runtime assembly
+  triggering_conditions: service.initialize() or build_graph_service(...) raises after the store, graph adapter
+    and active-memory binding were constructed.
+  expected_behavior: Every constructed resource is released on a failed composition.
+  actual_behavior: Only projection/graph/active construction sits inside the try that closes the store. Failures
+    after it leave the store connection, graph adapter and active binding open.
+  evidence:
+  - 'try: projections = ...; graph_intelligence = ...; active_memory = ... except Exception: store.close(); raise'
+  - service = MemoryService(store, projections); service.initialize()  (outside the try)
+  root_cause: Cleanup scope ends before composition does.
+  operational_consequence: Leaked connection on a failed start; bounded, process usually exits.
+  required_correction: Extend the try to the end of build_runtime and close graph_intelligence and active_memory
+    too.
+  regression_requirements:
+  - 'Test: make service.initialize raise; assert store.close was called.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F10
+  severity: P3_LOW
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/runtime.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: build_runtime / MemoryService.initialize / PostgresRecordStore.initialize
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: Runtime assembly / RecordStore
+  triggering_conditions: Every process start.
+  expected_behavior: Schema initialization runs once per start and takes no table-exclusive lock when nothing changes.
+  actual_behavior: build_store calls store.initialize(); MemoryService.initialize() calls it again. Each run executes
+    the full DDL list, including three ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS statements.
+  evidence:
+  - 'factory.build_store: store.initialize()'
+  - 'MemoryService.initialize: self.store.initialize()'
+  - 'NOT VERIFIED at runtime: lock contention against live outbox traffic under statement_timeout'
+  root_cause: Initialization is treated as idempotent and called from two owners.
+  operational_consequence: Redundant DDL and, in PostgreSQL, ALTER TABLE lock acquisition on a hot table at every
+    start; possible start-up stall under load.
+  required_correction: Short-circuit initialize() when schema_migrations already records _SCHEMA_VERSION; keep one
+    owner of the call.
+  regression_requirements:
+  - 'Test: second initialize() issues no DDL.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F11
+  severity: P3_LOW
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/contracts/requests.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: MemoryWriteRequest.idempotency_key; MemoryService._operation_identity
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: Contracts / MemoryService
+  triggering_conditions: A write with idempotency_key=''.
+  expected_behavior: An empty key is rejected, as CloseRequest does (min_length=1).
+  actual_behavior: MemoryWriteRequest allows the empty string. _operation_identity treats it as absent and mints
+    a key, the duplicate lookup is skipped, but the receipt records idempotency_key_supplied=True (computed as 'is
+    not None').
+  evidence:
+  - 'MemoryWriteRequest: idempotency_key: str | None = Field(default=None, max_length=300)'
+  - 'CloseRequest: idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)'
+  - '_operation_identity: return request.idempotency_key or f''operation:{request.namespace}:{uuid4()}'''
+  - 'receipt: idempotency_key_supplied=request.idempotency_key is not None'
+  root_cause: Truthiness check in the service versus None check on the receipt; missing min_length.
+  operational_consequence: A client that sends '' believes its retries dedupe; they do not, and the receipt says
+    a key was supplied.
+  required_correction: Add min_length=1 to MemoryWriteRequest.idempotency_key.
+  regression_requirements:
+  - 'Contract test: idempotency_key='''' fails validation.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F12
+  severity: P3_LOW
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/services/memory_service.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: MemoryService._admit (REJECTED branch)
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: MemoryService / Authorization
+  triggering_conditions: An authenticated principal without a WRITE grant repeatedly submits non-dry-run writes.
+  expected_behavior: Denied requests do not grow canonical storage without bound.
+  actual_behavior: 'A denied write is REJECTED by the admission engine and the receipt is persisted with commit_write(SERVICE_WRITE_CAPABILITY,
+    None, receipt). find_by_idempotency also runs before the denial takes effect (no data is disclosed: the engine
+    checks authorization before the duplicate flag).'
+  evidence:
+  - 'engine.evaluate: ''if not authorization.allowed: ... REJECTED'' precedes ''elif duplicate_record_exists'''
+  - '_admit: if not request.dry_run: self.store.commit_write(SERVICE_WRITE_CAPABILITY, None, receipt)'
+  - 'NOT VERIFIED: rate_limiter.py coverage of this path'
+  root_cause: Rejection receipts are audit evidence and are written for every rejection reason, including authorization.
+  operational_consequence: An unauthorized caller can append receipt rows in a namespace it cannot write. Bounded
+    only by any upstream rate limit.
+  required_correction: Keep the audit receipt, but confirm rate limiting covers denied writes, or skip the pre-denial
+    idempotency read and cap denial receipts.
+  regression_requirements:
+  - 'Test: N denied writes are rate limited.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F13
+  severity: P3_LOW
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/ports/record_store.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: RecordStore.get_record(record_id)
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: Contracts / Authorization
+  triggering_conditions: Any service path that reads by record id.
+  expected_behavior: Tenant and namespace confinement is enforced at the lowest layer that can enforce it.
+  actual_behavior: get_record takes only a record id. Isolation depends on each caller comparing tenant_id and namespace
+    afterwards. _admit's supersedes path does. Other callers were not read.
+  evidence:
+  - 'ports/record_store.py: def get_record(self, record_id: UUID) -> MemoryRecord | None'
+  - '_admit: if prior.tenant_id != principal.tenant_id or prior.namespace != request.namespace: raise AuthorizationError'
+  - 'NamespacePolicy.evaluate: is_admin allows every namespace; tenant is never an input to the policy'
+  - 'NOT VERIFIED: get/delete/promote paths in the unread two thirds of memory_service.py'
+  root_cause: Identity-only read primitive.
+  operational_consequence: A single caller that forgets the post-check becomes a cross-tenant read. No such caller
+    was demonstrated.
+  required_correction: Add a tenant_id argument to get_record (or a scoped variant) and use it in service paths.
+  regression_requirements:
+  - 'Test per service read path: record of tenant B requested by tenant A is refused.'
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.
+- finding_id: L1-F14
+  severity: P3_LOW
+  verification_status: SOURCE_LEVEL_PROVEN
+  source_path: src/l9_graphite_memory/authz/policy.py
+  source_line_range: NOT_RESOLVED (connector returns no line numbers; anchored by symbol)
+  source_anchor: NamespacePolicy._matches
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_component: Authorization / Contracts
+  triggering_conditions: Grants or namespaces containing fnmatch metacharacters.
+  expected_behavior: Namespace syntax is constrained by contract and grant matching is explicit about separators.
+  actual_behavior: Request namespaces are validated for length only (1..300). Grants are fnmatchcase patterns, so
+    '*' spans any character including separators, and '?', '[' in a grant are metacharacters.
+  evidence:
+  - 'contracts/requests.py: namespace: str = Field(min_length=1, max_length=300)'
+  - 'authz/policy.py: any(fnmatchcase(namespace, pattern) for pattern in patterns)'
+  - 'NOT VERIFIED: namespace validation in group_resolver.py, contracts/identity.py, derived_grants.py'
+  root_cause: No canonical namespace grammar at the request contract.
+  operational_consequence: A grant such as 'team-*' also covers 'team-a/anything'. No exploit demonstrated.
+  required_correction: Define a namespace grammar on the request contracts and document glob semantics for grants.
+  regression_requirements:
+  - Contract tests for rejected namespace forms; policy tests for separator handling.
+  closure_evidence: Regression test passes at the fixing revision; finding re-verified against source.

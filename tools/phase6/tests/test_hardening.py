@@ -66,12 +66,12 @@ POLICY = yaml.safe_load((ROOT / "references/GO_NO_GO_POLICY.yaml").read_text(enc
 WORK_ROOT = os.path.realpath(tempfile.gettempdir())
 
 
-def run_script(script: Path, *args: object, ok: bool = True) -> subprocess.CompletedProcess[str]:
+def run_script(script: Path, *args: object, ok: bool = True, cwd: str | Path = WORK_ROOT) -> subprocess.CompletedProcess[str]:
     command = [sys.executable, str(script), *map(str, args)]
     try:
         # The tools confine operator-supplied paths to their working directory;
         # every fixture lives under the system temp directory.
-        process = subprocess.run(command, text=True, capture_output=True, check=False, timeout=45, cwd=WORK_ROOT)
+        process = subprocess.run(command, text=True, capture_output=True, check=False, timeout=45, cwd=cwd)
     except subprocess.TimeoutExpired as exc:
         raise AssertionError(f"subprocess timed out: {command!r}\nstdout={exc.stdout!r}\nstderr={exc.stderr!r}") from exc
     if ok and process.returncode:
@@ -79,14 +79,14 @@ def run_script(script: Path, *args: object, ok: bool = True) -> subprocess.Compl
     return process
 
 
-def ctl(*args: object, ok: bool = True) -> SimpleNamespace:
+def ctl(*args: object, ok: bool = True, cwd: str | Path = WORK_ROOT) -> SimpleNamespace:
     stdout = io.StringIO()
     stderr = io.StringIO()
     old_argv = sys.argv
     old_cwd = os.getcwd()
     try:
         sys.argv = [str(CTL), *map(str, args)]
-        os.chdir(WORK_ROOT)
+        os.chdir(cwd)
         with redirect_stdout(stdout), redirect_stderr(stderr):
             returncode = int(phase6ctl.main())
     finally:
@@ -783,15 +783,26 @@ class Phase6HardeningTests(unittest.TestCase):
             self.assertIn("non-empty", empty.stderr + empty.stdout)
 
     def test_operator_paths_are_confined_to_the_invocation_directory(self) -> None:
+        # Two siblings in one private parent: the invocation directory and an
+        # "outside" directory that is neither under it nor contains it, wherever
+        # the checkout lives (a checkout under the system temp directory must
+        # not put the pack's own config inside the tool's working directory).
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
-            outside = Path(ROOT).resolve() / "config" / "phase6-inputs.example.json"
+            parent = Path(os.path.realpath(directory))
+            base = parent / "invocation"
+            elsewhere = parent / "outside"
+            base.mkdir()
+            elsewhere.mkdir()
+            outside = elsewhere / "phase6-inputs.example.json"
+            shutil.copyfile(ROOT / "config" / "phase6-inputs.example.json", outside)
+            self.assertFalse(outside.is_relative_to(base))
+            self.assertFalse(base.is_relative_to(elsewhere))
             # A path outside the working directory, directly or through '..', is refused.
-            for candidate in (outside, base / ".." / ".." / outside.relative_to(outside.anchor)):
-                escaped = run_script(SCRIPTS / "collect_host_evidence.py", "--config", candidate, "--output", base / "out.json", ok=False)
+            for candidate in (outside, base / ".." / "outside" / outside.name):
+                escaped = run_script(SCRIPTS / "collect_host_evidence.py", "--config", candidate, "--output", base / "out.json", ok=False, cwd=base)
                 self.assertEqual(escaped.returncode, 2)
                 self.assertIn("outside the directory the tool was invoked from", escaped.stderr)
-            refused = ctl("add-evidence", "--run-dir", outside.parent, "--file", outside, "--artifact-root", base, "--ledger-signing-key", base / "k.pem", ok=False)
+            refused = ctl("add-evidence", "--run-dir", outside.parent, "--file", outside, "--artifact-root", base, "--ledger-signing-key", base / "k.pem", ok=False, cwd=base)
             self.assertEqual(refused.returncode, 2)
             self.assertIn("outside the directory the tool was invoked from", refused.stderr)
 

@@ -1,0 +1,53 @@
+"""Non-mutating differential reproduction for L2-EXT-001 (source coordinates).
+
+Runs DeterministicAtomicExtractor against inputs with known physical line truth
+and checks each candidate against the ADR-048 grounding rule used by
+EvidenceBoundProviderExtractor (content contained in the declared lines).
+Exit 0 = no defect observed, 1 = defect reproduced.
+"""
+from __future__ import annotations
+import json, subprocess, sys
+from l9_graphite_memory.extraction import DeterministicAtomicExtractor
+
+CASES = {
+    "C1_two_sentences_one_line": "Service uses PostgreSQL. Workers require receipts.",
+    "C2_blank_line_paragraphs": "Service uses PostgreSQL.\n\nWorkers require receipts.",
+    "C3_sentence_then_newline": "Service uses PostgreSQL.\nWorkers require receipts.",
+    "C4_leading_blank_lines": "\n\nService uses PostgreSQL.",
+    "C5_hard_wrapped_sentence": "The memory service uses\nPostgreSQL for canonical records.",
+    "C6_markdown_doc": "# Memory\n\nThe ledger is canonical. Projections are advisory.\n\n- Workers require receipts.\n- Operators prefer typed receipts.",
+    "C7_baseline_existing_test": "The memory service is canonical.\nOperators prefer typed receipts.",
+    "C8_crlf": "Service uses PostgreSQL.\r\n\r\nWorkers require receipts.",
+}
+
+def truth(lines, content):
+    hits = [i + 1 for i, l in enumerate(lines) if content in l]
+    return hits
+
+def main() -> int:
+    ex = DeterministicAtomicExtractor()
+    rev = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    report = {"revision": rev, "cases": {}}
+    defects = 0
+    for name, text in CASES.items():
+        lines = text.splitlines()
+        res = ex.extract(text, source_id=name)
+        rows = []
+        for c in res.candidates:
+            s, e = c.source_range.start_line, c.source_range.end_line
+            excerpt = "\n".join(lines[s - 1:e])
+            in_bounds = e <= max(1, len(lines))
+            grounded = c.content.casefold() in excerpt.casefold()
+            ok = in_bounds and grounded
+            defects += not ok
+            rows.append({"content": c.content, "declared": [s, e], "physical_lines_containing": truth(lines, c.content),
+                         "in_bounds": in_bounds, "grounded_in_declared_lines": grounded, "ok": ok})
+        report["cases"][name] = {"input": text, "physical_line_count": len(lines), "candidates": rows,
+                                 "rejected_items": list(res.rejected_items)}
+    report["defective_candidates"] = defects
+    json.dump(report, sys.stdout, indent=2)
+    print()
+    return 1 if defects else 0
+
+if __name__ == "__main__":
+    sys.exit(main())
