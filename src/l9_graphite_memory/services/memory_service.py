@@ -101,6 +101,7 @@ from l9_graphite_memory.errors import (
     StoreError,
 )
 from l9_graphite_memory.lineage import LineageReplay, LineageReplayer
+from l9_graphite_memory.observability.logging import ReadOutcome, log_read
 from l9_graphite_memory.ports import (
     SERVICE_WRITE_CAPABILITY,
     Clock,
@@ -1280,6 +1281,28 @@ class MemoryService:
         return record
 
     def get(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
+        # Every terminal outcome leaves one access line; the read itself still
+        # fails closed, because the line is written in ``finally`` and the
+        # exception, if any, propagates unchanged.
+        outcome: ReadOutcome = "error"
+        record: MemoryRecord | None = None
+        try:
+            record = self._get(principal, record_id)
+            outcome = "served" if record is not None else "not_found"
+            return record
+        except AuthorizationError:
+            outcome = "denied"
+            raise
+        finally:
+            log_read(
+                principal,
+                operation="get",
+                outcome=outcome,
+                namespaces=(record.namespace,) if record is not None else (),
+                record_ids=(record.record_id,) if record is not None else (),
+            )
+
+    def _get(self, principal: MemoryPrincipal, record_id: UUID) -> MemoryRecord | None:
         record = self._read_for(
             principal, record_id, foreign="record belongs to a different tenant"
         )
@@ -1318,6 +1341,30 @@ class MemoryService:
         return tuple(dict.fromkeys(namespaces))
 
     def search(self, principal: MemoryPrincipal, request: MemorySearchRequest) -> SearchReceipt:
+        outcome: ReadOutcome = "error"
+        receipt: SearchReceipt | None = None
+        try:
+            receipt = self._search(principal, request)
+            outcome = "served"
+            return receipt
+        except AuthorizationError:
+            outcome = "denied"
+            raise
+        finally:
+            log_read(
+                principal,
+                operation="search",
+                outcome=outcome,
+                namespaces=(
+                    receipt.namespaces_authorized if receipt is not None else request.namespaces
+                ),
+                record_ids=(
+                    (hit.record.record_id for hit in receipt.hits) if receipt is not None else ()
+                ),
+                receipt_id=receipt.receipt_id if receipt is not None else None,
+            )
+
+    def _search(self, principal: MemoryPrincipal, request: MemorySearchRequest) -> SearchReceipt:
         namespaces = self._authorized_search_namespaces(principal, request.namespaces)
         now = self.clock.now()
         effective_request = (
@@ -1333,20 +1380,47 @@ class MemoryService:
         )
 
     def hydrate(self, principal: MemoryPrincipal, request: HydrationRequest) -> HydrationResult:
-        query_parts = [request.task, *request.entities, *request.topics]
-        search_request = MemorySearchRequest(
-            query=" ".join(part for part in query_parts if part),
-            namespaces=request.namespaces,
-            memory_classes=request.memory_classes,
-            valid_at=request.valid_at,
-            limit=request.max_records,
-            token_budget=request.token_budget,
-            tags=request.tags,
-        )
-        search = self.search(principal, search_request)
-        return self.budget_allocator.allocate(
-            search, task=request.task, token_budget=request.token_budget
-        )
+        # One line per read: the inner search is this hydrate, not a second read.
+        outcome: ReadOutcome = "error"
+        search: SearchReceipt | None = None
+        result: HydrationResult | None = None
+        try:
+            query_parts = [request.task, *request.entities, *request.topics]
+            search_request = MemorySearchRequest(
+                query=" ".join(part for part in query_parts if part),
+                namespaces=request.namespaces,
+                memory_classes=request.memory_classes,
+                valid_at=request.valid_at,
+                limit=request.max_records,
+                token_budget=request.token_budget,
+                tags=request.tags,
+            )
+            search = self._search(principal, search_request)
+            result = self.budget_allocator.allocate(
+                search, task=request.task, token_budget=request.token_budget
+            )
+            outcome = "served"
+            return result
+        except AuthorizationError:
+            outcome = "denied"
+            raise
+        finally:
+            log_read(
+                principal,
+                operation="hydrate",
+                outcome=outcome,
+                namespaces=(
+                    search.namespaces_authorized if search is not None else request.namespaces
+                ),
+                record_ids=(
+                    dict.fromkeys(
+                        record_id for section in result.sections for record_id in section.record_ids
+                    )
+                    if result is not None
+                    else ()
+                ),
+                receipt_id=result.receipt_id if result is not None else None,
+            )
 
     @staticmethod
     def _overlaps(left: MemoryRecord, right: MemoryRecord) -> bool:
@@ -1537,7 +1611,7 @@ class MemoryService:
         return self.lineage_replayer.replay(principal.tenant_id, namespace, record_id)
 
     def promote(self, principal: MemoryPrincipal, request: PromotionRequest) -> WriteReceipt:
-        record = self.get(principal, request.record_id)
+        record = self._get(principal, request.record_id)
         if record is None:
             raise StoreError(f"record not found: {request.record_id}")
         self.namespace_policy.require(principal, AuthorizationAction.PROMOTE, record.namespace)

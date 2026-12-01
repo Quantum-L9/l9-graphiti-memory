@@ -177,6 +177,22 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _pinned_identity_authority_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the operator identity projection receipt for every test (ADR-083, 2026-12-01).
+
+    The signed agent door refuses every canonical identity assertion without
+    ``L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON``. This sets the receipt the
+    test assertion fixtures are built from. A test that proves the unset or
+    malformed refusal deletes or overrides the variable itself.
+    """
+
+    from tests.unit.test_signed_assertion import canonical_authority_receipt_env
+
+    for name, value in canonical_authority_receipt_env().items():
+        monkeypatch.setenv(name, value)
+
+
 @pytest.fixture
 def principal() -> MemoryPrincipal:
     return MemoryPrincipal(

@@ -1,52 +1,65 @@
-"""The pinned identity authority revision tracks the consumer's canonical receipt.
+"""Identity authority coordinates come from the operator-pinned projection receipt.
 
-``GLOBAL_IDENTITY_AUTHORITY_REVISION`` must equal the ``Quantum-L9/.github``
-revision the consumer's identity projection was generated from. When the
-consumer re-projects and the pin is not moved, every resolved assertion is
-refused at the agent door. These tests make that drift fail here, at the pin,
-instead of in the consumer's exact-head lifecycle proof.
+A resolved identity assertion must carry the ``Quantum-L9/.github`` revision and
+the identity projection, actor registry and surface registry digests of the
+projection receipt the server operator pinned in
+``L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON`` (ADR-083, 2026-12-01). There is no
+built-in revision: an unset, malformed or mismatched receipt refuses every
+canonical assertion, and the receipt is never read from the assertion itself.
 
-The receipt fields below are a committed copy, not a network read. Provenance:
+The receipt below is a committed copy, not a network read. Provenance:
 Quantum-L9/Cursor-Governance#1270 (head ``35f4bc38``),
 ``generated/governance/canonical_identity.receipt.yaml``, projected at
-``Quantum-L9/.github`` ``d0d29272``. When the consumer re-projects again, copy
-the new receipt fields here and move the pin in the same change.
+``Quantum-L9/.github`` ``d0d29272``.
 """
 
 from __future__ import annotations
 
+import copy
+import importlib
+import json
+from typing import Any
+
 import pytest
 
 from l9_graphite_memory.authz.signed_assertion import (
+    IdentityAuthorityReceipt,
     identity_assertion_hmac,
+    load_identity_authority_receipt,
     local_assertion_digest,
     verify_canonical_identity_assertion,
 )
 from l9_graphite_memory.contracts.identity import (
     AGENT_BINDINGS_REF,
-    GLOBAL_IDENTITY_AUTHORITY_REVISION,
+    IDENTITY_AUTHORITY_RECEIPT_ENV,
     IDENTITY_BINDING_REF,
     IDENTITY_PROJECTION_REF,
     IDENTITY_RESOLVER_REF,
     MEMORY_PRODUCT_REF,
 )
 from l9_graphite_memory.errors import AuthenticationError
+from tests.unit.test_signed_assertion import canonical_authority_receipt_env
 
-#: Committed copy of the consumer's ``l9.projection-receipt/v1`` fields the
-#: assertion's governing coordinates are built from.
-CANONICAL_IDENTITY_RECEIPT = {
+#: Committed copy of the consumer's ``l9.projection-receipt/v1``.
+CANONICAL_IDENTITY_RECEIPT: dict[str, Any] = {
     "schema": "l9.projection-receipt/v1",
     "projection": {
         "artifact_ref": "l9.projection/cursor-governance-identity@1",
+        "profile_ref": "l9.projection/cursor-governance-identity@1",
+        "profile_digest": (
+            "sha256:0eb691b922a71e5d2ee335b42f28dcd7ec457f8f4a90b542dff3e361d4a8bb6a"
+        ),
         "source_repository": "Quantum-L9/.github",
         "source_revision": "d0d292721046cc5e6e5083ee798aa652728d9af1",
         "sources": {
             "actor_registry": {
+                "artifact_ref": "l9.actor-registry/global@1",
                 "digest": (
                     "sha256:942f9274770c44a28083645782715b5dd5b81cd2b4dfd0c4abc8cf0421ec5ddf"
                 ),
             },
             "surface_registry": {
+                "artifact_ref": "l9.surface-registry/global@1",
                 "digest": (
                     "sha256:761b6cb77396e98a4b1d0420d7e6cd24af21f5fdd7cd273ffae3903d85af2245"
                 ),
@@ -54,26 +67,57 @@ CANONICAL_IDENTITY_RECEIPT = {
         },
     },
     "output": {
+        "path": "generated/governance/canonical_identity.yaml",
+        "schema": "l9.projection.cursor-governance-identity/v1",
         "digest": "sha256:39e727f9a734d452e7bdf97728046470142f9dc7d9bad0ca69a09eb8d0984f29",
+    },
+    "generator": {
+        "id": "cursor-governance.canonical-identity-projector/v1",
+        "deterministic": True,
     },
 }
 
-#: Revisions earlier releases pinned. Each must now be refused.
+#: Revisions earlier releases pinned as a constant. Each must now be refused.
 SUPERSEDED_REVISIONS = (
     "08b2d072651083011a708c1ffd07497fc0d0e6b3",
     "9b27869dd893fcd28f76f99c9184a90435542c76",
 )
+BOUND_COORDINATES = (
+    "global_identity_authority_revision",
+    "identity_projection_digest",
+    "actor_registry_digest",
+    "surface_registry_digest",
+)
 
-_KEY = "identity-authority-revision-test-key"
+_KEY = "identity-authority-receipt-test-key"
 _AGENT = "claude-code"
 _ACTOR = f"l9.actor-registry/global@1#{_AGENT}"
 
 
-def _receipt_assertion(revision: str) -> dict:
+def _receipt() -> dict[str, Any]:
+    return copy.deepcopy(CANONICAL_IDENTITY_RECEIPT)
+
+
+def _pin(monkeypatch: pytest.MonkeyPatch, receipt: object) -> None:
+    text = receipt if isinstance(receipt, str) else json.dumps(receipt)
+    monkeypatch.setenv(IDENTITY_AUTHORITY_RECEIPT_ENV, text)
+
+
+def _assertion(**overrides: str) -> dict[str, Any]:
     """An assertion built the way the consumer builds it from the receipt."""
 
     projection = CANONICAL_IDENTITY_RECEIPT["projection"]
     sources = projection["sources"]
+    coordinates = {
+        "global_identity_authority_revision": projection["source_revision"],
+        "identity_projection_ref": IDENTITY_PROJECTION_REF,
+        "identity_projection_digest": CANONICAL_IDENTITY_RECEIPT["output"]["digest"],
+        "actor_registry_digest": sources["actor_registry"]["digest"],
+        "surface_registry_digest": sources["surface_registry"]["digest"],
+        "identity_binding_ref": IDENTITY_BINDING_REF,
+        "agent_bindings_ref": AGENT_BINDINGS_REF,
+    }
+    coordinates.update(overrides)
     return {
         "schema": "l9.identity-assertion/v1",
         "subject_ref": _ACTOR,
@@ -91,21 +135,13 @@ def _receipt_assertion(revision: str) -> dict:
             f"{AGENT_BINDINGS_REF}#{_AGENT}",
         ],
         "resolver_ref": IDENTITY_RESOLVER_REF,
-        "governing_coordinates": {
-            "global_identity_authority_revision": revision,
-            "identity_projection_ref": IDENTITY_PROJECTION_REF,
-            "identity_projection_digest": CANONICAL_IDENTITY_RECEIPT["output"]["digest"],
-            "actor_registry_digest": sources["actor_registry"]["digest"],
-            "surface_registry_digest": sources["surface_registry"]["digest"],
-            "identity_binding_ref": IDENTITY_BINDING_REF,
-            "agent_bindings_ref": AGENT_BINDINGS_REF,
-        },
+        "governing_coordinates": coordinates,
         "result": "resolved",
         "provenance": {"runtime_evidence_digest": "sha256:" + "b" * 64},
     }
 
 
-def _verify(body: dict):
+def _verify(body: dict[str, Any], **kwargs: Any):
     digest = local_assertion_digest(body)
     sealed = {**body, "assertion_digest": digest}
     return verify_canonical_identity_assertion(
@@ -113,38 +149,120 @@ def _verify(body: dict):
         supplied_hmac=identity_assertion_hmac(digest, _KEY),
         agent_id=_AGENT,
         signing_key=_KEY,
+        **kwargs,
     )
 
 
+# --- the constant is gone ---------------------------------------------------
+
+
+def test_no_built_in_authority_revision_remains() -> None:
+    identity_contract = importlib.import_module("l9_graphite_memory.contracts.identity")
+    assert not hasattr(identity_contract, "GLOBAL_IDENTITY_AUTHORITY_REVISION")
+
+
 def test_pin_equals_the_canonical_receipt_source_revision() -> None:
+    """The receipt the suite pins names the revision the canonical receipt names.
+
+    ``tests/conftest.py`` pins ``canonical_authority_receipt_env()`` for every
+    test. If that fixture drifts from the consumer's receipt copied above, the
+    door tests would prove acceptance against a revision no consumer uses.
+    """
+
+    pinned = load_identity_authority_receipt(canonical_authority_receipt_env())
     assert (
-        GLOBAL_IDENTITY_AUTHORITY_REVISION
+        pinned.global_identity_authority_revision
         == (CANONICAL_IDENTITY_RECEIPT["projection"]["source_revision"])
     )
 
 
-def test_assertion_built_from_the_canonical_receipt_is_accepted() -> None:
-    revision = CANONICAL_IDENTITY_RECEIPT["projection"]["source_revision"]
-    parsed = _verify(_receipt_assertion(revision))
-    assert parsed.governing_coordinates["global_identity_authority_revision"] == revision
-
-
-@pytest.mark.parametrize("revision", SUPERSEDED_REVISIONS)
-def test_superseded_revision_is_refused(revision: str) -> None:
-    assert revision != GLOBAL_IDENTITY_AUTHORITY_REVISION
-    with pytest.raises(
-        AuthenticationError,
-        match="governing coordinate global_identity_authority_revision is not "
-        + GLOBAL_IDENTITY_AUTHORITY_REVISION,
-    ):
-        _verify(_receipt_assertion(revision))
-
-
-def test_missing_revision_is_refused() -> None:
-    body = _receipt_assertion(GLOBAL_IDENTITY_AUTHORITY_REVISION)
+def test_missing_revision_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _pin(monkeypatch, CANONICAL_IDENTITY_RECEIPT)
+    body = _assertion()
     del body["governing_coordinates"]["global_identity_authority_revision"]
     with pytest.raises(
         AuthenticationError,
         match="governing coordinate global_identity_authority_revision is missing",
     ):
+        _verify(body)
+
+
+# --- the pinned receipt binds all four coordinates --------------------------
+
+
+def test_receipt_yields_the_four_bound_coordinates() -> None:
+    bound = IdentityAuthorityReceipt.from_receipt(CANONICAL_IDENTITY_RECEIPT)
+    assert bound.model_dump() == {
+        "global_identity_authority_revision": "d0d292721046cc5e6e5083ee798aa652728d9af1",
+        "identity_projection_digest": (
+            "sha256:39e727f9a734d452e7bdf97728046470142f9dc7d9bad0ca69a09eb8d0984f29"
+        ),
+        "actor_registry_digest": (
+            "sha256:942f9274770c44a28083645782715b5dd5b81cd2b4dfd0c4abc8cf0421ec5ddf"
+        ),
+        "surface_registry_digest": (
+            "sha256:761b6cb77396e98a4b1d0420d7e6cd24af21f5fdd7cd273ffae3903d85af2245"
+        ),
+    }
+    assert set(bound.model_dump()) == set(BOUND_COORDINATES)
+
+
+def test_assertion_built_from_the_canonical_receipt_is_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _pin(monkeypatch, CANONICAL_IDENTITY_RECEIPT)
+    parsed = _verify(_assertion())
+    assert parsed.governing_coordinates["global_identity_authority_revision"] == (
+        "d0d292721046cc5e6e5083ee798aa652728d9af1"
+    )
+
+
+def test_explicit_receipt_argument_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(IDENTITY_AUTHORITY_RECEIPT_ENV, raising=False)
+    bound = IdentityAuthorityReceipt.from_receipt(CANONICAL_IDENTITY_RECEIPT)
+    assert _verify(_assertion(), authority_receipt=bound).result == "resolved"
+
+
+@pytest.mark.parametrize("revision", SUPERSEDED_REVISIONS)
+def test_superseded_revision_is_refused(monkeypatch: pytest.MonkeyPatch, revision: str) -> None:
+    _pin(monkeypatch, CANONICAL_IDENTITY_RECEIPT)
+    with pytest.raises(
+        AuthenticationError,
+        match="global_identity_authority_revision is not d0d292721046cc5e6e5083ee798aa652728d9af1",
+    ):
+        _verify(_assertion(global_identity_authority_revision=revision))
+
+
+@pytest.mark.parametrize("coordinate", BOUND_COORDINATES)
+def test_coordinate_differing_from_the_receipt_is_refused(
+    monkeypatch: pytest.MonkeyPatch, coordinate: str
+) -> None:
+    _pin(monkeypatch, CANONICAL_IDENTITY_RECEIPT)
+    other = "c" * 40 if coordinate == "global_identity_authority_revision" else "sha256:" + "c" * 64
+    with pytest.raises(AuthenticationError, match=f"governing coordinate {coordinate} is not"):
+        _verify(_assertion(**{coordinate: other}))
+
+
+def test_a_different_pinned_receipt_refuses_the_same_assertion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The operator's receipt decides: re-pinning moves the accepted revision."""
+
+    receipt = _receipt()
+    receipt["projection"]["source_revision"] = "e" * 40
+    _pin(monkeypatch, receipt)
+    with pytest.raises(AuthenticationError, match="global_identity_authority_revision is not"):
+        _verify(_assertion())
+
+
+def test_receipt_smuggled_into_the_assertion_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A request cannot supply the receipt: assertion members never reach the binding."""
+
+    monkeypatch.delenv(IDENTITY_AUTHORITY_RECEIPT_ENV, raising=False)
+    body = _assertion()
+    body["identity_authority_receipt"] = CANONICAL_IDENTITY_RECEIPT
+    body["governing_coordinates"]["identity_authority_receipt"] = json.dumps(
+        CANONICAL_IDENTITY_RECEIPT
+    )
+    with pytest.raises(AuthenticationError, match=f"{IDENTITY_AUTHORITY_RECEIPT_ENV} is not"):
         _verify(body)
