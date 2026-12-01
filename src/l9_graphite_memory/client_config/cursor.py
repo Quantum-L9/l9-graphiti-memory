@@ -16,6 +16,13 @@ guarded by a fresh inspection, performed through a fsynced temporary file
 and ``os.replace``, bound to pre/post SHA-256 digests, and emitted as a
 frozen :class:`ClientConfigReceipt`. Secrets never enter the generated
 entry: the launch command carries no ``env`` block by construction.
+
+Two entry shapes exist. ``stdio`` launches the package locally. ``http`` is
+the native Streamable HTTP client of the hosted Memory resource (ADR-100):
+``url`` is the resource identifier and ``auth`` is Cursor's static OAuth
+object naming the public ``cursor-native`` PKCE client and its scopes. Cursor
+runs the authorization itself; no token, bearer, header or client secret is
+ever written.
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from l9_graphite_memory.errors import ConfigurationError
+from l9_graphite_memory.version import MEMORY_RESOURCE_IDENTIFIER
 
 from .contracts import (
     ClientConfigAction,
@@ -36,6 +44,7 @@ from .contracts import (
     ClientConfigStatus,
     CursorConfigInspection,
     ManagedServerEntry,
+    ManagedTransport,
 )
 
 MANAGED_SERVER_KEY = "l9-graphite-memory"
@@ -47,6 +56,33 @@ _MODE = 0o600
 #: behavior. A relative path or a missing file fails the install: regeneration
 #: must not fall back to the direct module after a launcher was requested.
 LAUNCHER_COMMAND_ENV = "L9_MEMORY_MCP_COMMAND"
+#: Public Auth0 client id of the ``cursor-native`` PKCE registration, as the
+#: consumer onboarding contract declares it (Cursor-Governance
+#: ``ops/config/memory-auth0-onboarding.yaml``, ``clients.cursor-native``).
+#: Public client: ``token_endpoint_auth_method: none``, no secret exists.
+CURSOR_NATIVE_CLIENT_ID = "nj06T2YsyZA1z7om0hoHc8DlmNjaZwz6"
+#: The exact Memory scope set the onboarding contract requires of the entry.
+MEMORY_OAUTH_SCOPES = ("memory.read", "memory.write")
+#: Transport written when the caller names none. ADR-100: the hosted Memory
+#: service is native Streamable HTTP and keeps no stdio door as a production
+#: entry, so the managed default is the remote entry. The local stdio entry
+#: stays an explicit opt-in (``transport="stdio"`` / ``--transport stdio``).
+DEFAULT_TRANSPORT = ManagedTransport.HTTP
+#: ``auth`` keys a managed http entry may carry. Anything else (a
+#: ``CLIENT_SECRET``, a token) is a credential and is refused.
+_PUBLIC_AUTH_KEYS = frozenset({"CLIENT_ID", "scopes"})
+
+
+def resolve_transport(transport: ManagedTransport | str | None) -> ManagedTransport:
+    """Normalize a transport selector; unknown names fail closed."""
+    if transport is None:
+        return DEFAULT_TRANSPORT
+    if isinstance(transport, ManagedTransport):
+        return transport
+    try:
+        return ManagedTransport(str(transport).strip().lower())
+    except ValueError as exc:
+        raise ConfigurationError(f"unsupported managed transport: {transport!r}") from exc
 
 
 def default_cursor_config_path() -> Path:
@@ -69,11 +105,59 @@ def _command_for_entry(interpreter: str | None) -> str:
     return str(path)
 
 
-def managed_server_entry(interpreter: str | None = None) -> ManagedServerEntry:
-    """Build the exact managed entry: argv array only, never a shell string."""
+def managed_server_entry(
+    interpreter: str | None = None,
+    *,
+    transport: ManagedTransport | str | None = None,
+) -> ManagedServerEntry:
+    """Build the exact managed entry.
+
+    ``stdio``: an argv array, never a shell string. ``http``: the native
+    Streamable HTTP entry for the hosted resource. The interpreter and the
+    launcher override are irrelevant to a remote entry and are not consulted,
+    so a stale stdio launcher can never leak into it.
+    """
+    selected = resolve_transport(transport)
+    if selected is ManagedTransport.HTTP:
+        return ManagedServerEntry(
+            key=MANAGED_SERVER_KEY,
+            transport=ManagedTransport.HTTP,
+            url=MEMORY_RESOURCE_IDENTIFIER,
+            client_id=CURSOR_NATIVE_CLIENT_ID,
+            scopes=MEMORY_OAUTH_SCOPES,
+        )
     return ManagedServerEntry(
         key=MANAGED_SERVER_KEY, command=_command_for_entry(interpreter), args=_SERVER_ARGS
     )
+
+
+def _entry_transport(entry: object) -> ManagedTransport | None:
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("command"):
+        return ManagedTransport.STDIO
+    if entry.get("url"):
+        return ManagedTransport.HTTP
+    return None
+
+
+def _entry_carries_credential(entry: object) -> bool:
+    """True when an entry carries headers or any non-public auth field."""
+    if not isinstance(entry, dict):
+        return False
+    if "headers" in entry:
+        return True
+    auth = entry.get("auth")
+    if auth is not None and (
+        not isinstance(auth, dict) or any(str(key) not in _PUBLIC_AUTH_KEYS for key in auth)
+    ):
+        return True
+    url = entry.get("url")
+    if isinstance(url, str) and "://" in url:
+        authority = url.split("://", 1)[1].split("/", 1)[0]
+        if "@" in authority:
+            return True
+    return False
 
 
 def _sha256_bytes(payload: bytes) -> str:
@@ -90,9 +174,23 @@ def _sha256_file(path: Path) -> str | None:
 class CursorClientConfigurator:
     """Scoped lifecycle manager for the managed Cursor MCP server entry."""
 
-    def __init__(self, path: Path | None = None, *, interpreter: str | None = None) -> None:
+    def __init__(
+        self,
+        path: Path | None = None,
+        *,
+        interpreter: str | None = None,
+        transport: ManagedTransport | str | None = None,
+    ) -> None:
         self.path = path or default_cursor_config_path()
-        self.entry = managed_server_entry(interpreter)
+        self.entry = managed_server_entry(interpreter, transport=transport)
+
+    def _entry_evidence(self) -> dict[str, object]:
+        """Receipt fields naming the target entry. Never a credential."""
+        return {
+            "transport": self.entry.transport,
+            "command_argv": self.entry.argv,
+            "server_url": self.entry.url,
+        }
 
     # ------------------------------------------------------------------
     # Inspection
@@ -118,6 +216,8 @@ class CursorClientConfigurator:
         managed_present = False
         managed_current = False
         managed_has_env = False
+        managed_has_credential = False
+        managed_transport: ManagedTransport | None = None
         unmanaged: tuple[str, ...] = ()
         unknown_top_level: tuple[str, ...] = ()
         digest: str | None = None
@@ -143,6 +243,8 @@ class CursorClientConfigurator:
                         managed_present = managed is not None
                         if isinstance(managed, dict):
                             managed_has_env = "env" in managed
+                            managed_has_credential = _entry_carries_credential(managed)
+                            managed_transport = _entry_transport(managed)
                             managed_current = managed == self.entry.as_config()
                         unmanaged = tuple(
                             sorted(key for key in servers if key != MANAGED_SERVER_KEY)
@@ -163,6 +265,8 @@ class CursorClientConfigurator:
             managed_entry_present=managed_present,
             managed_entry_current=managed_current,
             managed_entry_has_env=managed_has_env,
+            managed_entry_has_credential=managed_has_credential,
+            managed_entry_transport=managed_transport,
             unmanaged_server_keys=unmanaged,
             unknown_top_level_keys=unknown_top_level,
             config_sha256=digest,
@@ -191,7 +295,7 @@ class CursorClientConfigurator:
                 path=str(self.path),
                 changed=False,
                 managed_entry_present=True,
-                command_argv=(self.entry.command, *self.entry.args),
+                **self._entry_evidence(),
                 pre_sha256=pre_sha,
                 post_sha256=pre_sha,
                 preserved_server_keys=preserved,
@@ -205,7 +309,7 @@ class CursorClientConfigurator:
                 path=str(self.path),
                 changed=False,
                 managed_entry_present=True,
-                command_argv=(self.entry.command, *self.entry.args),
+                **self._entry_evidence(),
                 pre_sha256=pre_sha,
                 post_sha256=None,
                 preserved_server_keys=preserved,
@@ -219,7 +323,7 @@ class CursorClientConfigurator:
             path=str(self.path),
             changed=True,
             managed_entry_present=True,
-            command_argv=(self.entry.command, *self.entry.args),
+            **self._entry_evidence(),
             pre_sha256=pre_sha,
             post_sha256=post_sha,
             backup_path=backup_path,
@@ -303,21 +407,25 @@ class CursorClientConfigurator:
         else:
             status = ClientConfigStatus.UNCHANGED
             reasons.append("managed entry not installed")
-        warnings: tuple[str, ...] = ()
+        warnings: list[str] = []
         if inspection.managed_entry_has_env:
-            warnings = ("managed entry carries an env block; secrets are forbidden",)
+            warnings.append("managed entry carries an env block; secrets are forbidden")
+        if inspection.managed_entry_has_credential:
+            warnings.append(
+                "managed entry carries headers or a secret auth field; credentials are forbidden"
+            )
         return ClientConfigReceipt(
             action=ClientConfigAction.STATUS,
             status=status,
             path=str(self.path),
             changed=False,
             managed_entry_present=inspection.managed_entry_present,
-            command_argv=(self.entry.command, *self.entry.args),
+            **self._entry_evidence(),
             pre_sha256=inspection.config_sha256,
             post_sha256=inspection.config_sha256,
             preserved_server_keys=inspection.unmanaged_server_keys,
             reasons=tuple(reasons),
-            warnings=warnings,
+            warnings=tuple(warnings),
         )
 
     # ------------------------------------------------------------------

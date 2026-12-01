@@ -52,7 +52,10 @@ def _example_drift(root: Path) -> list[str]:
     if not isinstance(entry, dict):
         return ["config/mcp.json.example: missing l9-graphite-memory entry"]
     canonical = managed_server_entry().as_config()
-    canonical["command"] = "python3"
+    # A stdio default names the local interpreter; the example spells it
+    # ``python3``. The native HTTP default has no command to normalize.
+    if "command" in canonical:
+        canonical["command"] = "python3"
     if entry != canonical:
         return [
             (
