@@ -1,0 +1,123 @@
+S01:
+  path: src/l9_graphite_memory/services/memory_service.py
+  symbol: MemoryService._operation_identity
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/services/memory_service.py
+  blob_sha: 94c5b76b14a43f8575a65ece926b85e35cbac73e
+  excerpt: return request.idempotency_key or f"operation:{request.namespace}:{uuid4()}"
+S02:
+  path: src/l9_graphite_memory/contracts/requests.py
+  symbol: MemoryWriteRequest
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/contracts/requests.py
+  blob_sha: 883fa75f6a8176bbfd7d46eda25911e8105d21cc
+  excerpt: 'idempotency_key: str | None = Field(default=None, max_length=300)'
+S03:
+  path: src/l9_graphite_memory/contracts/memory.py
+  symbol: MemoryRecord
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/contracts/memory.py
+  blob_sha: 3cc81e601bc2384339df9a941d1330abcc2d81ef
+  excerpt: 'idempotency_key: str = Field(min_length=1, max_length=300)'
+S04:
+  path: src/l9_graphite_memory/admission/engine.py
+  symbol: AdmissionEngine.evaluate
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/admission/engine.py
+  blob_sha: 2d69dc85d03215c1285ccf37e61698a5fb017954
+  excerpt: "return AdmissionDecision(\n            status=status,\n            reasons=tuple(reasons),\n\
+    \            warnings=tuple(warnings),\n            candidate_digest=normalization.normalized_digest,\n\
+    \        )"
+S05:
+  path: src/l9_graphite_memory/admission/policy.py
+  symbol: AdmissionPolicy
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/admission/policy.py
+  blob_sha: 25384747eeee8fcb34e15f6b3cb67edbe96315dc
+  excerpt: 'policy_version: str = ADMISSION_POLICY_VERSION'
+S06:
+  path: src/l9_graphite_memory/contracts/receipts.py
+  symbol: AdmissionDecision
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/contracts/receipts.py
+  blob_sha: 3230cc6bc3a42c7671cab002add05d7999f77916
+  excerpt: 'policy_version: str = ADMISSION_POLICY_VERSION'
+S07:
+  path: src/l9_graphite_memory/services/memory_service.py
+  symbol: MemoryService._duplicate_receipt
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/services/memory_service.py
+  blob_sha: 94c5b76b14a43f8575a65ece926b85e35cbac73e
+  excerpt: "if not request.dry_run:\n            self.store.commit_write(SERVICE_WRITE_CAPABILITY,\
+    \ None, receipt)\n        return receipt"
+S08:
+  path: src/l9_graphite_memory/admission/normalization.py
+  symbol: normalize_text
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/admission/normalization.py
+  blob_sha: 13d042c24979ef3bbde177bc9454ab1a889844d2
+  excerpt: return _BLANK_LINES.sub("\n\n", normalized).strip()
+S09:
+  path: src/l9_graphite_memory/runtime.py
+  symbol: build_runtime
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/runtime.py
+  blob_sha: d69fc2a000d4b3fc2d662693f8ccacaf7f5dac78
+  excerpt: "service = MemoryService(store, projections)\n    service.initialize()"
+S10:
+  path: src/l9_graphite_memory/adapters/factory.py
+  symbol: build_store
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/adapters/factory.py
+  blob_sha: cdaf254fc664a3793336aa3821ef008b8cb798fd
+  excerpt: store.initialize()
+S11:
+  path: docs/adr/ADR-071-operation-identity-versus-semantic-digest.md
+  symbol: Invariants
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/docs/adr/ADR-071-operation-identity-versus-semantic-digest.md
+  blob_sha: 49ed669c0ff7ea8c04c769f9c46c9ba9edd7bd1b
+  excerpt: The same explicit key in one tenant and namespace resolves to one record
+S12:
+  path: docs/adr/ADR-007-admission-and-quarantine.md
+  symbol: Validation Requirements
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/docs/adr/ADR-007-admission-and-quarantine.md
+  blob_sha: 21e0f40e73a26a856c37296600d8870d5cd4a10b
+  excerpt: Policy-version receipt assertions
+S13:
+  path: tests/unit/test_dry_run_write_receipt.py
+  symbol: module docstring
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/tests/unit/test_dry_run_write_receipt.py
+  blob_sha: b377c55d06e496a43f74a2ad2bda28befc31960a
+  excerpt: A dry-run write receipt says it committed nothing.
+S14:
+  path: src/l9_graphite_memory/adapters/postgres_store.py
+  symbol: PostgresRecordStore
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/src/l9_graphite_memory/adapters/postgres_store.py
+  blob_sha: 9a384d807f97311c576f87a2c835f520f84362da
+  excerpt: _SCHEMA_VERSION = 9
+S15:
+  path: docs/adr/ADR-072-shared-canonical-store-backend.md
+  symbol: Decision
+  revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  line_range: 'UNKNOWN: connector provides no line metadata; resolve with tools/resolve_evidence.py'
+  immutable_url: https://github.com/Quantum-L9/l9-graphiti-memory/blob/16491abad7e52f7d84f5a97c56101c314750d7cc/docs/adr/ADR-072-shared-canonical-store-backend.md
+  blob_sha: 072ddc6b4d48f5d28425302f81211be7b1e85d3a
+  excerpt: SQLite remains fully supported for local and test operation.

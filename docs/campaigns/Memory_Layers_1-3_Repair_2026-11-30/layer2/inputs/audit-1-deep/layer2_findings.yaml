@@ -1,0 +1,95 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+findings:
+- id: L2-EXT-001
+  severity: P1_HIGH
+  verification_status: SOURCE_LEVEL_PROVEN
+  component: Extraction
+  path: src/l9_graphite_memory/extraction/atomic.py
+  symbol: DeterministicAtomicExtractor.extract
+  source_line_range: 'UNKNOWN: line-numbered source not obtained'
+  trigger: Two sentences on one physical line, or multiple newline separators
+  expected: Every candidate range selects its actual original source lines (ADR-048).
+  observed: The line cursor increments once per regex-split fragment; separators are
+    discarded. The second sentence on line 1 is labeled line 2.
+  evidence_excerpt: 'for raw in _SENTENCE.split(text): ... line_cursor = end_line
+    + 1'
+  root_cause: Source positions are derived from split-fragment counts rather than
+    original character offsets.
+  consequence: Incorrect provenance; ranges can exceed actual source length.
+  required_correction: Derive physical line coordinates from offsets in the untouched
+    input; preserve sentence boundaries and original digest.
+  regression_requirements:
+  - Two sentences on one line both cite line 1
+  - Blank lines preserve physical positions
+  - Every emitted range selects content supporting that candidate
+  closure_evidence: Passing real-module coordinate tests and source-to-canonical provenance
+    test
+  immutable_source_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+- id: L2-EXT-002
+  severity: P1_HIGH
+  verification_status: SOURCE_LEVEL_PROVEN
+  component: Extraction
+  path: src/l9_graphite_memory/extraction/atomic.py
+  symbol: EvidenceBoundProviderExtractor.extract
+  source_line_range: 'UNKNOWN: line-numbered source not obtained'
+  trigger: Provider supplies source-contained content and an unrelated but schema-valid
+    assertion.
+  expected: Structured claims must not introduce unsupported meaning; see ADR-048
+    evidence binding and supplied audit invariants.
+  observed: Content containment is checked, but assertion_data is only model-validated.
+    SourceDistiller forwards it; MemoryService assigns it to the canonical record.
+    AdmissionEngine does not check assertion entailment.
+  evidence_excerpt: assertion = MemoryAssertion.model_validate(assertion_data) if
+    assertion_data else None
+  supporting_paths:
+  - src/l9_graphite_memory/extraction/distiller.py
+  - src/l9_graphite_memory/admission/engine.py
+  - src/l9_graphite_memory/services/memory_service.py
+  root_cause: Syntactic validation of a second semantic payload is mistaken for source
+    grounding.
+  consequence: An otherwise admissible semantic candidate can carry unsupported structured
+    meaning into canonical memory; PostgreSQL execution not reproduced.
+  required_correction: Keep source-contained content; derive structured assertions
+    deterministically where supported or omit/reject unverified provider assertions.
+    Do not add an LLM dependency.
+  regression_requirements:
+  - Source says Service uses PostgreSQL; provider assertion says Service uses MongoDB;
+    unsupported assertion is not persisted
+  - Correct supported assertions remain supported
+  - Admission is still invoked for every accepted candidate
+  closure_evidence: Negative provider test plus actual PostgreSQL distillation/admission/persistence
+    witness
+  priority_note: Raise to P0 under the supplied rubric after runtime reproduction
+    of unsupported canonical persistence; no runtime-based P0 claimed here.
+  immutable_source_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+- id: L2-EXT-003
+  severity: P2_MEDIUM
+  verification_status: SOURCE_LEVEL_PROVEN
+  component: Extraction
+  path: src/l9_graphite_memory/extraction/distiller.py
+  symbol: SourceDistiller.distill_text
+  source_line_range: 'UNKNOWN: line-numbered source not obtained'
+  trigger: An admissible candidate is distilled with dry_run=True.
+  expected: written_count must not report hypothetical IDs as durable writes.
+  observed: written_count counts every non-null receipt.record_id. MemoryService explicitly
+    returns hypothetical record IDs on dry runs while committing nothing.
+  evidence_excerpt: written_count=sum(receipt.record_id is not None for receipt in
+    receipts)
+  supporting_paths:
+  - src/l9_graphite_memory/services/memory_service.py
+  - tests/unit/test_dry_run_write_receipt.py
+  root_cause: Record identity is used as evidence of persistence.
+  consequence: Distillation can report written_count > 0 with zero committed records.
+  required_correction: Report zero writes on dry runs; define replay/new-write/quarantine
+    counts explicitly without changing admission semantics accidentally.
+  regression_requirements:
+  - 'Admitted dry run: candidate_count > 0, written_count == 0, no record persisted'
+  - Real admitted write reports actual durable result
+  - Replay and quarantine semantics explicitly tested
+  closure_evidence: Passing distillation-level dry-run test and verified store contents
+  immutable_source_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+not_claimed:
+- No production exploit reproduced
+- No unauthorized retrieval established
+- No canonical corruption established
+- No semantic truth guarantee inferred from advisory graph support

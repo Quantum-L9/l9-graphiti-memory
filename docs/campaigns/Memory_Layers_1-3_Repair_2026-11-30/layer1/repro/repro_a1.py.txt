@@ -1,0 +1,43 @@
+import tempfile, pathlib, traceback
+from l9_graphite_memory.adapters import NullProjection, InMemoryRecordStore, SQLiteRecordStore
+from l9_graphite_memory.admission.engine import AdmissionEngine
+from l9_graphite_memory.admission.policy import AdmissionPolicy
+from l9_graphite_memory.contracts import EvidenceKind, EvidenceRef, MemoryPrincipal, MemoryWriteRequest, Provenance
+from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.memory_service import DRY_RUN_WARNING
+
+def svc(kind):
+    st = InMemoryRecordStore() if kind=="mem" else SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp())/"m.sqlite3")
+    s = MemoryService(st, NullProjection()); s.initialize(); return s, st
+P = lambda ns: MemoryPrincipal(principal_id="a", tenant_id="t", read_namespaces=(ns,), write_namespaces=(ns,))
+def req(ns, content="hello world fact", **kw):
+    return MemoryWriteRequest(namespace=ns, content=content, provenance=Provenance(source="test"),
+        evidence=(EvidenceRef(kind=EvidenceKind.EXPLICIT, description="t"),), **kw)
+def run(label, f):
+    try: print(label, "->", f())
+    except Exception as e: print(label, "-> RAISES", type(e).__name__, str(e).splitlines()[0][:150])
+
+for kind in ("mem","sqlite"):
+    print("=== store", kind)
+    for n in (253,254,300):
+        ns = "n"*n; s,_ = svc(kind)
+        run(f"L1-001 ns={n}", lambda: s.write(P(ns), req(ns)).status.value)
+    s, st = svc(kind)
+    def l2():
+        r1 = s.write(P("repo-a"), req("repo-a", idempotency_key=""))
+        r2 = s.write(P("repo-a"), req("repo-a", idempotency_key=""))
+        return (r1.status.value, r2.status.value, r1.idempotency_key_supplied, r1.idempotency_key != r2.idempotency_key)  # gitleaks:allow (field name, not a credential)
+    run("L1-002 empty key x2 (status1,status2,supplied,keys_differ)", l2)
+    s, st = svc(kind)
+    s.admission = AdmissionEngine(AdmissionPolicy(policy_version="audit/custom"))
+    run("L1-003 decision policy_version", lambda: s.write(P("repo-a"), req("repo-a")).admission.policy_version)
+    s, st = svc(kind)
+    def l4():
+        s.write(P("repo-a"), req("repo-a", idempotency_key="k1"))
+        r = s.write(P("repo-a"), req("repo-a", idempotency_key="k1", dry_run=True))
+        return (r.status.value, DRY_RUN_WARNING in r.warnings)
+    run("L1-004 dup dry-run (status, has_warning)", l4)
+    for c in ("   ", "\n\n", "​​"):
+        s,_ = svc(kind)
+        run(f"L1-005 content={c!r}", lambda: s.write(P("repo-a"), req("repo-a", content=c)).status.value)
+        run(f"L1-005 dry content={c!r}", lambda: s.write(P("repo-a"), req("repo-a", content=c, dry_run=True)).status.value)

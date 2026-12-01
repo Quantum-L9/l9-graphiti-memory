@@ -1,0 +1,143 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+authorization: HANDOFF ONLY; NO IMPLEMENTATION AUTHORIZED
+work_units:
+- work_unit_id: WU-01
+  title: Bound and validate operation identity
+  linked_findings:
+  - L1-001
+  - L1-002
+  authoritative_correction_owner: Quantum-L9 memory architecture / memory-control-plane;
+    individual assignee UNKNOWN
+  root_cause:
+  - Namespace and generated identity bounds were designed independently.
+  - Truthiness checks disagree with the null-based supplied marker.
+  required_corrected_behavior:
+  - Use a bounded operation identity, preserving operation rather than semantic identity.
+  - Reject empty explicit keys at ingress; consistently distinguish None from supplied
+    values.
+  affected_interfaces:
+  - Contracts / MemoryService
+  - Contracts / MemoryService / Admission
+  dependencies: []
+  preserved_invariants:
+  - No source changes authorized by audit
+  - Explicit operation identity, not content dedupe
+  - Atomic canonical commit
+  - Server-derived identity and namespace policy
+  - Optional providers remain projections
+  acceptance_criteria:
+  - Test namespace lengths 253, 254 and 300 on PostgreSQL; a keyless write must commit
+    and be retrievable.
+  - Empty key must fail validation before any persistence; nonempty same-key writes
+    must resolve to one record across PostgreSQL clients.
+  regression_requirements: tests/test_layer1_audit_regressions.py plus real PostgreSQL
+    conformance and fault matrix
+  required_verification_evidence: Pinned source revision, failing-before/passing-after
+    logs, no skipped PostgreSQL cases, SQL durability receipts
+  priority: P1_HIGH
+- work_unit_id: WU-02
+  title: Bind policy identity to admission decisions
+  linked_findings:
+  - L1-003
+  authoritative_correction_owner: Quantum-L9 memory architecture / memory-control-plane;
+    individual assignee UNKNOWN
+  root_cause:
+  - Decision construction does not bind evaluated policy identity.
+  required_corrected_behavior:
+  - Pass self.policy.policy_version into every decision.
+  affected_interfaces:
+  - Admission / Contracts
+  dependencies: []
+  preserved_invariants:
+  - No source changes authorized by audit
+  - Explicit operation identity, not content dedupe
+  - Atomic canonical commit
+  - Server-derived identity and namespace policy
+  - Optional providers remain projections
+  acceptance_criteria:
+  - Assert custom version for admitted, rejected, duplicate, quarantined and superseding
+    outcomes.
+  regression_requirements: tests/test_layer1_audit_regressions.py plus real PostgreSQL
+    conformance and fault matrix
+  required_verification_evidence: Pinned source revision, failing-before/passing-after
+    logs, no skipped PostgreSQL cases, SQL durability receipts
+  priority: P2_MEDIUM
+- work_unit_id: WU-03
+  title: Centralize dry-run receipt labeling
+  linked_findings:
+  - L1-004
+  authoritative_correction_owner: Quantum-L9 memory architecture / memory-control-plane;
+    individual assignee UNKNOWN
+  root_cause:
+  - Dry-run decoration is implemented in selected branches rather than at the common
+    return boundary.
+  required_corrected_behavior:
+  - Apply the dry-run marker to duplicate results without changing duplicate identity
+    semantics.
+  affected_interfaces:
+  - MemoryService / receipt contract
+  dependencies: []
+  preserved_invariants:
+  - No source changes authorized by audit
+  - Explicit operation identity, not content dedupe
+  - Atomic canonical commit
+  - Server-derived identity and namespace policy
+  - Optional providers remain projections
+  acceptance_criteria:
+  - Seed a record then dry-run same-key and drifted-payload replays; assert warning
+    and unchanged receipt/record counts.
+  regression_requirements: tests/test_layer1_audit_regressions.py plus real PostgreSQL
+    conformance and fault matrix
+  required_verification_evidence: Pinned source revision, failing-before/passing-after
+    logs, no skipped PostgreSQL cases, SQL durability receipts
+  priority: P2_MEDIUM
+- work_unit_id: WU-04
+  title: Reject empty normalized content
+  linked_findings:
+  - L1-005
+  authoritative_correction_owner: Quantum-L9 memory architecture / memory-control-plane;
+    individual assignee UNKNOWN
+  root_cause:
+  - Post-normalization lower bound is not enforced by admission.
+  required_corrected_behavior:
+  - Validate normalized content before returning an accepted admission decision.
+  affected_interfaces:
+  - Admission / Contracts / MemoryService
+  dependencies: []
+  preserved_invariants:
+  - No source changes authorized by audit
+  - Explicit operation identity, not content dedupe
+  - Atomic canonical commit
+  - Server-derived identity and namespace policy
+  - Optional providers remain projections
+  acceptance_criteria:
+  - Whitespace, newline and zero-width-only candidates must yield an explicit rejection
+    with no canonical record.
+  regression_requirements: tests/test_layer1_audit_regressions.py plus real PostgreSQL
+    conformance and fault matrix
+  required_verification_evidence: Pinned source revision, failing-before/passing-after
+    logs, no skipped PostgreSQL cases, SQL durability receipts
+  priority: P2_MEDIUM
+- work_unit_id: WU-05
+  title: Complete blocked source and runtime audit obligations
+  linked_findings: []
+  authoritative_correction_owner: Audit executor with local checkout and disposable
+    PostgreSQL
+  root_cause: Connector truncation and absent repository execution channel
+  required_corrected_behavior: Read full service/store bodies; resolve every line
+    range; execute real persistence, authorization, retry, rollback and outage matrix
+  affected_interfaces:
+  - Entire Layer 1 foundation
+  dependencies: []
+  preserved_invariants:
+  - No mocked store as PostgreSQL proof
+  acceptance_criteria:
+  - Full read coverage
+  - Zero unaccounted skips
+  - Durable read after restart
+  - Independent optional-service outage witnesses
+  regression_requirements: Conformance, security and selected integration suites plus
+    missing fault probes
+  required_verification_evidence: Immutable source snapshots, commands, versions,
+    stdout/stderr and scenario-specific receipts
+  priority: P1_HIGH

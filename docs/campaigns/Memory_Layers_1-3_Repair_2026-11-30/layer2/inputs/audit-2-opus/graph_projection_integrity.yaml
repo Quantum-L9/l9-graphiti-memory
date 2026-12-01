@@ -1,0 +1,6 @@
+outbox: durable intent committed with canonical write (ARCHITECTURE step 8; store txn code not line-audited -> UNVERIFIED at line level)
+delivery: leased claims, FOR UPDATE SKIP LOCKED, lease_id-guarded settle, bounded exp backoff, DEAD terminal
+idempotency: name-locator delete removes ALL same-name episodes (covers retry duplicates for official Graphiti); uuid-locator transports do not
+consistency: project skipped unless ACTIVE; retire skipped if reactivated; post-provider re-read
+gaps: [L2-001 orphan on async-ingest retire failure, L2-002 no per-aggregate serialization, no lease renewal during long provider calls (UNVERIFIED defaults)]
+assessment: CONDITIONAL - canonical safe; erasure completeness not guaranteed

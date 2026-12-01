@@ -1,0 +1,12 @@
+import re
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")  # verbatim from extraction/atomic.py
+def ranges(text):
+    out=[];cur=1
+    for raw in _SENTENCE.split(text):
+        s=raw.strip();lc=max(1,raw.count("\n")+1);st=cur;en=cur+lc-1;cur=en+1
+        if len(s)>=8: out.append((s,st,en))
+    return out
+print(ranges("Alpha is good. Beta is bad.\n\n\nGamma uses Redis."))  # -> lines 1,2,3; actual 1,1,4
+key=f"distill:quantum-l9-l9-graphiti-memory:{'a'*64}:1:1:{'x'*220}."
+print(len(key), "> 300 -> ValidationError")
+print("deploy on friday" in "never deploy on friday.")  # True: negation-stripped fragment is 'grounded'

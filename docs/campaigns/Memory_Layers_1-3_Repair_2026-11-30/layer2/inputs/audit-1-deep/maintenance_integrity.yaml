@@ -1,0 +1,22 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+lifecycle_operation:
+- dedupe
+- refine
+- supersede
+- archive
+- reconcile
+- review_quarantine
+applicable_policy: Accepted ADR-075/080/081 identified in ledger; individual bodies
+  not read
+required_authorization: Namespace MAINTAIN checked before plan/load; service governs
+  transitions
+canonical_state_transition: Derived writes and lifecycle/conflict service methods,
+  not direct record mutation in maintenance
+derived_state_implications: Transition service owns outbox intent; actual store transaction
+  unverified
+concurrency_behavior: Watermark filters recorded_at; source snapshot used during apply;
+  store conflict guards not assessed
+recovery_behavior: Run receipts/action digests visible; crash between action commit
+  and run-receipt save unverified
+verified_correctness: INSUFFICIENT_EVIDENCE
+identified_findings: []

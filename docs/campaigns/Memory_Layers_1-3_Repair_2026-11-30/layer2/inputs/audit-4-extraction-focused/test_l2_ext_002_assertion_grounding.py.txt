@@ -1,0 +1,49 @@
+"""L2-EXT-002 regression cases (expected to FAIL at 16491ab).
+A provider candidate whose content is grounded but whose structured assertion
+contradicts it must be rejected (or the assertion dropped/derived)."""
+from __future__ import annotations
+from l9_graphite_memory.extraction import EvidenceBoundProviderExtractor, SourceDistiller
+
+SOURCE = "Service uses PostgreSQL"
+
+
+class ContradictingProvider:
+    def extract(self, _text):
+        return [{"content": "Service uses PostgreSQL", "memory_class": "semantic", "start_line": 1, "end_line": 1,
+                 "assertion": {"subject": "Service", "predicate": "uses", "object": "MongoDB"}}]
+
+
+def test_contradicting_assertion_is_not_admitted_by_extractor() -> None:
+    result = EvidenceBoundProviderExtractor(ContradictingProvider()).extract(SOURCE, source_id="s.md")
+    accepted = [c.assertion for c in result.candidates if c.assertion is not None]
+    assert all(a.object != "MongoDB" for a in accepted), accepted
+
+
+def test_contradicting_assertion_is_not_persisted(memory_service, principal) -> None:
+    SourceDistiller(memory_service, EvidenceBoundProviderExtractor(ContradictingProvider())).distill_text(
+        principal, SOURCE, source_id="s.md", namespace="repo-a")
+    persisted = [r.assertion for r in memory_service.store.list_records("tenant-a", "repo-a") if r.assertion]
+    print("persisted_assertions", [a.model_dump(mode="json") for a in persisted])
+    assert all(a.object != "MongoDB" for a in persisted)
+
+
+def test_ungrounded_assertion_drives_supersede_of_correct_record(memory_service, principal) -> None:
+    """Escalation path: maintenance/planner.py supersedes the earlier record when a later record
+    shares subject+predicate with a different object. An ungrounded provider assertion therefore
+    proposes superseding a correct, source-grounded record."""
+    import time
+    from datetime import UTC, datetime
+    from l9_graphite_memory.extraction import DeterministicAtomicExtractor
+    from l9_graphite_memory.maintenance.planner import MaintenancePlanner, MaintenanceOperation
+
+    SourceDistiller(memory_service, DeterministicAtomicExtractor()).distill_text(
+        principal, "Service uses PostgreSQL.", source_id="truth.md", namespace="repo-a")
+    time.sleep(0.01)
+    SourceDistiller(memory_service, EvidenceBoundProviderExtractor(ContradictingProvider())).distill_text(
+        principal, SOURCE, source_id="later.md", namespace="repo-a")
+    records = memory_service.store.list_records("tenant-a", "repo-a")
+    plan = MaintenancePlanner().plan(records, tenant_id="tenant-a", namespace="repo-a",
+                                     operations=[MaintenanceOperation.SUPERSEDE], watermark=datetime.now(UTC))
+    sup = [a for a in plan.actions if a.operation is MaintenanceOperation.SUPERSEDE]
+    print("supersede_actions", [(a.reason) for a in sup])
+    assert not sup

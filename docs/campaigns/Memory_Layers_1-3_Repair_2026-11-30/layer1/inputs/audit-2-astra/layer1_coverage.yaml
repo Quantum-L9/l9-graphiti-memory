@@ -1,0 +1,36 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+full_text_reviewed:
+- AGENTS.md
+- ARCHITECTURE.md
+- src/l9_graphite_memory/runtime.py
+- src/l9_graphite_memory/adapters/factory.py
+- src/l9_graphite_memory/authz/policy.py
+- src/l9_graphite_memory/admission/engine.py
+- src/l9_graphite_memory/admission/policy.py
+- src/l9_graphite_memory/admission/normalization.py
+- src/l9_graphite_memory/contracts/identity.py
+- src/l9_graphite_memory/contracts/memory.py
+- src/l9_graphite_memory/contracts/requests.py
+- src/l9_graphite_memory/ports/record_store.py
+- tests/conftest.py
+- tests/conformance/test_store_contract.py
+- tests/conformance/test_shared_canonical_store.py
+partial_truncated:
+- src/l9_graphite_memory/services/memory_service.py
+- src/l9_graphite_memory/adapters/postgres_store.py
+all_five_components_sampled: true
+not_exhaustive: true
+limitations:
+- Service source truncated in _plan_lifecycle_transition; ordinary get path not fully inspected.
+- Postgres source truncated in _require_phase_lock_snapshot before commit_write implementation.
+- Other contract/schema files, ADR ledger, identity producers, alternate entrypoints, package import closure,
+  test inventory and migration history not fully reviewed.
+- Ordinary write traced through call to store, not through SQL commit_write body. No non-skipped project tests
+  executed.
+runtime:
+  status: NOT_EXECUTED
+  python: 3.12.14
+  psycopg2: 2.9.10 (dt dec pq3 ext lo64)
+  local_repo: false
+  test_dsn_set: false
+  postgres_psql_docker_on_path: false

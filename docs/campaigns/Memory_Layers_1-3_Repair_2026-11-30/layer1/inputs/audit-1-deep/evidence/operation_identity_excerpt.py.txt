@@ -1,0 +1,2 @@
+def operation_identity(request):
+    return request.idempotency_key or f"operation:{request.namespace}:{uuid4()}"

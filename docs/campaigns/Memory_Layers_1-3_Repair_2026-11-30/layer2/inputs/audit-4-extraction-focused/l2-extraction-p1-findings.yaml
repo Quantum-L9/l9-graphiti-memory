@@ -1,0 +1,38 @@
+schema: l9.audit.finding/v1
+repository: Quantum-L9/l9-graphiti-memory
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+mode: diagnosis_only
+findings:
+  - id: L2-EXT-001
+    severity: P1
+    status: runtime_reproduced
+    owner: src/l9_graphite_memory/extraction/atomic.py
+    symbol: DeterministicAtomicExtractor.extract
+    lines: {regex: 31, cursor: "110-116"}
+    contract: docs/adr/ADR-048-atomic-extraction-and-evidence-binding.md:29
+    root_cause: re.split discards separators; raw.count("\n") is always 0; cursor advances one line per fragment
+    evidence: [repro_line_coordinates.out.json, pytest_l2_ext_001.txt, sqlite_probe.txt]
+    reproduced_on: [InMemoryRecordStore, SQLiteRecordStore]
+    not_reproduced_on: [PostgresRecordStore]
+    metrics: {candidates: 18, wrong: 7, out_of_bounds: 1}
+    reachable_from: ["cli.py:559", "mcp_tools.py:1136"]
+    second_order:
+      id: L2-EXT-001-R
+      issue: distill idempotency key embeds line numbers (distiller.py:95-99); fix re-keys and duplicates existing records
+      evidence: pytest_l2_ext_001_reidentification.txt
+    adjacent: {id: L2-EXT-001-S, severity: P2_candidate, issue: "\\n+ splits hard-wrapped sentences into non-atomic fragments"}
+    remediation_reference: reference_offset_extractor.py
+  - id: L2-EXT-002
+    severity: P1
+    status: runtime_reproduced
+    owner: src/l9_graphite_memory/extraction/atomic.py
+    symbol: EvidenceBoundProviderExtractor.extract
+    lines: {grounding_check: "173-178", unchecked_assertion: "181-184"}
+    evidence: [pytest_l2_ext_002.txt]
+    persisted: true
+    escalation:
+      path: "maintenance/planner.py:72-87,264-313"
+      effect: SUPERSEDE of correct record proposed from ungrounded assertion
+      applied: false
+    other_consumers: ["retrieval/ranking.py:87-96", "adapters/graphiti_projection.py:141", "admission/engine.py:87,93-98 (consent subject_id; not exercised)"]
+verdict: extraction_signoff_blocked

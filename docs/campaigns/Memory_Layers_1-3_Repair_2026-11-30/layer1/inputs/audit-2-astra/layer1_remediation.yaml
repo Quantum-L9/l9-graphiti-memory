@@ -1,0 +1,173 @@
+- id: WU-01
+  linked_findings:
+  - L1-01
+  priority: P1
+  owner: memory-control-plane (source metadata); change authorization not granted
+  root_cause: A supplied empty key passes request validation. _operation_identity uses truthiness to mint a
+    fresh key; lookup also uses truthiness, but the receipt uses `is not None` to claim a key was supplied.
+  affected_interfaces:
+  - src/l9_graphite_memory/contracts/requests.py
+  dependencies:
+  - Confirm governing contract and supported versions
+  preserve:
+  - single canonical authority
+  - no backend fallback
+  - no source mutation by this audit
+  corrected_behavior: Reject empty explicit keys consistently at the request boundary; retain independent unkeyed
+    operations.
+  acceptance: Check absent, empty, valid, and replayed keys; assert committed record count and receipt flags.
+  regression: Check absent, empty, valid, and replayed keys; assert committed record count and receipt flags.
+  verification: Immutable revision, regression output and relevant committed row/receipt or adapter lifecycle
+    evidence
+- id: WU-05
+  linked_findings:
+  - L1-05
+  priority: P1
+  owner: memory-control-plane (source metadata); change authorization not granted
+  root_cause: The lease-expiry index is scheduled before ADD COLUMN IF NOT EXISTS lease_expires_at. CREATE
+    TABLE IF NOT EXISTS does not add columns to an existing table.
+  affected_interfaces:
+  - src/l9_graphite_memory/adapters/postgres_store.py
+  dependencies:
+  - Confirm governing contract and supported versions
+  preserve:
+  - single canonical authority
+  - no backend fallback
+  - no source mutation by this audit
+  corrected_behavior: Install required columns before dependent indexes in the initialization transaction.
+  acceptance: Migrate a populated pre-lease schema; preserve records and pending events; repeat initialization,
+    reopen, and verify.
+  regression: Migrate a populated pre-lease schema; preserve records and pending events; repeat initialization,
+    reopen, and verify.
+  verification: Immutable revision, regression output and relevant committed row/receipt or adapter lifecycle
+    evidence
+- id: WU-02
+  linked_findings:
+  - L1-02
+  priority: P2
+  owner: memory-control-plane (source metadata); change authorization not granted
+  root_cause: An unkeyed write embeds namespace in operation:<namespace>:<UUID>. The fixed overhead is 47 characters;
+    a 254-character namespace produces 301. Request and record allow namespaces through 300; record key limit
+    is 300.
+  affected_interfaces:
+  - src/l9_graphite_memory/services/memory_service.py
+  dependencies:
+  - Confirm governing contract and supported versions
+  preserve:
+  - single canonical authority
+  - no backend fallback
+  - no source mutation by this audit
+  corrected_behavior: Mint an opaque bounded key; the store already scopes it by tenant and namespace.
+  acceptance: Verify unkeyed writes at namespace lengths 253, 254 and 300.
+  regression: Verify unkeyed writes at namespace lengths 253, 254 and 300.
+  verification: Immutable revision, regression output and relevant committed row/receipt or adapter lifecycle
+    evidence
+- id: WU-03
+  linked_findings:
+  - L1-03
+  priority: P2
+  owner: memory-control-plane (source metadata); change authorization not granted
+  root_cause: Each principal component permits 200 characters; the joined audit subject permits up to 401,
+    but MemoryRecord.created_by and MemoryStatusEvent.actor each cap at 300.
+  affected_interfaces:
+  - src/l9_graphite_memory/contracts/identity.py
+  dependencies:
+  - Confirm governing contract and supported versions
+  preserve:
+  - single canonical authority
+  - no backend fallback
+  - no source mutation by this audit
+  corrected_behavior: Align producer and consumer bounds without truncation or collisions; review persisted
+    actor fields before changing limits.
+  acceptance: Write and read back a record, receipt and event at combined actor lengths 300, 301 and 401.
+  regression: Write and read back a record, receipt and event at combined actor lengths 300, 301 and 401.
+  verification: Immutable revision, regression output and relevant committed row/receipt or adapter lifecycle
+    evidence
+- id: WU-04
+  linked_findings:
+  - L1-04
+  priority: P2
+  owner: memory-control-plane (source metadata); change authorization not granted
+  root_cause: A nonempty whitespace-only candidate satisfies the request length rule and normalizes to empty.
+    Default observation admission checks maximum length but no minimum; MemoryRecord requires at least one
+    character.
+  affected_interfaces:
+  - src/l9_graphite_memory/admission/normalization.py
+  dependencies:
+  - Confirm governing contract and supported versions
+  preserve:
+  - single canonical authority
+  - no backend fallback
+  - no source mutation by this audit
+  corrected_behavior: Reject normalized-empty content through the normal admission decision.
+  acceptance: Whitespace-only and zero-width-only content yield rejection and no canonical record; a nonempty
+    normalized control succeeds.
+  regression: Whitespace-only and zero-width-only content yield rejection and no canonical record; a nonempty
+    normalized control succeeds.
+  verification: Immutable revision, regression output and relevant committed row/receipt or adapter lifecycle
+    evidence
+- id: WU-06
+  linked_findings:
+  - L1-06
+  priority: P2
+  owner: memory-control-plane (source metadata); change authorization not granted
+  root_cause: build_store initializes the selected store, then build_runtime calls MemoryService.initialize
+    which calls store.initialize again. PostgreSQL initialize reacquires the schema lock and reruns DDL. The
+    second call is outside the construction cleanup guard.
+  affected_interfaces:
+  - src/l9_graphite_memory/runtime.py
+  dependencies:
+  - Confirm governing contract and supported versions
+  preserve:
+  - single canonical authority
+  - no backend fallback
+  - no source mutation by this audit
+  corrected_behavior: Give initialization one owner; ensure partial assembly unwinds acquired resources without
+    changing the transition guard.
+  acceptance: Count calls during production assembly; test startup exceptions and deterministic teardown.
+  regression: Count calls during production assembly; test startup exceptions and deterministic teardown.
+  verification: Immutable revision, regression output and relevant committed row/receipt or adapter lifecycle
+    evidence
+- id: WU-07
+  linked_findings:
+  - L1-07
+  priority: P2
+  owner: memory-control-plane (source metadata); change authorization not granted
+  root_cause: The fixture appends keyword options to the raw DSN. In a plain connection URI the local psycopg2
+    parser treats the suffix as part of dbname, not search_path. Keyword/value conninfo parses correctly.
+  affected_interfaces:
+  - tests/conftest.py
+  dependencies:
+  - Confirm governing contract and supported versions
+  preserve:
+  - single canonical authority
+  - no backend fallback
+  - no source mutation by this audit
+  corrected_behavior: Compose conninfo with the driver API and preserve existing options; assert schema identity
+    after connecting.
+  acceptance: Cover both conninfo forms, verify current_database/current_schema on independent connections;
+    keep credentials out of evidence.
+  regression: Cover both conninfo forms, verify current_database/current_schema on independent connections;
+    keep credentials out of evidence.
+  verification: Immutable revision, regression output and relevant committed row/receipt or adapter lifecycle
+    evidence
+- id: WU-08
+  linked_findings:
+  - L1-08
+  priority: P2
+  owner: memory-control-plane (source metadata); change authorization not granted
+  root_cause: The test records only StoreError and never asserts that every joined thread terminated or returned
+    successfully. One schema_migrations row is a shared observation, not a per-initializer receipt.
+  affected_interfaces:
+  - tests/conformance/test_shared_canonical_store.py
+  dependencies:
+  - Confirm governing contract and supported versions
+  preserve:
+  - single canonical authority
+  - no backend fallback
+  - no source mutation by this audit
+  corrected_behavior: Collect every worker result and assert completion before testing shared schema state.
+  acceptance: Assert all four workers completed successfully and inspect the database after joining all workers.
+  regression: Assert all four workers completed successfully and inspect the database after joining all workers.
+  verification: Immutable revision, regression output and relevant committed row/receipt or adapter lifecycle
+    evidence
