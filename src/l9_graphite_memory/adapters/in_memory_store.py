@@ -302,6 +302,18 @@ class InMemoryRecordStore:
                 continue
             if record.temporal.recorded_at > recorded_before:
                 continue
+            if (
+                request.recorded_after is not None
+                and record.temporal.recorded_at <= request.recorded_after
+            ):
+                continue
+            if request.author is not None and record.provenance.source_agent_id != request.author:
+                continue
+            if (
+                request.idempotency_key is not None
+                and record.idempotency_key != request.idempotency_key
+            ):
+                continue
             # The tag selector belongs to the predicate, before the window is
             # cut, exactly as in the SQL stores (ADR-039 amendment 2026-11-22).
             if not wanted_tags <= set(record.tags):

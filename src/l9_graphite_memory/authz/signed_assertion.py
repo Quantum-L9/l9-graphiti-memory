@@ -17,6 +17,7 @@ The payload signed is the ASCII string ``<agent_id>|<exp_unix>|<nonce>``.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import json
@@ -32,8 +33,8 @@ from l9_graphite_memory.authz.derived_grants import expand_grant_field
 from l9_graphite_memory.contracts.identity import (
     ACTOR_REGISTRY_PREFIX,
     AGENT_BINDINGS_REF,
-    GLOBAL_IDENTITY_AUTHORITY_REVISION,
     IDENTITY_ASSERTION_SCHEMA,
+    IDENTITY_AUTHORITY_RECEIPT_ENV,
     IDENTITY_BINDING_REF,
     IDENTITY_PROJECTION_REF,
     IDENTITY_RESOLVER_REF,
@@ -293,19 +294,135 @@ def _coordinate_fragment(value: object, prefix: str) -> str | None:
     return fragment
 
 
+#: Repository whose main revision the consumed identity projection is
+#: generated from.
+GLOBAL_IDENTITY_AUTHORITY_REPOSITORY = "Quantum-L9/.github"
+IDENTITY_PROJECTION_RECEIPT_SCHEMA = "l9.projection-receipt/v1"
+ACTOR_REGISTRY_REF = "l9.actor-registry/global@1"
+SURFACE_REGISTRY_REF = "l9.surface-registry/global@1"
+
+_REVISION_PATTERN = r"^[0-9a-f]{40}$"
+_SEMANTIC_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
+
+
+class IdentityAuthorityReceipt(BaseModel):
+    """The four coordinates the operator-pinned projection receipt binds.
+
+    Built only by :meth:`from_receipt` from server-side configuration
+    (``IDENTITY_AUTHORITY_RECEIPT_ENV``). A resolved identity assertion must
+    carry exactly these values as ``global_identity_authority_revision``,
+    ``identity_projection_digest``, ``actor_registry_digest`` and
+    ``surface_registry_digest`` (ADR-083, 2026-12-01). It grants nothing.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    global_identity_authority_revision: str = Field(pattern=_REVISION_PATTERN)
+    identity_projection_digest: str = Field(pattern=_SEMANTIC_DIGEST_PATTERN)
+    actor_registry_digest: str = Field(pattern=_SEMANTIC_DIGEST_PATTERN)
+    surface_registry_digest: str = Field(pattern=_SEMANTIC_DIGEST_PATTERN)
+
+    @classmethod
+    def from_receipt(cls, receipt: Mapping[str, Any]) -> IdentityAuthorityReceipt:
+        """Read the bound coordinates from an ``l9.projection-receipt/v1`` mapping.
+
+        Raises ``ValueError`` (``TypeError`` for a non-object) naming the first
+        member that is missing or wrong.
+        Nothing is defaulted: a receipt for another projection, another
+        authority repository or another registry is refused.
+        """
+
+        def member(parent: Mapping[str, Any], key: str, where: str) -> Any:
+            value = parent.get(key)
+            if value is None:
+                raise ValueError(f"identity authority receipt lacks {where}{key}")
+            return value
+
+        def mapping(parent: Mapping[str, Any], key: str, where: str) -> Mapping[str, Any]:
+            value = member(parent, key, where)
+            if not isinstance(value, Mapping):
+                raise TypeError(f"identity authority receipt {where}{key} is not an object")
+            return value
+
+        def expect(parent: Mapping[str, Any], key: str, where: str, expected: str) -> None:
+            if member(parent, key, where) != expected:
+                raise ValueError(f"identity authority receipt {where}{key} is not {expected}")
+
+        if not isinstance(receipt, Mapping):
+            raise TypeError("identity authority receipt is not an object")
+        expect(receipt, "schema", "", IDENTITY_PROJECTION_RECEIPT_SCHEMA)
+        projection = mapping(receipt, "projection", "")
+        expect(projection, "artifact_ref", "projection.", IDENTITY_PROJECTION_REF)
+        expect(projection, "source_repository", "projection.", GLOBAL_IDENTITY_AUTHORITY_REPOSITORY)
+        sources = mapping(projection, "sources", "projection.")
+        actor = mapping(sources, "actor_registry", "projection.sources.")
+        expect(actor, "artifact_ref", "projection.sources.actor_registry.", ACTOR_REGISTRY_REF)
+        surface = mapping(sources, "surface_registry", "projection.sources.")
+        expect(
+            surface, "artifact_ref", "projection.sources.surface_registry.", SURFACE_REGISTRY_REF
+        )
+        output = mapping(receipt, "output", "")
+        return cls(
+            global_identity_authority_revision=member(projection, "source_revision", "projection."),
+            identity_projection_digest=member(output, "digest", "output."),
+            actor_registry_digest=member(actor, "digest", "projection.sources.actor_registry."),
+            surface_registry_digest=member(
+                surface, "digest", "projection.sources.surface_registry."
+            ),
+        )
+
+
+@functools.lru_cache(maxsize=4)
+def _parse_identity_authority_receipt(text: str) -> IdentityAuthorityReceipt:
+    try:
+        data = json.loads(text)
+        return IdentityAuthorityReceipt.from_receipt(data)
+    except (ValueError, TypeError) as exc:
+        raise AuthenticationError(
+            f"{IDENTITY_AUTHORITY_RECEIPT_ENV} is not a valid identity authority receipt: {exc}"
+        ) from exc
+
+
+def load_identity_authority_receipt(
+    environ: Mapping[str, str] | None = None,
+) -> IdentityAuthorityReceipt:
+    """Read the operator-pinned identity projection receipt.
+
+    The receipt is server-side configuration (``IDENTITY_AUTHORITY_RECEIPT_ENV``),
+    never request data. Unset, empty or malformed configuration refuses every
+    canonical identity assertion: there is no built-in revision to fall back to
+    (ADR-083, 2026-12-01).
+    """
+
+    source = os.environ if environ is None else environ
+    text = source.get(IDENTITY_AUTHORITY_RECEIPT_ENV, "").strip()
+    if not text:
+        raise AuthenticationError(
+            f"{IDENTITY_AUTHORITY_RECEIPT_ENV} is not configured; "
+            "canonical identity assertions are refused"
+        )
+    return _parse_identity_authority_receipt(text)
+
+
 def verify_canonical_identity_assertion(
     raw: Mapping[str, Any],
     *,
     supplied_hmac: str,
     agent_id: str,
     signing_key: str | bytes,
+    authority_receipt: IdentityAuthorityReceipt | None = None,
 ) -> IdentityAssertion:
     """Verify canonical identity evidence against the already-authenticated agent.
 
     Authentication of the signed-agent token has already proved key possession
     for ``agent_id``. This checks that the supplied identity assertion was
-    resolved, was not altered in transport, and names that same actor. It does
-    not read roles or namespaces from the assertion.
+    resolved, was not altered in transport, names that same actor, and was
+    produced from the identity projection the operator pinned. It does not read
+    roles or namespaces from the assertion.
+
+    ``authority_receipt`` defaults to the operator-pinned receipt
+    (:func:`load_identity_authority_receipt`); it is never taken from the
+    assertion.
     """
 
     if not isinstance(raw, Mapping):
@@ -343,14 +460,22 @@ def verify_canonical_identity_assertion(
     )
     if not surface_ok:
         raise AuthenticationError("malformed surface coordinate")
-    _verify_assertion_provenance(parsed, agent_id=agent_id)
+    receipt = (
+        authority_receipt if authority_receipt is not None else (load_identity_authority_receipt())
+    )
+    _verify_assertion_provenance(parsed, agent_id=agent_id, authority_receipt=receipt)
     return parsed
 
 
 _SEMANTIC_DIGEST_RE = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 
 
-def _verify_assertion_provenance(parsed: IdentityAssertion, *, agent_id: str) -> None:
+def _verify_assertion_provenance(
+    parsed: IdentityAssertion,
+    *,
+    agent_id: str,
+    authority_receipt: IdentityAuthorityReceipt,
+) -> None:
     """Require the provenance the global contract makes mandatory on a resolved assertion.
 
     An assertion that resolves an actor without saying which resolver produced
@@ -358,7 +483,8 @@ def _verify_assertion_provenance(parsed: IdentityAssertion, *, agent_id: str) ->
     projection was generated from, and which bindings tied the runtime to the
     actor is not evidence memory may consume. This is assertion consumption,
     not identity re-derivation: memory compares coordinates to pinned
-    constants and never fetches the authority it names.
+    constants and to the operator-pinned projection receipt, and never fetches
+    the authority it names.
     """
 
     if not parsed.evidence_refs:
@@ -378,7 +504,7 @@ def _verify_assertion_provenance(parsed: IdentityAssertion, *, agent_id: str) ->
                 f"identity assertion governing coordinate {key} is not a semantic digest"
             )
     expected = {
-        "global_identity_authority_revision": GLOBAL_IDENTITY_AUTHORITY_REVISION,
+        **authority_receipt.model_dump(),
         "identity_projection_ref": IDENTITY_PROJECTION_REF,
         "identity_binding_ref": IDENTITY_BINDING_REF,
         "agent_bindings_ref": AGENT_BINDINGS_REF,

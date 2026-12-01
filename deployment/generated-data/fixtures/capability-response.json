@@ -33,7 +33,8 @@
       "implementation_surface",
       "rejected_approach",
       "context_requirement",
-      "artifact_lineage"
+      "artifact_lineage",
+      "session_continuation"
     ],
     "supported_reuse_outcomes": [
       "accelerated_execution",

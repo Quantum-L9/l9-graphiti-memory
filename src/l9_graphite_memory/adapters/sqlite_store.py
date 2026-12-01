@@ -256,6 +256,9 @@ class SQLiteRecordStore:
             "CREATE INDEX IF NOT EXISTS idx_records_namespace_time ON memory_records(tenant_id, namespace, valid_from, valid_to)",
             "CREATE INDEX IF NOT EXISTS idx_records_state_class ON memory_records(state, memory_class)",
             "CREATE INDEX IF NOT EXISTS idx_records_digest ON memory_records(tenant_id, namespace, normalized_digest)",
+            # M-C1 read selectors: index-only DDL, no schema version bump.
+            "CREATE INDEX IF NOT EXISTS idx_records_source_agent ON memory_records(tenant_id, json_extract(provenance_json, '$.source_agent_id'))",
+            "CREATE INDEX IF NOT EXISTS idx_records_recorded ON memory_records(tenant_id, namespace, recorded_at)",
             """
             CREATE TABLE IF NOT EXISTS memory_status_events (
                 event_id TEXT PRIMARY KEY,
@@ -850,6 +853,17 @@ class SQLiteRecordStore:
             class_marks = ",".join("?" for _ in request.memory_classes)
             where.append(f"memory_class IN ({class_marks})")
             params.extend(item.value for item in request.memory_classes)
+        if request.recorded_after is not None:
+            where.append("recorded_at > ?")
+            params.append(_dt(request.recorded_after))
+        if request.author is not None:
+            # Served by idx_records_source_agent (an expression index on the
+            # same json_extract term).
+            where.append("json_extract(provenance_json, '$.source_agent_id') = ?")
+            params.append(request.author)
+        if request.idempotency_key is not None:
+            where.append("idempotency_key = ?")
+            params.append(request.idempotency_key)
         if request.tags:
             # The tag selector is part of the predicate, so the recency window
             # is cut over tag matches only (ADR-039 amendment 2026-11-22): no requested tag may be

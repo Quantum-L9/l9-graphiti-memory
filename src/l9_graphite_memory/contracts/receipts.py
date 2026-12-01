@@ -234,6 +234,11 @@ class SearchReceipt(BaseModel):
     include_superseded: bool | None = None
     include_archived: bool | None = None
     min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    # M-C1 selectors (canonicalization v2). ``None`` means the request did not
+    # carry the selector; a consumer older than M-0 tolerates these fields.
+    author: str | None = None
+    recorded_after: datetime | None = None
+    idempotency_key: str | None = None
     selector_canonicalization: str | None = None
     request_digest: str | None = None
     hits: tuple[SearchHit, ...] = ()

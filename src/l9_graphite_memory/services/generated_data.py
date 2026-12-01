@@ -5,8 +5,8 @@
 #   layer: service
 #   owner: memory-control-plane
 #   status: active
-#   version: 1.2.0
-#   updated: 2026-10-02
+#   version: 1.3.0
+#   updated: 2026-12-01
 
 """Narrow generated-data operations. Durable writes use MemoryService.write only."""
 
@@ -34,6 +34,7 @@ from l9_graphite_memory.contracts.generated_data import (
     MemoryReuseStatus,
     SourceInvalidationReceipt,
     SourceInvalidationRequest,
+    memory_class_for,
 )
 from l9_graphite_memory.errors import AdmissionError, AuthorizationError, StoreError
 from l9_graphite_memory.services.memory_service import MemoryService
@@ -50,11 +51,15 @@ class GeneratedDataService:
     ) -> MemoryCandidateIngestionResult:
         candidate = GovernedMemoryCandidate.model_validate(payload)
         namespace = candidate.namespace()
+        # The candidate's type decides its stored class (M-H1); an unsupported
+        # type was already refused by the contract and is refused again here
+        # rather than defaulted.
+        memory_class = memory_class_for(candidate.knowledge.primary_class)
         knowledge = candidate.knowledge.model_dump(mode="json")
         source = candidate.source.model_dump(mode="json")
         request = MemoryWriteRequest(
             namespace=namespace,
-            memory_class=MemoryClass.SEMANTIC,
+            memory_class=memory_class,
             content=candidate.knowledge.statement,
             provenance=Provenance(
                 source="cursor-governance-generated-data",
