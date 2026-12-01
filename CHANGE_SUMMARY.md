@@ -304,3 +304,8 @@ Decision D13 adds M-0 to the release set. M-0 is pending as #208, which has not 
 - #205 (G3, the headless OAuth client) moves to 3.1.1 (decisions D10, D13).
 - #204 (G4, reader attribution) moves to 3.2.0, inside the MEM-STATE-01 L2 sequence (spec approved by decision D16).
 - XL-06, the group-policy follow-on from Layer 3, and the Layer 2 follow-up audit (retrieval recall benchmark, Neo4j template confinement, concurrent maintenance runs, outbox lease fencing, and live Neo4j and Graphiti witnesses) are out of scope.
+
+## 3.2.0 — unreleased
+
+- **Graph-qualification model stack as a configured port (#192).** Every model role is repository-variable configuration, so no provider is named in code. The default is DeepSeek: `deepseek-v4-pro` for the deep role and `deepseek-flash` for the small role. ADR-093 is amended (2026-11-30).
+- **Accepted reasoning effort and refreshed corpus projection (#191).** The qualification harness sends an OpenAI small model only a reasoning effort it accepts. The repository corpus projection is refreshed at `Quantum-L9/.github@d0d2927`.
