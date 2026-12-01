@@ -204,3 +204,24 @@ provisions of:
 ADR-098's choice of MCP Streamable HTTP as the remote transport is retained.
 Server-derived authorization, lifecycle parity onto `MemoryService`, and the
 atomic local `client_config` rules are retained. Superseded by none.
+
+## Amendment — Cursor native client entry (2026-12-01)
+
+**Decision date:** 2026-12-01 (campaign memory-last-mile-v1, lane CURSOR-HTTP).
+
+"Hosted Cursor and Claude connections are host-managed OAuth, owned by those
+clients, and are outside this pull request" stays true of the OAuth flow and
+its tokens. What this package now writes is the Cursor *configuration* that
+points Cursor at the hosted resource: `client_config` emits a native Streamable
+HTTP entry whose `url` is the resource identifier above and whose `auth` names
+only the public `cursor-native` PKCE client id and the Memory scopes (ADR-064,
+2026-12-01 amendment). It carries no secret, bearer or header, so it introduces
+no hosted credential and no fallback door.
+
+The native HTTP entry is the managed default (CTO decision, 2026-12-01): an
+unqualified install writes it. The local stdio entry stays in the tree as an
+explicit opt-in transport. That is the
+"legacy code until a later change removes it" this record already allows; it
+is not a hosted door, and the http entry is the one that matches the hosted
+contract. This amendment does not supply the live PKCE audience receipt the
+Invariants require.

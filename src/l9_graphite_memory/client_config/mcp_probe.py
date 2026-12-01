@@ -32,7 +32,7 @@ from typing import Any
 
 from l9_graphite_memory.errors import ConfigurationError
 
-from .contracts import ClientConfigStatus, ProbeReceipt, ProbeStep
+from .contracts import ClientConfigStatus, ManagedTransport, ProbeReceipt, ProbeStep
 from .cursor import managed_server_entry
 
 REQUIRED_TOOL_NAMES: tuple[str, ...] = (
@@ -175,8 +175,8 @@ def probe_generated_server(
     it launches the entry the configurator would generate for ``interpreter``.
     """
     if argv is None:
-        entry = managed_server_entry(interpreter)
-        argv = (entry.command, *entry.args)
+        entry = managed_server_entry(interpreter, transport=ManagedTransport.STDIO)
+        argv = entry.argv
         argv_source = "generated"
     else:
         if not argv or not str(argv[0]).strip():
@@ -298,6 +298,8 @@ def probe_installed_entry(
             entry = servers.get(MANAGED_SERVER_KEY) if isinstance(servers, dict) else None
             command = entry.get("command") if isinstance(entry, dict) else None
             args = entry.get("args") if isinstance(entry, dict) else None
+            if inspection.managed_entry_transport is ManagedTransport.HTTP:
+                return remote_entry_not_probed(path)
             if not isinstance(command, str) or not command.strip():
                 reasons.append("installed managed entry has no command")
             elif not isinstance(args, list):
@@ -314,6 +316,24 @@ def probe_installed_entry(
         )
     return probe_generated_server(
         env=env, timeout_seconds=timeout_seconds, argv=argv, config_path=str(path)
+    )
+
+
+REMOTE_ENTRY_REASON = (
+    "managed entry is native Streamable HTTP; its OAuth authorization and "
+    "connection are host-managed by Cursor and no local stdio probe proves them "
+    "(ADR-064 2026-10-13 amendment, ADR-100)"
+)
+
+
+def remote_entry_not_probed(path: Path | None = None) -> ProbeReceipt:
+    """Receipt for a remote entry: never ``complete``, never a launched argv."""
+    return ProbeReceipt(
+        status=ClientConfigStatus.BLOCKED,
+        command_argv=(),
+        argv_source="installed" if path is not None else "generated",
+        config_path=str(path) if path is not None else None,
+        reasons=(REMOTE_ENTRY_REASON,),
     )
 
 

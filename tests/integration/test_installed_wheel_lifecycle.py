@@ -161,14 +161,56 @@ def test_installed_wheel_cursor_client_lifecycle_proves_installed_entry(
     cwd.mkdir()
     config = tmp_path / "home" / ".cursor" / "mcp.json"
 
+    # Default (ADR-100): the native Streamable HTTP entry for the hosted
+    # resource, Cursor static OAuth with the public cursor-native client.
     code, installed, _ = _run(env, cwd, "client", "cursor", "install", "--path", str(config))
     assert code == 0 and installed["status"] == "complete"
+    assert installed["transport"] == "http"
+    written = json.loads(config.read_text(encoding="utf-8"))
+    entry = written["mcpServers"]["l9-graphite-memory"]
+    assert entry == {
+        "type": "http",
+        "url": "https://memory.quantumaipartners.com/mcp",
+        "auth": {
+            "CLIENT_ID": "nj06T2YsyZA1z7om0hoHc8DlmNjaZwz6",
+            "scopes": ["memory.read", "memory.write"],
+        },
+    }
+    assert installed["server_url"] == entry["url"]
+    assert list(installed["command_argv"]) == []
+    assert (config.stat().st_mode & 0o777) == 0o600
+    code, status, _ = _run(env, cwd, "client", "cursor", "status", "--path", str(config))
+    assert code == 0 and status["status"] == "complete" and status["warnings"] == []
+    # A remote entry is never "proved" by launching something locally.
+    code, remote, _ = _run(
+        env, cwd, "client", "cursor", "verify", "--path", str(config), "--timeout", "90"
+    )
+    assert code == 1
+    assert remote["status"] == "blocked"
+    assert remote["argv_source"] == "installed" and list(remote["command_argv"]) == []
+
+    # Explicit stdio opt-in: the installed entry launches and completes the handshake.
+    code, installed, _ = _run(
+        env, cwd, "client", "cursor", "install", "--transport", "stdio", "--path", str(config)
+    )
+    assert code == 0 and installed["status"] == "complete"
+    assert installed["transport"] == "stdio"
     written = json.loads(config.read_text(encoding="utf-8"))
     entry = written["mcpServers"]["l9-graphite-memory"]
     assert "env" not in entry and entry["args"][-2:] == ["--transport", "stdio"]
 
     code, verified, stderr = _run(
-        env, cwd, "client", "cursor", "verify", "--path", str(config), "--timeout", "90"
+        env,
+        cwd,
+        "client",
+        "cursor",
+        "verify",
+        "--transport",
+        "stdio",
+        "--path",
+        str(config),
+        "--timeout",
+        "90",
     )
     assert code == 0, stderr
     assert verified["status"] == "complete"

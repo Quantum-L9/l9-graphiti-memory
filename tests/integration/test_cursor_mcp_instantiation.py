@@ -90,6 +90,8 @@ def test_cli_client_cursor_verify_returns_receipt_json(tmp_path: Path) -> None:
             "client",
             "cursor",
             "verify",
+            "--transport",
+            "stdio",
             "--timeout",
             "60",
         ],
@@ -109,7 +111,16 @@ def test_cli_client_cursor_lifecycle_round_trip(tmp_path: Path) -> None:
 
     def run(*args: str) -> dict:
         result = subprocess.run(
-            [sys.executable, "-m", "l9_graphite_memory.cli", "client", "cursor", *args],
+            [
+                sys.executable,
+                "-m",
+                "l9_graphite_memory.cli",
+                "client",
+                "cursor",
+                *args,
+                "--transport",
+                "stdio",
+            ],
             check=True,
             capture_output=True,
             text=True,
@@ -137,7 +148,16 @@ def test_cli_client_cursor_verify_probes_the_installed_entry(tmp_path: Path) -> 
 
     def run(*args: str, check: bool = True) -> tuple[int, dict]:
         result = subprocess.run(
-            [sys.executable, "-m", "l9_graphite_memory.cli", "client", "cursor", *args],
+            [
+                sys.executable,
+                "-m",
+                "l9_graphite_memory.cli",
+                "client",
+                "cursor",
+                *args,
+                "--transport",
+                "stdio",
+            ],
             check=False,
             capture_output=True,
             text=True,
@@ -177,3 +197,41 @@ def test_probe_installed_entry_refuses_a_symlinked_config(tmp_path: Path) -> Non
     assert receipt.status == ClientConfigStatus.FAILED
     assert receipt.command_argv == ()
     assert "target path is a symlink" in receipt.reasons
+
+
+def test_cli_client_cursor_http_lifecycle_round_trip(tmp_path: Path) -> None:
+    """The installed-package CLI writes, keeps and removes the remote entry."""
+    env = _isolated_env(tmp_path)
+    config_path = tmp_path / "cursor" / "mcp.json"
+
+    def run(*args: str, check: bool = True) -> dict:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "l9_graphite_memory.cli",
+                "client",
+                "cursor",
+                *args,
+                "--path",
+                str(config_path),
+                "--transport",
+                "http",
+            ],
+            check=check,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        return json.loads(result.stdout)
+
+    installed = run("install")
+    assert installed["status"] == "complete"
+    assert installed["transport"] == "http"
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["l9-graphite-memory"]
+    assert entry["type"] == "http"
+    assert set(entry["auth"]) == {"CLIENT_ID", "scopes"}
+    assert (config_path.stat().st_mode & 0o777) == 0o600
+    assert run("install")["status"] == "unchanged"
+    assert run("verify", check=False)["status"] == "blocked"
+    assert run("uninstall")["status"] == "complete"
