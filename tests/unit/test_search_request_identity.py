@@ -83,7 +83,8 @@ def test_the_identity_covers_every_selector_the_planner_filters_on() -> None:
         assert selector in identity, f"{selector} changes the result set and must be bound"
     assert identity["query"] == "task"
     assert identity["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION_V2
-    assert SEARCH_SELECTOR_CANONICALIZATION == SEARCH_SELECTOR_CANONICALIZATION_V2
+    # The highest served is v3 since M-E as_of (D41); a v2 request is still v2 above.
+    assert SEARCH_SELECTOR_CANONICALIZATION == SEARCH_SELECTOR_CANONICALIZATION_V3
 
 
 def test_as_of_binds_under_v3_and_leaves_v1_v2_identities_unchanged() -> None:

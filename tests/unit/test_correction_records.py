@@ -413,3 +413,33 @@ def test_search_receipt_reports_the_request_canonicalization(service, store) -> 
     )
     assert plain.selector_canonicalization == "memory.search-selectors/v1"
     assert dated.selector_canonicalization == "memory.search-selectors/v3"
+
+
+def test_the_capability_advertises_v3_and_a_strict_3_1_0_client_still_binds_it() -> None:
+    """The server answers ``as_of`` under v3, so it advertises v3 (D41 nit).
+
+    A 3.1.0 client's capability model has no ``search_selector_canonicalization``
+    and forbids extra fields; its M-0 response parsing drops the field it does
+    not know, so advertising v3 cannot break it.
+    """
+
+    from pydantic import ConfigDict, create_model
+
+    from l9_graphite_memory.contracts import ControlPlaneCapabilities
+    from l9_graphite_memory.remote_client import RemoteMemoryClient
+
+    advertised = ControlPlaneCapabilities().model_dump(mode="json")
+    assert advertised["search_selector_canonicalization"] == "memory.search-selectors/v3"
+
+    fields: dict[str, Any] = {
+        name: (info.annotation, info)
+        for name, info in ControlPlaneCapabilities.model_fields.items()
+        if name != "search_selector_canonicalization"
+    }
+    shaped_3_1_0 = create_model(  # type: ignore[call-overload]
+        "ControlPlaneCapabilities",
+        __config__=ConfigDict(frozen=True, extra="forbid"),
+        **fields,
+    )
+    bound = RemoteMemoryClient._typed(shaped_3_1_0, advertised)
+    assert not hasattr(bound, "search_selector_canonicalization")

@@ -258,8 +258,10 @@ class MemorySearchRequest(BaseModel):
 SEARCH_SELECTOR_CANONICALIZATION_V1 = "memory.search-selectors/v1"
 SEARCH_SELECTOR_CANONICALIZATION_V2 = "memory.search-selectors/v2"
 SEARCH_SELECTOR_CANONICALIZATION_V3 = "memory.search-selectors/v3"
-#: The highest canonicalization this package serves.
-SEARCH_SELECTOR_CANONICALIZATION = SEARCH_SELECTOR_CANONICALIZATION_V2
+#: The highest canonicalization this package serves: v3 since ``as_of`` (M-E).
+#: Advertised as ``search_selector_canonicalization``; each request is still
+#: answered under the lowest canonicalization its own selectors need.
+SEARCH_SELECTOR_CANONICALIZATION = SEARCH_SELECTOR_CANONICALIZATION_V3
 
 
 def normalize_tag_selector(value: tuple[str, ...]) -> tuple[str, ...]:
