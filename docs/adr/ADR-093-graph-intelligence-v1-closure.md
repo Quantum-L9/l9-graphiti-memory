@@ -315,3 +315,14 @@ names for it. `MODEL_NAME` stays `gpt-5.5` (no retirement announced).
   run proves or refutes it; `vars.L9_QUAL_SMALL_MODEL_NAME` overrides the
   default without a code change.
 - Rollback: set `vars.L9_QUAL_SMALL_MODEL_NAME`; no older default is usable.
+
+## Amendment 2026-11-30: reasoning effort
+
+The first live runs on `gpt-5.6-luna` failed before reaching the reranker:
+graphiti-core 0.30.2's automatic effort sends `reasoning.effort: "minimal"` to
+every reasoning model outside the `gpt-5.5` family, and `gpt-5.6-luna` refuses
+it (`400 unsupported_value`; it accepts `none`, `low`, `medium`, `high`,
+`xhigh` and `max`). The harness now passes an explicit effort, `none` by
+default (`L9_QUAL_REASONING_EFFORT`, a repository variable in the workflow),
+which is what `gpt-5.5` already received. The logprobs risk recorded above is
+still open until a run reaches the reranker.
