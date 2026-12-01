@@ -5,8 +5,8 @@
 #   layer: contract
 #   owner: memory-control-plane
 #   status: active
-#   version: 1.2.0
-#   updated: 2026-10-02
+#   version: 1.3.0
+#   updated: 2026-12-01
 
 """Governed generated-data ingress contracts. Cursor-Governance remains control plane."""
 
@@ -14,31 +14,78 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from enum import Enum
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
+
+from .enums import MemoryClass
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .memory import MemoryRecord
 
-SUPPORTED_CLASSES = frozenset(
+#: The MemoryClass each governed-candidate type is stored as (MEM-STATE-01 M-H1,
+#: X11/X15). ``primary_class`` names a governed-candidate *type*, not a memory
+#: class; this table is the only place that type becomes a class, and it is total
+#: over the supported types by construction (``SUPPORTED_CLASSES`` is its key set).
+#: No type maps to ``identity`` or ``preference``: those classes need
+#: purpose-bound consent and explicit evidence, which this path never carries.
+CANDIDATE_CLASS_MAP: Mapping[str, MemoryClass] = MappingProxyType(
     {
-        "repository_fact",
-        "dependency_finding",
-        "implementation_surface",
-        "rejected_approach",
-        "context_requirement",
-        "artifact_lineage",
+        "repository_fact": MemoryClass.SEMANTIC,
+        "dependency_finding": MemoryClass.OBSERVATION,
+        "implementation_surface": MemoryClass.SEMANTIC,
+        "rejected_approach": MemoryClass.DECISION,
+        "context_requirement": MemoryClass.CONSTRAINT,
+        "artifact_lineage": MemoryClass.META,
         # A Cursor-Governance session continuation capsule: the structured
-        # successor of the provider-only PICKUP episode (ADR-082). The capsule
-        # rides in ``knowledge.structured_payload`` losslessly; the statement
-        # is its human-readable summary for retrieval.
-        "session_continuation",
+        # successor of the provider-only PICKUP episode (ADR-082). It is a
+        # candidate type stored as ``semantic`` (X11), never a class. The
+        # capsule rides in ``knowledge.structured_payload`` losslessly; the
+        # statement is its human-readable summary for retrieval.
+        "session_continuation": MemoryClass.SEMANTIC,
     }
 )
+SUPPORTED_CLASSES = frozenset(CANDIDATE_CLASS_MAP)
+#: Error type of the typed refusal of an unknown or invalid ``primary_class``.
+UNSUPPORTED_CLASS_ERROR_TYPE = "unsupported_generated_data_class"
+
+
+class UnsupportedGeneratedDataClass(ValueError):
+    """A governed candidate named a ``primary_class`` this memory does not admit.
+
+    Typed refusal (M-H1): an unknown or invalid type is never defaulted to a
+    memory class. It stays a ``ValueError`` so every existing door that refuses
+    malformed candidate payloads refuses this one the same way.
+    """
+
+    error_type = UNSUPPORTED_CLASS_ERROR_TYPE
+
+    def __init__(self, primary_class: object) -> None:
+        self.primary_class = primary_class
+        super().__init__(
+            f"unsupported generated-data class: {primary_class!r} "
+            f"(primary_class must be one of {', '.join(sorted(SUPPORTED_CLASSES))})"
+        )
+
+
+def memory_class_for(primary_class: object) -> MemoryClass:
+    """Return the MemoryClass a governed-candidate type is stored as.
+
+    Raises :class:`UnsupportedGeneratedDataClass` for anything not in
+    :data:`CANDIDATE_CLASS_MAP`; there is no default.
+    """
+
+    if not isinstance(primary_class, str) or primary_class not in CANDIDATE_CLASS_MAP:
+        raise UnsupportedGeneratedDataClass(primary_class)
+    return CANDIDATE_CLASS_MAP[primary_class]
+
+
 VISIBILITY_TEMPLATES = {
     "campaign_local": "campaign/{campaign_id}",
     "repository_local": "repository/{repository}",
@@ -168,7 +215,11 @@ class GovernedMemoryCandidate(BaseModel):
         if self.kind != "MemoryCandidate":
             raise ValueError("kind must be MemoryCandidate")
         if self.knowledge.primary_class not in SUPPORTED_CLASSES:
-            raise ValueError(f"unsupported generated-data class: {self.knowledge.primary_class}")
+            raise PydanticCustomError(
+                UNSUPPORTED_CLASS_ERROR_TYPE,
+                "unsupported generated-data class: {primary_class}",
+                {"primary_class": self.knowledge.primary_class},
+            )
         if self.governance.authority_class != "advisory":
             raise ValueError("authority_class must be advisory")
         if self.governance.route != "memory":

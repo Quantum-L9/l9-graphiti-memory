@@ -31,7 +31,9 @@ import itertools
 import json
 import math
 import os
+import shlex
 import ssl
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -88,6 +90,26 @@ REMOTE_TIMEOUT_ENV = "L9_MEMORY_REMOTE_TIMEOUT_SECONDS"
 AGENT_ASSERTION_ENV = "L9_MEMORY_AGENT_ASSERTION"
 IDENTITY_ASSERTION_JSON_ENV = "L9_MEMORY_IDENTITY_ASSERTION_JSON"
 IDENTITY_ASSERTION_HMAC_ENV = "L9_MEMORY_IDENTITY_ASSERTION_HMAC"
+#: OAuth access-token providers for the hosted door (ADR-100). Exactly one may
+#: be set; it selects :class:`BearerTokenCredentials`, and the signed-agent
+#: variables above are then neither read nor sent. Each names where the host
+#: keeps a current user-delegated access token; refresh is the host's job.
+#: ``…_ENV`` names the environment variable that holds the token, ``…_FILE`` a
+#: file holding it, ``…_COMMAND`` a command (split like a shell argv, run
+#: without a shell) whose standard output is the token. Every source is read
+#: again on every request, so a token the host refreshes is picked up.
+ACCESS_TOKEN_ENV_ENV = "L9_MEMORY_REMOTE_ACCESS_TOKEN_ENV"
+ACCESS_TOKEN_FILE_ENV = "L9_MEMORY_REMOTE_ACCESS_TOKEN_FILE"
+ACCESS_TOKEN_COMMAND_ENV = "L9_MEMORY_REMOTE_ACCESS_TOKEN_COMMAND"
+ACCESS_TOKEN_PROVIDER_ENVS: tuple[str, ...] = (
+    ACCESS_TOKEN_ENV_ENV,
+    ACCESS_TOKEN_FILE_ENV,
+    ACCESS_TOKEN_COMMAND_ENV,
+)
+#: Bound on one token-provider command; it must not outlive a request.
+ACCESS_TOKEN_COMMAND_TIMEOUT_SECONDS = 30.0
+#: Upper bound on a token read from a file or command.
+MAX_ACCESS_TOKEN_BYTES = 64 * 1024
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 #: A credential this close to expiry is refused before it is sent: it could
@@ -130,6 +152,19 @@ REMOTE_BLOCKED_OPERATIONS: dict[str, str] = {
         "server's filesystem; neither is available to a signed agent over HTTP (ADR-098)"
     ),
 }
+
+
+def _read_selector_arguments(request: MemorySearchRequest | HydrationRequest) -> dict[str, Any]:
+    """The M-C1 read selectors a request sets, in wire form (unset ones omitted)."""
+
+    arguments: dict[str, Any] = {}
+    if request.author is not None:
+        arguments["author"] = request.author
+    if request.recorded_after is not None:
+        arguments["recorded_after"] = request.recorded_after.isoformat()
+    if request.idempotency_key is not None:
+        arguments["idempotency_key"] = request.idempotency_key
+    return arguments
 
 
 class RemoteFailureKind(str, Enum):
@@ -356,6 +391,153 @@ class BearerTokenCredentials:
         return {"Authorization": f"Bearer {_header_safe(token.strip(), 'access token')}"}
 
 
+def _no_token(source: str) -> RemoteMemoryError:
+    """The provider yielded nothing: fail closed, naming only the source."""
+
+    return RemoteMemoryError(
+        RemoteFailureKind.AUTHENTICATION,
+        f"the access token provider ({source}) yielded no token; nothing was sent",
+    )
+
+
+@dataclass(frozen=True)
+class EnvironmentTokenProvider:
+    """Reads the access token from a named environment variable per request.
+
+    Only the variable's name is held; ``environ`` defaults to the live process
+    environment, so a host that rewrites the variable is followed.
+    """
+
+    variable: str
+    environ: Mapping[str, str] | None = field(default=None, repr=False, compare=False)
+
+    def __call__(self) -> str:
+        env = os.environ if self.environ is None else self.environ
+        token = env.get(self.variable, "").strip()
+        if not token:
+            raise _no_token(f"{ACCESS_TOKEN_ENV_ENV}={self.variable}")
+        return token
+
+
+@dataclass(frozen=True)
+class FileTokenProvider:
+    """Reads the access token from a file the host keeps current, per request."""
+
+    path: str
+
+    def __call__(self) -> str:
+        try:
+            with open(self.path, "rb") as handle:
+                raw = handle.read(MAX_ACCESS_TOKEN_BYTES + 1)
+        except OSError as exc:
+            raise RemoteMemoryError(
+                RemoteFailureKind.AUTHENTICATION,
+                f"the access token provider ({ACCESS_TOKEN_FILE_ENV}) could not be read: "
+                f"{type(exc).__name__}; nothing was sent",
+            ) from None
+        return _decoded_token(raw, ACCESS_TOKEN_FILE_ENV)
+
+
+@dataclass(frozen=True)
+class CommandTokenProvider:
+    """Runs a host command whose standard output is the access token, per request.
+
+    The command runs without a shell; its output and error streams are never
+    echoed, because either may carry the token. ``repr`` omits the argv, which
+    the host may have written with a secret in it.
+    """
+
+    argv: tuple[str, ...] = field(repr=False)
+    timeout_seconds: float = ACCESS_TOKEN_COMMAND_TIMEOUT_SECONDS
+
+    def __post_init__(self) -> None:
+        if not self.argv or not self.argv[0]:
+            raise _configuration(f"{ACCESS_TOKEN_COMMAND_ENV} must name a command")
+
+    def __call__(self) -> str:
+        try:
+            # Host-configured argv, run without a shell.
+            completed = subprocess.run(
+                list(self.argv),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=self.timeout_seconds,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RemoteMemoryError(
+                RemoteFailureKind.AUTHENTICATION,
+                f"the access token provider ({ACCESS_TOKEN_COMMAND_ENV}) did not finish within "
+                f"{self.timeout_seconds:g}s; nothing was sent",
+            ) from None
+        except OSError as exc:
+            raise RemoteMemoryError(
+                RemoteFailureKind.AUTHENTICATION,
+                f"the access token provider ({ACCESS_TOKEN_COMMAND_ENV}) could not run: "
+                f"{type(exc).__name__}; nothing was sent",
+            ) from None
+        if completed.returncode != 0:
+            raise RemoteMemoryError(
+                RemoteFailureKind.AUTHENTICATION,
+                f"the access token provider ({ACCESS_TOKEN_COMMAND_ENV}) exited "
+                f"{completed.returncode}; nothing was sent",
+            )
+        return _decoded_token(completed.stdout, ACCESS_TOKEN_COMMAND_ENV)
+
+
+def _decoded_token(raw: bytes, source: str) -> str:
+    if len(raw) > MAX_ACCESS_TOKEN_BYTES:
+        raise RemoteMemoryError(
+            RemoteFailureKind.AUTHENTICATION,
+            f"the access token provider ({source}) yielded more than "
+            f"{MAX_ACCESS_TOKEN_BYTES} bytes; nothing was sent",
+        )
+    try:
+        token = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        raise RemoteMemoryError(
+            RemoteFailureKind.AUTHENTICATION,
+            f"the access token provider ({source}) yielded a non-ASCII value; nothing was sent",
+        ) from None
+    if not token:
+        raise _no_token(source)
+    return token
+
+
+def bearer_credentials_from_environment(
+    environ: Mapping[str, str] | None = None,
+) -> BearerTokenCredentials | None:
+    """The OAuth bearer credentials an environment selects, or ``None``.
+
+    ``None`` means no access-token provider is configured. More than one is
+    ambiguous and refused. Only the provider's location is read here; the
+    token itself is read per request.
+    """
+
+    env = os.environ if environ is None else environ
+    selected = [name for name in ACCESS_TOKEN_PROVIDER_ENVS if env.get(name, "").strip()]
+    if not selected:
+        return None
+    if len(selected) > 1:
+        raise _configuration("set exactly one access token provider; found " + ", ".join(selected))
+    name = selected[0]
+    value = env[name].strip()
+    provider: Callable[[], str]
+    if name == ACCESS_TOKEN_ENV_ENV:
+        provider = EnvironmentTokenProvider(value, environ)
+    elif name == ACCESS_TOKEN_FILE_ENV:
+        provider = FileTokenProvider(value)
+    else:
+        try:
+            argv = tuple(shlex.split(value))
+        except ValueError:
+            raise _configuration(
+                f"{ACCESS_TOKEN_COMMAND_ENV} is not a valid command line"
+            ) from None
+        provider = CommandTokenProvider(argv)
+    return BearerTokenCredentials(provider)
+
+
 CredentialSource = AgentCredentials | BearerTokenCredentials | Callable[[], AgentCredentials]
 
 
@@ -504,9 +686,14 @@ class RemoteMemoryClient:
             timeout = float(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_SECONDS
         except ValueError:
             raise _configuration(f"{REMOTE_TIMEOUT_ENV} must be a number of seconds") from None
+        # An OAuth access-token provider selects the hosted door's credential
+        # (ADR-100); a signed-agent assertion is then never read or sent.
+        credentials: CredentialSource = bearer_credentials_from_environment(
+            environ
+        ) or AgentCredentials.from_environment(env)
         return cls(
             selected,
-            AgentCredentials.from_environment(env),
+            credentials,
             timeout_seconds=timeout,
             ssl_context=ssl_context,
         )
@@ -923,6 +1110,7 @@ class RemoteMemoryClient:
         }
         if request.recorded_before is not None:
             arguments["recorded_before"] = request.recorded_before.isoformat()
+        arguments.update(_read_selector_arguments(request))
         receipt = self._typed(SearchReceipt, self.call("search", arguments))
         # The selectors this client sent mean what its canonicalization says.
         # A server applying another one (or reporting none) may have ignored a
@@ -951,6 +1139,9 @@ class RemoteMemoryClient:
             "token_budget": request.token_budget,
             "max_records": request.max_records,
             "tags": list(request.tags),
+            # M-C1 selectors are sent only when set: a server that does not
+            # know one refuses the argument (M-0) rather than ignoring it.
+            **_read_selector_arguments(request),
         }
         return self._typed(HydrationResult, self.call("hydrate", arguments))
 
@@ -1014,6 +1205,10 @@ def remote_url_from_environment(environ: Mapping[str, str] | None = None) -> str
 
 
 __all__ = [
+    "ACCESS_TOKEN_COMMAND_ENV",
+    "ACCESS_TOKEN_ENV_ENV",
+    "ACCESS_TOKEN_FILE_ENV",
+    "ACCESS_TOKEN_PROVIDER_ENVS",
     "AGENT_ASSERTION_ENV",
     "IDENTITY_ASSERTION_HMAC_ENV",
     "IDENTITY_ASSERTION_JSON_ENV",
@@ -1024,9 +1219,13 @@ __all__ = [
     "REMOTE_WRITE_OPERATIONS",
     "AgentCredentials",
     "BearerTokenCredentials",
+    "CommandTokenProvider",
+    "EnvironmentTokenProvider",
+    "FileTokenProvider",
     "RemoteFailureKind",
     "RemoteMemoryClient",
     "RemoteMemoryError",
+    "bearer_credentials_from_environment",
     "normalize_endpoint",
     "remote_url_from_environment",
 ]

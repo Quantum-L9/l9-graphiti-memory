@@ -479,7 +479,9 @@ def test_a_nested_unknown_field_is_dropped_not_refused() -> None:
     assert bound.transports[0].transport == capabilities["transports"][0]["transport"]
 
 
-@pytest.mark.parametrize("canonicalization", ["memory.search-selectors/v0", None])
+@pytest.mark.parametrize(
+    "canonicalization", ["memory.search-selectors/v0", "memory.search-selectors/v1", None]
+)
 def test_a_search_under_another_canonicalization_is_refused(
     canonicalization: str | None,
 ) -> None:
@@ -521,3 +523,60 @@ def test_requests_stay_strict() -> None:
         MemorySearchRequest.model_validate(
             {"query": "x", "namespaces": ["repo-a"], "unknown_selector": "a"}
         )
+
+
+# -- M-C1 read selectors ----------------------------------------------------
+
+
+def _sent_arguments(client: ScriptedClient, tool: str) -> dict[str, Any]:
+    calls = [
+        message["params"]["arguments"]
+        for message in client.sent
+        if message.get("method") == "tools/call" and message["params"]["name"] == tool
+    ]
+    assert len(calls) == 1, client.sent
+    return calls[0]
+
+
+def test_search_sends_the_m_c1_selectors_it_sets() -> None:
+    from datetime import datetime, timezone
+
+    client = ScriptedClient(iter([*handshake(), result(_search_receipt())]))
+    client.search(
+        MemorySearchRequest(
+            query="x",
+            namespaces=("repo-a",),
+            author="agent-a",
+            recorded_after=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            idempotency_key="op-1",
+        )
+    )
+    arguments = _sent_arguments(client, "memory.search")
+    assert arguments["author"] == "agent-a"
+    assert arguments["recorded_after"] == "2026-12-01T00:00:00+00:00"
+    assert arguments["idempotency_key"] == "op-1"
+
+
+def test_search_omits_the_m_c1_selectors_it_does_not_set() -> None:
+    """Unset selectors are not sent, so the wire carries only what was asked."""
+
+    client = ScriptedClient(iter([*handshake(), result(_search_receipt())]))
+    client.search(MemorySearchRequest(query="x", namespaces=("repo-a",)))
+    arguments = _sent_arguments(client, "memory.search")
+    assert not {"author", "recorded_after", "idempotency_key"} & set(arguments)
+
+
+def test_hydrate_sends_the_m_c1_selectors_it_sets() -> None:
+    from l9_graphite_memory.contracts import HydrationRequest
+
+    client = ScriptedClient(iter([*handshake(), RuntimeError("stop after sending")]))
+    with pytest.raises(Exception):  # noqa: B017 -- only the sent arguments matter here
+        client.hydrate(
+            HydrationRequest(
+                task="resume", namespaces=("repo-a",), author="agent-a", idempotency_key="op-1"
+            )
+        )
+    arguments = _sent_arguments(client, "memory.hydrate")
+    assert arguments["author"] == "agent-a"
+    assert arguments["idempotency_key"] == "op-1"
+    assert "recorded_after" not in arguments

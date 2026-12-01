@@ -99,6 +99,11 @@ _SEARCH_RECORDS_ORDER = " ORDER BY recorded_at DESC LIMIT %s"
 # rule the planner applies.
 _SEARCH_BY_CLASS = " AND memory_class IN %s"
 _SEARCH_BY_TAGS = " AND tags_json::jsonb @> %s::jsonb"
+# M-C1 read selectors. The author term is written exactly as the expression
+# index ``idx_records_source_agent`` so the planner can use it.
+_SEARCH_RECORDED_AFTER = " AND recorded_at > %s"
+_SEARCH_BY_AUTHOR = " AND (provenance_json::jsonb->>'source_agent_id') = %s"
+_SEARCH_BY_IDEMPOTENCY_KEY = " AND idempotency_key = %s"
 
 
 @dataclass(frozen=True)
@@ -126,6 +131,18 @@ def _bind_tags(request: MemorySearchRequest) -> Any | None:
     return _json(list(request.tags))
 
 
+def _bind_recorded_after(request: MemorySearchRequest) -> Any | None:
+    return request.recorded_after
+
+
+def _bind_author(request: MemorySearchRequest) -> Any | None:
+    return request.author
+
+
+def _bind_idempotency_key(request: MemorySearchRequest) -> Any | None:
+    return request.idempotency_key
+
+
 # The fixed, ordered selector table. A statement is the base predicate, then the
 # fragment of each selector the request uses in this order, then the order and
 # limit clause; parameters follow the same order. A new selector is a new row,
@@ -133,6 +150,9 @@ def _bind_tags(request: MemorySearchRequest) -> Any | None:
 _SEARCH_SELECTORS: tuple[_SearchSelector, ...] = (
     _SearchSelector(fragment=_SEARCH_BY_CLASS, bind=_bind_memory_classes),
     _SearchSelector(fragment=_SEARCH_BY_TAGS, bind=_bind_tags),
+    _SearchSelector(fragment=_SEARCH_RECORDED_AFTER, bind=_bind_recorded_after),
+    _SearchSelector(fragment=_SEARCH_BY_AUTHOR, bind=_bind_author),
+    _SearchSelector(fragment=_SEARCH_BY_IDEMPOTENCY_KEY, bind=_bind_idempotency_key),
 )
 
 
@@ -353,6 +373,10 @@ class PostgresRecordStore:
             "CREATE INDEX IF NOT EXISTS idx_records_namespace_time ON memory_records(tenant_id, namespace, valid_from, valid_to)",
             "CREATE INDEX IF NOT EXISTS idx_records_state_class ON memory_records(state, memory_class)",
             "CREATE INDEX IF NOT EXISTS idx_records_digest ON memory_records(tenant_id, namespace, normalized_digest)",
+            # M-C1 read selectors: index-only DDL, no schema version bump. The
+            # idempotency selector reuses the existing unique index.
+            "CREATE INDEX IF NOT EXISTS idx_records_source_agent ON memory_records(tenant_id, ((provenance_json::jsonb->>'source_agent_id')))",
+            "CREATE INDEX IF NOT EXISTS idx_records_recorded ON memory_records(tenant_id, namespace, recorded_at)",
             # M-E reverse lookup (which records reference this id): index-only,
             # so a rollback to an earlier release still starts on this store.
             "CREATE INDEX IF NOT EXISTS idx_records_references ON memory_records USING GIN ((references_json::jsonb) jsonb_path_ops)",
