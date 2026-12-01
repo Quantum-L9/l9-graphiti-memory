@@ -283,7 +283,7 @@ Build and CI over the same period:
 
 ### Last-mile campaign (`memory-last-mile-v1`)
 
-The release set is `main` at `1c18d4f` plus #189, #190, #194, #196, #199, #200, #201, #202 and this entry's PR (decision D10). Merged on 2026-12-01: #189 (`b281894`), #190 (`40b3bc1`), #194 (`468906b`), #196 (`6550f2d`), #199 (`9391106`), #200 (`3c2080d`) and #202 (`b233780`). #201 is still open and pending; its bullet below describes the PR as opened.
+The release set is `main` at `1c18d4f` plus #189, #190, #194, #196, #199, #200, #201, #202 and this entry's PR (decision D10). Merged on 2026-12-01: #189 (`b281894`), #190 (`40b3bc1`), #194 (`468906b`), #196 (`6550f2d`), #199 (`9391106`), #200 (`3c2080d`), #202 (`b233780`) and #201 (`caffc26`).
 
 Decision D13 adds M-0 to the release set. M-0 is pending as #208, which has not merged. It covers `remote_client` response tolerance and refusal of `selector_canonicalization`, MCP refusal of unknown arguments, and `ControlPlaneCapabilities.search_selector_canonicalization`. This entry describes it once it merges. #206 (`5dc583e`, the MEM-STATE-01 executable spec under `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/`) is also on `main`. It changes documentation only.
 
