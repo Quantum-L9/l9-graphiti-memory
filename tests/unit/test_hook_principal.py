@@ -285,29 +285,6 @@ def test_a_zero_record_envelope_refuses_every_write() -> None:
         enforce_hook_envelope(principal, "memory.ingest", {"memory_class": "observation"})
 
 
-def test_the_namespace_is_still_decided_by_memory_service(service, principal) -> None:
-    receipt = _write(service, principal, namespace="repo-z")
-    assert receipt.status is not WriteStatus.ADMITTED
-
-
-# --- tool listing ----------------------------------------------------------------
-
-
-def test_a_hook_principal_is_offered_only_its_bound_tools(principal) -> None:
-    names = {item["name"] for item in tool_definitions_for(principal)}
-    assert names == {
-        "memory.ingest",
-        "memory.ingest_governed_candidate",
-        "memory.close",
-        "memory.search",
-    }
-
-
-def test_other_principals_see_the_full_tool_list() -> None:
-    person = MemoryPrincipal(principal_id="p", tenant_id="t")
-    assert tool_definitions_for(person) == tool_definitions()
-
-
 # --- governed candidates: the envelope checks the resolved class (M-H1, D21) ------
 
 
@@ -390,3 +367,26 @@ def test_a_candidate_without_knowledge_is_refused() -> None:
     principal = _semantic_only_principal()
     with pytest.raises(AuthorizationError, match="unsupported generated-data class"):
         enforce_hook_envelope(principal, "memory.ingest_governed_candidate", {"candidate": {}})
+
+
+def test_the_namespace_is_still_decided_by_memory_service(service, principal) -> None:
+    receipt = _write(service, principal, namespace="repo-z")
+    assert receipt.status is not WriteStatus.ADMITTED
+
+
+# --- tool listing ----------------------------------------------------------------
+
+
+def test_a_hook_principal_is_offered_only_its_bound_tools(principal) -> None:
+    names = {item["name"] for item in tool_definitions_for(principal)}
+    assert names == {
+        "memory.ingest",
+        "memory.ingest_governed_candidate",
+        "memory.close",
+        "memory.search",
+    }
+
+
+def test_other_principals_see_the_full_tool_list() -> None:
+    person = MemoryPrincipal(principal_id="p", tenant_id="t")
+    assert tool_definitions_for(person) == tool_definitions()
