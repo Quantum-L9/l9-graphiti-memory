@@ -303,6 +303,9 @@ class PostgresRecordStore:
             "CREATE INDEX IF NOT EXISTS idx_records_namespace_time ON memory_records(tenant_id, namespace, valid_from, valid_to)",
             "CREATE INDEX IF NOT EXISTS idx_records_state_class ON memory_records(state, memory_class)",
             "CREATE INDEX IF NOT EXISTS idx_records_digest ON memory_records(tenant_id, namespace, normalized_digest)",
+            # M-E reverse lookup (which records reference this id): index-only,
+            # so a rollback to an earlier release still starts on this store.
+            "CREATE INDEX IF NOT EXISTS idx_records_references ON memory_records USING GIN ((references_json::jsonb) jsonb_path_ops)",
             """
             CREATE TABLE IF NOT EXISTS memory_status_events (
                 event_id TEXT PRIMARY KEY,
