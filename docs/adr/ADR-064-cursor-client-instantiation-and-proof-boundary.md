@@ -216,3 +216,30 @@ evidenced by anything in this repository:
 
 Until a remote probe and consumer proof exist, no remote instantiation claim
 can be made.
+
+## Amendment — native Streamable HTTP managed entry (2026-12-01)
+
+**Decision date:** 2026-12-01 (campaign memory-last-mile-v1, lane CURSOR-HTTP).
+
+The 2026-10-13 statement that `l9-memory client cursor install` does not write a
+remote HTTP entry is superseded. The configurator now owns two shapes of the
+same managed key, selected by `--transport {stdio,http}`:
+
+- `stdio` — the local entry this ADR was written for, unchanged.
+- `http` — `{"type": "http", "url": <MEMORY_RESOURCE_IDENTIFIER>, "auth":
+  {"CLIENT_ID": <cursor-native public client>, "scopes": ["memory.read",
+  "memory.write"]}}`, Cursor's documented static OAuth form for a remote server
+  (cursor.com/docs/mcp). The client is public PKCE; no `CLIENT_SECRET`, header,
+  bearer, token or `env` block is representable in the entry model.
+
+The http entry inherits every invariant above: single managed key, fail-closed
+inspection, digest-guarded atomic write at 0600, digest-bound backups, frozen
+receipts. Receipts add `transport` and `server_url`; `client-config/v1` is
+unchanged because the fields are additive and optional. A credential found in
+the managed entry on disk is drift that `status` reports and `install` repairs.
+
+The proof boundary is unchanged and now explicit for the remote shape:
+`client cursor verify` launches nothing for an http entry and returns `blocked`.
+The 2026-10-13 rule still holds that no remote instantiation claim can be made
+from this repository: a remote probe, an Auth0 PKCE audience receipt (ADR-100)
+and consumer proof remain outside this package.

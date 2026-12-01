@@ -6,7 +6,7 @@ layer: documentation
 owner: memory-control-plane
 status: active
 version: 2.3.0
-updated: 2026-10-14
+updated: 2026-12-01
 /L9_META -->
 
 # Cursor Instantiation
@@ -15,9 +15,31 @@ This document describes how the memory control plane is instantiated inside Curs
 
 ## Scope
 
-Everything here concerns the local stdio entry: Cursor launches the server on the same machine and talks to it over stdin and stdout. That behavior is the same in the 2.5.0 operational release, on `main`, and in the ADR-098 candidate (PR #94), and it is preserved. The target agent transport is Memory 3.0.0, one centrally hosted `MemoryService` reached over authenticated HTTPS MCP (ADR-038); it is not deployed. A Cursor client entry for it is future, consumer-owned work: Cursor-Governance currently seals the agent HTTP path, and Cursor's documentation describes static `headers` and no refresh hook (not verified here) for short-lived credentials (ADR-064, 2026-10-14). Nothing in this document installs, verifies or proves a remote HTTP connection, TLS, remote authentication or per-agent remote identity.
+Everything here concerns the local stdio entry: Cursor launches the server on the same machine and talks to it over stdin and stdout. That behavior is the same in the 2.5.0 operational release, on `main`, and in the ADR-098 candidate (PR #94), and it is preserved. The target agent transport is Memory 3.0.0, one centrally hosted `MemoryService` reached over authenticated HTTPS MCP (ADR-038); it is not deployed. A Cursor client entry for it is future, consumer-owned work: Cursor-Governance currently seals the agent HTTP path, and Cursor's documentation describes static `headers` and no refresh hook (not verified here) for short-lived credentials (ADR-064, 2026-10-14). The section on the native Streamable HTTP entry below writes the remote client entry (2026-12-01). Nothing in this document verifies or proves a remote HTTP connection, TLS, remote authentication or per-agent remote identity.
 
-## Surface
+## Native Streamable HTTP entry (`--transport http`)
+
+ADR-100 makes the hosted Memory service one OAuth-protected native MCP Streamable HTTP endpoint. The configurator can write the Cursor client entry for it, through the same lifecycle and guarantees below, by passing `--transport http` to any `client cursor` subcommand (`transport="http"` on `managed_server_entry` / `CursorClientConfigurator`):
+
+```json
+{
+  "type": "http",
+  "url": "https://memory.quantumaipartners.com/mcp",
+  "auth": {
+    "CLIENT_ID": "nj06T2YsyZA1z7om0hoHc8DlmNjaZwz6",
+    "scopes": ["memory.read", "memory.write"]
+  }
+}
+```
+
+- **Shape.** This is Cursor's documented static OAuth form for a remote server (cursor.com/docs/mcp, "Static OAuth for remote servers"): an `auth` object with a required `CLIENT_ID`, an optional `CLIENT_SECRET` for confidential clients only, and optional `scopes`. `type: "http"` is the HTTP transport value in Cursor's MCP server config.
+- **Values.** `url` is `MEMORY_RESOURCE_IDENTIFIER`, the RFC 8707 resource and Auth0 audience (ADR-100). `CLIENT_ID` is the public `cursor-native` PKCE client and `scopes` is the exact scope set, both as the consumer onboarding contract declares them (Cursor-Governance `ops/config/memory-auth0-onboarding.yaml`).
+- **No credential.** The client is public (`token_endpoint_auth_method: none`), so no `CLIENT_SECRET` exists to write. The entry model has no field for `env`, `headers`, a bearer, a token or a secret, and `inspect`/`status` flag any of them found on disk (`managed_entry_has_credential`) as drift that `install` repairs. Receipts record `transport` and `server_url` and never a credential.
+- **Authorization is Cursor's.** Cursor runs the PKCE flow against Auth0 and holds the tokens. The package writes configuration only.
+- **No proof claim.** `verify` launches nothing for a remote entry and returns `blocked` with the reason. A remote connection, a TLS handshake, an audience-bound token and the remote tool inventory are **not** proven by anything in this package (ADR-064 2026-10-13 amendment, ADR-100).
+
+The stdio entry stays available (`--transport stdio`). The transport used when none is named is `DEFAULT_TRANSPORT` in `client_config/cursor.py`; receipts always name the transport they acted on.
+
 
 The lifecycle is exposed as a `client` command group on the `l9-memory` CLI. Every subcommand emits a single JSON receipt on stdout and uses the process exit code as the machine-readable verdict: `0` means the operation succeeded or the target is already in the desired state, `1` means an error was raised, and `2` means the operation was blocked or the probe failed and the receipt explains why.
 
@@ -30,7 +52,7 @@ The lifecycle is exposed as a `client` command group on the `l9-memory` CLI. Eve
 | `l9-memory client cursor status` | Derives drift state from the config and canonical entry | No |
 | `l9-memory client cursor uninstall` | Removes only the managed entry, or restores a digest-verified backup | Yes |
 
-All subcommands accept `--path` to target a non-default config file and `--interpreter` to pin the Python executable recorded in the managed entry. `verify` accepts `--timeout` (seconds). `uninstall` accepts `--restore-backup <file>` to restore a previous config after verifying that the backup content matches the digest embedded in its filename.
+All subcommands accept `--transport {stdio,http}` to select the entry shape, `--path` to target a non-default config file and `--interpreter` to pin the Python executable recorded in the managed entry. `verify` accepts `--timeout` (seconds). `uninstall` accepts `--restore-backup <file>` to restore a previous config after verifying that the backup content matches the digest embedded in its filename.
 
 ## Guarantees
 
