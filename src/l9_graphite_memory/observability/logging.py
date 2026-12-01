@@ -108,7 +108,8 @@ READ_EVENT = "memory.read"
 MAX_LOGGED_RECORD_IDS = 200
 
 ReadOperation = Literal["get", "search", "hydrate"]
-ReadOutcome = Literal["served", "not_found", "denied"]
+#: ``error`` is any other terminal failure (store, validation); the read still fails.
+ReadOutcome = Literal["served", "not_found", "denied", "error"]
 
 access_log = logging.getLogger(ACCESS_LOGGER_NAME)
 

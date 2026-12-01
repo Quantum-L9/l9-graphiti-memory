@@ -24,7 +24,12 @@ from l9_graphite_memory.contracts import (
     MemoryPrincipal,
     MemorySearchRequest,
 )
-from l9_graphite_memory.errors import AuthorizationError
+from l9_graphite_memory.contracts.identity import (
+    HOOK_AUTH_METHOD,
+    HOOK_PRINCIPAL_TYPE,
+    HookEnvelope,
+)
+from l9_graphite_memory.errors import AuthorizationError, StoreError
 from l9_graphite_memory.mcp_tools import MCPToolApplication
 from l9_graphite_memory.observability.logging import ACCESS_LOGGER_NAME, READ_EVENT, JsonFormatter
 from l9_graphite_memory.services import MemoryService
@@ -180,10 +185,56 @@ def test_a_hook_reader_is_named_by_type_not_by_an_invented_actor(access) -> None
     service = _service()
     _write(service, _principal("claude-code"), "hook-visible")
     access.clear()
-    hook = _principal(None, auth_method="oauth")
+    hook = MemoryPrincipal(
+        principal_id="hook-client-for-tests@clients",
+        tenant_id="l9",
+        organization_id="quantum-l9",
+        workspace_id="l9-workspace",
+        read_namespaces=(NAMESPACE,),
+        auth_method=HOOK_AUTH_METHOD,
+        principal_type=HOOK_PRINCIPAL_TYPE,
+        hook_envelope=HookEnvelope(
+            surface="claude-code", operations=("search",), max_records=1, max_bytes=65536
+        ),
+    )
+
     service.search(hook, MemorySearchRequest(query="hook-visible", namespaces=(NAMESPACE,)))
+
     (line,) = _lines(access)
-    assert line["reader_agent_id"] is None and line["auth_method"] == "oauth"
+    assert line["reader_principal_type"] == "hook"
+    assert line["reader_agent_id"] is None and line["reader_surface_ref"] is None
+    assert line["auth_method"] == HOOK_AUTH_METHOD
+    _assert_no_caller_identity(line, hook.principal_id)
+
+
+@pytest.mark.parametrize("operation", ["get", "search", "hydrate"])
+def test_a_failed_read_still_leaves_a_line_and_still_fails(
+    access, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    service = _service()
+    record_id = _write(service, _principal("claude-code"), "behind a failing store")
+    access.clear()
+
+    def store_down(*_args: Any, **_kwargs: Any) -> Any:
+        raise StoreError("canonical store unavailable")
+
+    reader = _principal("cursor")
+    with pytest.raises(StoreError):
+        if operation == "get":
+            monkeypatch.setattr(service, "_read_for", store_down)
+            service.get(reader, record_id)
+        elif operation == "search":
+            monkeypatch.setattr(service.retrieval, "search", store_down)
+            service.search(reader, MemorySearchRequest(query="x", namespaces=(NAMESPACE,)))
+        else:
+            monkeypatch.setattr(service.retrieval, "search", store_down)
+            service.hydrate(reader, HydrationRequest(task="x", namespaces=(NAMESPACE,)))
+
+    (line,) = _lines(access)
+    assert (line["operation"], line["outcome"]) == (operation, "error")
+    assert line["reader_agent_id"] == "cursor"
+    assert line["record_ids"] == [] and line["receipt_id"] is None
+    assert "canonical store unavailable" not in json.dumps(line)
 
 
 # --- the doors, over a real socket --------------------------------------------
