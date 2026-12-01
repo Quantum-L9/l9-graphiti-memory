@@ -56,6 +56,7 @@ from l9_graphite_memory.ports.record_store import (
     SearchCandidateWindow,
     require_reference_lookup,
     search_candidate_window,
+    state_as_of,
 )
 from l9_graphite_memory.ports.service_capability import (
     ServiceWriteCapability,
@@ -261,6 +262,27 @@ class InMemoryRecordStore:
         record = self.records.get(record_id)
         return record if record is not None and record.tenant_id == tenant_id else None
 
+    def _state_as_of(self, record: MemoryRecord, at: datetime) -> MemoryState:
+        events = [item for item in self.status_events if item.record_id == record.record_id]
+        return state_as_of(events, record.state, at)
+
+    def record_states_as_of(
+        self,
+        tenant_id: str,
+        record_ids: tuple[UUID, ...],
+        at: datetime,
+    ) -> dict[UUID, MemoryState]:
+        require_reference_lookup(record_ids, REFERENCE_LOOKUP_LIMIT)
+        states: dict[UUID, MemoryState] = {}
+        for record_id in record_ids:
+            record = self.records.get(record_id)
+            if record is None or record.tenant_id != tenant_id:
+                continue
+            if record.temporal.recorded_at > at:
+                continue
+            states[record_id] = self._state_as_of(record, at)
+        return states
+
     def list_referencing_records(
         self,
         tenant_id: str,
@@ -323,8 +345,9 @@ class InMemoryRecordStore:
         allowed_states = {MemoryState.ACTIVE}
         if request.admits_superseded:
             allowed_states.add(MemoryState.SUPERSEDED)
-        if request.include_archived:
+        if request.admits_archived:
             allowed_states.add(MemoryState.ARCHIVED)
+        as_of_states = set(request.as_of_states)
         results: list[MemoryRecord] = []
         recorded_before = request.recorded_before or request.valid_at
         for record in self.records.values():
@@ -357,7 +380,10 @@ class InMemoryRecordStore:
             # cut, exactly as in the SQL stores (ADR-039 amendment 2026-11-22).
             if not wanted_tags <= set(record.tags):
                 continue
-            if request.as_of is not None and not record.temporal.present_as_of(request.as_of):
+            if request.as_of is not None and (
+                record.temporal.recorded_at > request.as_of
+                or self._state_as_of(record, request.as_of) not in as_of_states
+            ):
                 continue
             results.append(record)
         ordered = sorted(results, key=lambda item: item.temporal.recorded_at, reverse=True)

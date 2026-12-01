@@ -40,8 +40,6 @@ STABLE_KEY_PREFIXES = frozenset({"decision", "constraint"})
 #: Carried in an existing response field, so a client pinned before M-0
 #: (3.0.1, strict response models) parses the receipt unchanged (D22).
 SUPERSEDED_PENDING_PREFIX = "superseded-pending:"
-#: States a record may hold now and still have stood at an earlier time.
-_AS_OF_STATES = frozenset({MemoryState.ACTIVE, MemoryState.SUPERSEDED})
 
 
 def corrected_record_ids(tags: Iterable[str]) -> tuple[str, ...]:
@@ -139,25 +137,24 @@ def is_active_correction(
     corrected: UUID,
     *,
     recorded_by: datetime,
-    as_of: datetime | None = None,
+    state_then: MemoryState | None = None,
 ) -> bool:
     """True when ``record`` is an active correction of ``corrected`` for this read.
 
     The record must carry ``corrects:<corrected>``, list ``corrected`` in
     ``references``, and have been recorded no later than the read's
-    transaction-time bound ``recorded_by``. Without ``as_of`` it must be
-    ``ACTIVE`` now. With ``as_of`` it must have been in canonical state then
-    (recorded by then, not yet superseded then), whatever its state now, so an
-    as-of read sees the corrections that stood at that time.
+    transaction-time bound ``recorded_by``. For a current read it must be
+    ``ACTIVE`` now. For an as-of read the caller passes ``state_then``, the
+    record's state at that time from its status events, which must be
+    ``ACTIVE``: a correction retired since still counted then (F1).
     """
 
     if corrected not in record.references or corrects_tag(corrected) not in record.tags:
         return False
     if record.temporal.recorded_at > recorded_by:
         return False
-    if as_of is None:
-        return record.state is MemoryState.ACTIVE
-    return record.state in _AS_OF_STATES and record.temporal.present_as_of(as_of)
+    state = record.state if state_then is None else state_then
+    return state is MemoryState.ACTIVE
 
 
 def correction_distances(pending: Mapping[UUID, tuple[UUID, ...]]) -> dict[UUID, int]:

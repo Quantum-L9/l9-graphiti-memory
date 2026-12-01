@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Protocol
@@ -57,6 +58,27 @@ SEARCH_CANDIDATE_WINDOW_FACTOR: Final[int] = 20
 REFERENCE_LOOKUP_MAX_IDS = 500
 #: Most referencing records one reverse lookup returns.
 REFERENCE_LOOKUP_LIMIT = 1_000
+
+
+def state_as_of(
+    events: Sequence[MemoryStatusEvent], current: MemoryState, at: datetime
+) -> MemoryState:
+    """A record's lifecycle state at transaction time ``at``, from its status events.
+
+    The ``new_state`` of the last event at or before ``at``. A record with no
+    event by then (a legacy row) is in the ``previous_state`` of its first later
+    event, else its current state. Ties order by ``event_id`` so every store
+    agrees (M-E as-of read, F1).
+    """
+
+    ordered = sorted(events, key=lambda item: (item.occurred_at, str(item.event_id)))
+    earlier = [item for item in ordered if item.occurred_at <= at]
+    if earlier:
+        return earlier[-1].new_state
+    later = [item for item in ordered if item.occurred_at > at]
+    if later and later[0].previous_state is not None:
+        return later[0].previous_state
+    return current
 
 
 def require_reference_lookup(record_ids: tuple[UUID, ...], limit: int) -> None:
@@ -189,6 +211,19 @@ class RecordStore(Protocol):
         lower bound on ``recorded_at``, and ``idempotency_key`` equals the
         record's key. The window is ``search_candidate_window(request.limit)``
         on every store.
+        """
+
+    def record_states_as_of(
+        self,
+        tenant_id: str,
+        record_ids: tuple[UUID, ...],
+        at: datetime,
+    ) -> dict[UUID, MemoryState]:
+        """Each record's lifecycle state at transaction time ``at`` (M-E, F1).
+
+        Only records of ``tenant_id`` recorded at or before ``at`` appear; the
+        state is :func:`state_as_of` over the record's status events. At most
+        ``REFERENCE_LOOKUP_MAX_IDS`` ids.
         """
 
     def list_referencing_records(

@@ -346,3 +346,90 @@ def test_as_of_agrees_on_every_backend(tmp_path: Path) -> None:
     reference = views["memory"]
     for backend, view in views.items():
         assert view == reference, backend
+
+
+# -- F1: as-of keys on the state *at* T, so an archived record still reads ----
+
+
+def _archive_view(backend: str, tmp_path: Path) -> dict[str, object]:
+    from l9_graphite_memory.contracts import MemorySearchRequest
+
+    store = make_store(backend, tmp_path)
+    store.initialize()
+    try:
+        service = MemoryService(store, NullProjection(), clock=SteppingClock())
+        writer = _writer()
+        maintainer = MemoryPrincipal(
+            principal_id="maintainer",
+            tenant_id="tenant-a",
+            read_namespaces=("repo-a",),
+            write_namespaces=("repo-a",),
+            maintain_namespaces=("repo-a",),
+        )
+        admin = MemoryPrincipal(
+            principal_id="admin",
+            tenant_id="tenant-a",
+            read_namespaces=("*",),
+            write_namespaces=("*",),
+            is_admin=True,
+        )
+        a = service.write(writer, _decision("deploys run on friday")).record_id
+        b = service.write(writer, _decision("deploys run on monday", corrects=a)).record_id
+        assert a is not None and b is not None
+        t1 = store.get_record(b).temporal.recorded_at
+        # D-MAINT retirement archives B: ACTIVE -> ARCHIVED, superseded_at stays unset.
+        service.transition_lifecycle(
+            maintainer, "repo-a", record_ids=(b,), new_state=MemoryState.ARCHIVED, reason="retired"
+        )
+        archived = store.get_record(b)
+        assert archived.state is MemoryState.ARCHIVED
+        assert archived.temporal.superseded_at is None
+        t2 = service.clock.now()
+        # Governance restores B; the as-of read at t2 still sees it archived then.
+        service.transition_lifecycle(
+            admin, "repo-a", record_ids=(b,), new_state=MemoryState.ACTIVE, reason="restored"
+        )
+        name = {a: "A", b: "B"}
+
+        def read(at: object) -> dict[str, object]:
+            receipt = service.search(
+                writer,
+                MemorySearchRequest(
+                    query="deploy", namespaces=("repo-a",), tags=(STABLE_KEY,), as_of=at
+                ),
+            )
+            return {
+                "order": [name[hit.record.record_id] for hit in receipt.hits],
+                "pending": {
+                    name[hit.record.record_id]: [
+                        name[item] for item in pending_corrections(hit.matched_by)
+                    ]
+                    for hit in receipt.hits
+                },
+            }
+
+        head = service.current_view(writer, "repo-a", STABLE_KEY, as_of=t1)
+        return {
+            "t1": read(t1),
+            "t2": read(t2),
+            "head_t1": None if head is None else name[head.record_id],
+        }
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("backend", STORE_BACKENDS)
+def test_as_of_returns_a_record_archived_since(tmp_path: Path, backend: str) -> None:
+    view = _archive_view(backend, tmp_path)
+    # As of t1 B stood and corrected A, though B was archived (and restored) later.
+    assert view["t1"] == {"order": ["B", "A"], "pending": {"B": [], "A": ["B"]}}
+    assert view["head_t1"] == "B"
+    # As of t2 B was archived: it is not returned and marks nothing.
+    assert view["t2"] == {"order": ["A"], "pending": {"A": []}}
+
+
+def test_as_of_after_an_archive_agrees_on_every_backend(tmp_path: Path) -> None:
+    views = {backend: _archive_view(backend, tmp_path / backend) for backend in STORE_BACKENDS}
+    reference = views["memory"]
+    for backend, view in views.items():
+        assert view == reference, backend

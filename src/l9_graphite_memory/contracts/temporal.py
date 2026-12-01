@@ -89,12 +89,3 @@ class TemporalCoordinates(BaseModel):
         """Return whether the fact is valid at a valid-time coordinate."""
 
         return self.valid_from <= at and (self.valid_to is None or at < self.valid_to)
-
-    def present_as_of(self, at: datetime) -> bool:
-        """Return whether the record was in canonical state at transaction time ``at``.
-
-        Recorded by then and not yet superseded then (M-E as-of read): the
-        state at ``at``, independent of the current one.
-        """
-
-        return self.recorded_at <= at and (self.superseded_at is None or self.superseded_at > at)

@@ -1508,10 +1508,21 @@ class MemoryService:
             for start in range(0, len(record_ids), REFERENCE_LOOKUP_MAX_IDS):
                 chunk = tuple(record_ids[start : start + REFERENCE_LOOKUP_MAX_IDS])
                 wanted = set(chunk)
-                for candidate in self.store.list_referencing_records(tenant_id, namespace, chunk):
+                candidates = self.store.list_referencing_records(tenant_id, namespace, chunk)
+                states_then: dict[UUID, MemoryState] = {}
+                if as_of is not None and candidates:
+                    states_then = self.store.record_states_as_of(
+                        tenant_id, tuple(item.record_id for item in candidates), as_of
+                    )
+                for candidate in candidates:
+                    if as_of is not None and candidate.record_id not in states_then:
+                        continue  # not yet recorded at ``as_of``
                     for corrected in wanted.intersection(candidate.references):
                         if is_active_correction(
-                            candidate, corrected, recorded_by=recorded_by, as_of=as_of
+                            candidate,
+                            corrected,
+                            recorded_by=recorded_by,
+                            state_then=states_then.get(candidate.record_id),
                         ):
                             pending.setdefault(corrected, []).append(candidate.record_id)
         if not pending:

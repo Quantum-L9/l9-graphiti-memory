@@ -18,7 +18,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .enums import ConfidenceMethod, EvidenceKind, MemoryClass
+from .enums import ConfidenceMethod, EvidenceKind, MemoryClass, MemoryState
 from .evidence import Confidence, EvidenceRef, Provenance
 from .identity import NAMESPACE_MAX_LENGTH, require_namespace, require_namespaces
 from .memory import MemoryAssertion
@@ -114,11 +114,11 @@ class MemorySearchRequest(BaseModel):
     recorded_after: datetime | None = None
     # The write's operation identity, matched exactly.
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
-    # M-E as-of read (MEM-STATE-01, D41): the canonical state at transaction
-    # time ``as_of``, independent of the current state. A record is in it when
-    # it was recorded by then and not yet superseded then
-    # (``recorded_at <= as_of`` and ``superseded_at`` unset or later), so a
-    # record retired since is still returned. A request that sets it is v3.
+    # M-E as-of read (MEM-STATE-01, D41, F1): the canonical state at
+    # transaction time ``as_of``, independent of the current state. A record is
+    # in it when it was recorded by then and its lifecycle state *at* ``as_of``
+    # (from its status events) is admitted, so a record superseded, archived
+    # or retired since is still returned. A request that sets it is v3.
     as_of: datetime | None = None
 
     @field_validator("valid_at", "recorded_before", "recorded_after", "as_of")
@@ -128,9 +128,30 @@ class MemorySearchRequest(BaseModel):
 
     @property
     def admits_superseded(self) -> bool:
-        """True when a superseded record may be returned (explicitly, or as of a time)."""
+        """True when a record superseded *now* may be returned (explicitly, or as of a time)."""
 
         return self.include_superseded or self.as_of is not None
+
+    @property
+    def admits_archived(self) -> bool:
+        """True when a record archived *now* may be returned (explicitly, or as of a time)."""
+
+        return self.include_archived or self.as_of is not None
+
+    @property
+    def as_of_states(self) -> tuple[MemoryState, ...]:
+        """The states a record may have held *at* ``as_of`` to be returned (M-E, F1).
+
+        ``ACTIVE`` always; ``SUPERSEDED`` and ``ARCHIVED`` only when the caller
+        asked for them, exactly as for a current-state read.
+        """
+
+        states = [MemoryState.ACTIVE]
+        if self.include_superseded:
+            states.append(MemoryState.SUPERSEDED)
+        if self.include_archived:
+            states.append(MemoryState.ARCHIVED)
+        return tuple(states)
 
     @field_validator("namespaces")
     @classmethod
