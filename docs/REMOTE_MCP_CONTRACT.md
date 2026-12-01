@@ -429,6 +429,27 @@ Client inputs, all on the consumer side:
 | `L9_MEMORY_IDENTITY_ASSERTION_HMAC` | its HMAC |
 | `L9_MEMORY_REMOTE_TIMEOUT_SECONDS` | per-request timeout, default `30` |
 
+OAuth bearer for the hosted door (ADR-100; 2026-12-01). Set **exactly one** of
+the variables below and `RemoteMemoryClient.from_environment`, and so
+`l9-memory --remote-url`, sends `Authorization: Bearer <access token>` and
+nothing else: the three signed-agent variables above are neither read nor
+sent, so no HMAC evidence reaches the hosted door. The value names where the
+host keeps a current user-delegated access token; the client reads it again on
+every request and never acquires or refreshes one. More than one set is a
+configuration refusal.
+
+| Variable | Content |
+|---|---|
+| `L9_MEMORY_REMOTE_ACCESS_TOKEN_ENV` | the name of the environment variable that holds the token |
+| `L9_MEMORY_REMOTE_ACCESS_TOKEN_FILE` | a path to a file holding the token |
+| `L9_MEMORY_REMOTE_ACCESS_TOKEN_COMMAND` | a command line (split like a shell argv, run without a shell, 30 s bound) whose standard output is the token |
+
+A provider that yields nothing (variable unset or blank, file unreadable or
+empty, command failing or printing nothing) is refused as `AuthenticationError`
+before a request is sent. A `401` is retried once with a freshly read token,
+then surfaces as `AuthenticationError`. The token, the command's output and its
+argv are never part of an error, a `repr` or a log.
+
 Behaviour:
 
 - The client binds the server before the first operation. It negotiates the
