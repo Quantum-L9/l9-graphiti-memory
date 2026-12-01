@@ -33,6 +33,7 @@ from l9_graphite_memory.contracts import (
     LegacyProjectionReleaseReceipt,
     LifecycleTransitionReceipt,
     MaintenanceRunReceipt,
+    MemoryClass,
     MemoryRecord,
     MemorySearchRequest,
     MemoryState,
@@ -51,6 +52,7 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceSelectorRecord,
     source_selectors_for_record,
 )
+from l9_graphite_memory.contracts.listing import ListPosition, RecordPage
 from l9_graphite_memory.errors import (
     IdempotencyConflict,
     PhaseLockSnapshotConflict,
@@ -882,6 +884,54 @@ class SQLiteRecordStore:
             params.append(limit)
         rows = self._connection().execute(sql, params).fetchall()
         return [self._row_to_record(row) for row in rows]
+
+    def list_record_page(
+        self,
+        tenant_id: str,
+        namespaces: tuple[str, ...],
+        *,
+        states: tuple[MemoryState, ...],
+        memory_classes: tuple[MemoryClass, ...] = (),
+        tags: tuple[str, ...] = (),
+        after: ListPosition | None = None,
+        limit: int,
+    ) -> RecordPage:
+        if not namespaces or not states:
+            return RecordPage(records=(), has_more=False)
+        namespace_marks = ",".join("?" for _ in namespaces)
+        state_marks = ",".join("?" for _ in states)
+        where = [
+            "tenant_id = ?",
+            f"namespace IN ({namespace_marks})",
+            f"state IN ({state_marks})",
+        ]
+        params: list[Any] = [tenant_id, *namespaces, *(item.value for item in states)]
+        if memory_classes:
+            class_marks = ",".join("?" for _ in memory_classes)
+            where.append(f"memory_class IN ({class_marks})")
+            params.extend(item.value for item in memory_classes)
+        if tags:
+            where.append(
+                "NOT EXISTS (SELECT 1 FROM json_each(?) AS wanted WHERE wanted.value "
+                "NOT IN (SELECT held.value FROM json_each(memory_records.tags_json) AS held))"
+            )
+            params.append(json.dumps(list(tags)))
+        if after is not None:
+            # recorded_at is a normalized UTC ISO string, so text order is time
+            # order; record_id is canonical lowercase UUID text.
+            where.append("(recorded_at > ? OR (recorded_at = ? AND record_id > ?))")
+            position = _dt(after.recorded_at)
+            params.extend([position, position, after.record_id])
+        sql = (
+            f"SELECT record_json FROM memory_records WHERE {' AND '.join(where)} "
+            "ORDER BY recorded_at ASC, record_id ASC LIMIT ?"
+        )
+        params.append(limit + 1)
+        rows = self._connection().execute(sql, params).fetchall()
+        return RecordPage(
+            records=tuple(self._row_to_record(row) for row in rows[:limit]),
+            has_more=len(rows) > limit,
+        )
 
     def transition_state(
         self, capability: ServiceWriteCapability, event: MemoryStatusEvent

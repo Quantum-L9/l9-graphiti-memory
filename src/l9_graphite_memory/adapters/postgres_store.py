@@ -31,6 +31,7 @@ from l9_graphite_memory.contracts import (
     LegacyProjectionReleaseReceipt,
     LifecycleTransitionReceipt,
     MaintenanceRunReceipt,
+    MemoryClass,
     MemoryRecord,
     MemorySearchRequest,
     MemoryState,
@@ -49,6 +50,7 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceSelectorRecord,
     source_selectors_for_record,
 )
+from l9_graphite_memory.contracts.listing import ListPosition, RecordPage
 from l9_graphite_memory.errors import (
     ConfigurationError,
     IdempotencyConflict,
@@ -1041,6 +1043,58 @@ class PostgresRecordStore:
             cursor.execute(statement, params)
             rows = cursor.fetchall()
         return [self._row_to_record(row) for row in rows]
+
+    # One literal statement: an absent class or position filter is a NULL
+    # parameter the predicate passes through, and an absent tag filter is the
+    # empty array, which every array contains. record_id is TEXT, compared and
+    # sorted under the "C" collation so its order is the byte order of the
+    # canonical UUID text on every database, as in the other stores.
+    _LIST_PAGE_SQL = (
+        "SELECT record_json FROM memory_records "
+        "WHERE tenant_id = %s AND namespace IN %s AND state IN %s "
+        "AND (%s::text[] IS NULL OR memory_class = ANY(%s::text[])) "
+        "AND tags_json::jsonb @> %s::jsonb "
+        "AND (%s::timestamptz IS NULL OR recorded_at > %s::timestamptz "
+        'OR (recorded_at = %s::timestamptz AND record_id COLLATE "C" > %s)) '
+        'ORDER BY recorded_at ASC, record_id COLLATE "C" ASC LIMIT %s'
+    )
+
+    def list_record_page(
+        self,
+        tenant_id: str,
+        namespaces: tuple[str, ...],
+        *,
+        states: tuple[MemoryState, ...],
+        memory_classes: tuple[MemoryClass, ...] = (),
+        tags: tuple[str, ...] = (),
+        after: ListPosition | None = None,
+        limit: int,
+    ) -> RecordPage:
+        if not namespaces or not states:
+            return RecordPage(records=(), has_more=False)
+        classes = [item.value for item in memory_classes] or None
+        position_at = after.recorded_at if after is not None else None
+        position_id = after.record_id if after is not None else None
+        params: list[Any] = [
+            tenant_id,
+            tuple(namespaces),
+            tuple(item.value for item in states),
+            classes,
+            classes,
+            _json(list(tags)),
+            position_at,
+            position_at,
+            position_at,
+            position_id,
+            limit + 1,
+        ]
+        with self._cursor() as cursor:
+            cursor.execute(self._LIST_PAGE_SQL, params)
+            rows = cursor.fetchall()
+        return RecordPage(
+            records=tuple(self._row_to_record(row) for row in rows[:limit]),
+            has_more=len(rows) > limit,
+        )
 
     def list_expired(
         self,

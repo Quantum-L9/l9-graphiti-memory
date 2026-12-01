@@ -26,6 +26,7 @@ from l9_graphite_memory.contracts import (
     LegacyProjectionReleaseReceipt,
     LifecycleTransitionReceipt,
     MaintenanceRunReceipt,
+    MemoryClass,
     MemoryRecord,
     MemorySearchRequest,
     MemoryState,
@@ -44,6 +45,7 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceSelectorRecord,
     source_selectors_for_record,
 )
+from l9_graphite_memory.contracts.listing import ListPosition, RecordPage, list_order_key
 from l9_graphite_memory.errors import (
     IdempotencyConflict,
     PhaseLockSnapshotConflict,
@@ -332,6 +334,34 @@ class InMemoryRecordStore:
         ]
         ordered = sorted(records, key=lambda item: item.temporal.recorded_at, reverse=True)
         return ordered if limit is None else ordered[:limit]
+
+    def list_record_page(
+        self,
+        tenant_id: str,
+        namespaces: tuple[str, ...],
+        *,
+        states: tuple[MemoryState, ...],
+        memory_classes: tuple[MemoryClass, ...] = (),
+        tags: tuple[str, ...] = (),
+        after: ListPosition | None = None,
+        limit: int,
+    ) -> RecordPage:
+        namespace_set = set(namespaces)
+        state_set = set(states)
+        class_set = set(memory_classes)
+        wanted_tags = set(tags)
+        matches = [
+            record
+            for record in self.records.values()
+            if record.tenant_id == tenant_id
+            and record.namespace in namespace_set
+            and record.state in state_set
+            and (not class_set or record.memory_class in class_set)
+            and wanted_tags <= set(record.tags)
+            and (after is None or after.precedes(record))
+        ]
+        ordered = sorted(matches, key=list_order_key)
+        return RecordPage(records=tuple(ordered[:limit]), has_more=len(ordered) > limit)
 
     def _check_transition(self, event: MemoryStatusEvent) -> MemoryRecord:
         record = self.records.get(event.record_id)
