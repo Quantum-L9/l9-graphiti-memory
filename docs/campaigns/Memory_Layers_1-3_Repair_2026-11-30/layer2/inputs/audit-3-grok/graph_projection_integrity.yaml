@@ -1,0 +1,29 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+events:
+  - canonical_event: memory.record.project
+    outbox_contract: written with canonical commit per ARCHITECTURE.md step 8; worker delivers asynchronously
+    delivery_semantics: one target per event; skip if record is not ACTIVE or target does not deliver
+    graph_identity: episode name memory:<record_id>; provider uuid not caller-supplied
+    retry_behavior: exception increments attempts, exponential delay, then DEAD
+    replay_behavior: lease loss does not overwrite another worker; DEAD replay command UNKNOWN
+    consistency_guarantees: post-write re-read retires a fresh copy if canonical state left ACTIVE; link install is conditional on still active
+    failure_evidence: provider rejection raises ProjectionError before link install
+    correctness_assessment: SOURCE_LEVEL_PROVEN for inspected path; L2-004 for async ingest versus removal
+  - canonical_event: memory.record.retire
+    outbox_contract: same transaction as lifecycle transition per ARCHITECTURE.md
+    delivery_semantics: skip if record is ACTIVE again; noop if no live link
+    graph_identity: link locator, including name locator
+    retry_behavior: same worker retry and dead-letter path
+    replay_behavior: retirement receipt written after provider retire
+    consistency_guarantees: canonical content is not deleted
+    failure_evidence: missing episode fails closed
+    correctness_assessment: intent matches ADR-074; L2-004 can strand retirement
+  - canonical_event: memory.record.erase
+    outbox_contract: deletion receipt id required
+    delivery_semantics: erase even if target disabled; complete deletion only when no links remain
+    graph_identity: locator or legacy copy obligation
+    retry_behavior: same worker path
+    replay_behavior: legacy copies keep deletion pending
+    consistency_guarantees: link removed only after provider erase on inspected live-copy path
+    failure_evidence: truncated listing fails closed
+    correctness_assessment: fail-closed proven; completion under async ingest not runtime-proven

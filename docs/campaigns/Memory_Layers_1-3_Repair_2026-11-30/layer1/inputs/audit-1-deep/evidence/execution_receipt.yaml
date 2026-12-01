@@ -1,0 +1,16 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+repository_runtime: NOT_EXECUTED
+postgresql_runtime: NOT_EXECUTED
+source_coverage: 23 complete files and 2 truncated implementation prefixes
+local_execution:
+- 'Transcribed operation identity expression: namespace length witnesses and empty-key
+  identity witness'
+- AST parsing of proposed regression tests
+- AST parsing of pinned-source evidence resolver
+- YAML parsing and tar archive integrity verification
+not_claimed:
+- Exhaustive audit completion
+- PostgreSQL conformance
+- Optional outage isolation
+- Authorization completeness
+artifact_python: 3.12.14

@@ -1,0 +1,7 @@
+- {op: dedupe/refine, path: MemoryService._admit(MAINTAIN), supersedes sources atomically, idempotent by action digest, findings: [L2-013]}
+- {op: supersede, path: transition_lifecycle, findings: [L2-006]}
+- {op: archive, path: transition_lifecycle via RetentionEngine, verified: SOURCE_LEVEL_PROVEN}
+- {op: reconcile, path: link_conflicts, never resolves, verified: SOURCE_LEVEL_PROVEN}
+- {op: review_quarantine, path: transition_lifecycle with verdict, NullReviewer default, verified: SOURCE_LEVEL_PROVEN}
+- {concurrency: duplicate runs tolerated via idempotency/state checks; failures may be PARTIAL}
+- {recovery: run receipt lost on unexpected exception (L2-012)}

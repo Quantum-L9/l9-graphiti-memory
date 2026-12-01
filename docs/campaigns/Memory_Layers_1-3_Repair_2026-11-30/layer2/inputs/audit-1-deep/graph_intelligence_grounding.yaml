@@ -1,0 +1,22 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+assessment: INSUFFICIENT_EVIDENCE
+graph_observation_type:
+- node
+- edge
+- path
+- score
+canonical_evidence_requirement: Active canonical support in authorized tenant/namespace
+  and requested time window
+identity_resolution: Linker expects canonical UUID candidates; actual Neo4j mapping
+  not inspected
+namespace_verification: Provider group + canonical tenant and namespace checks visible
+authorization_verification: READ check visible in service; authz implementation not
+  audited
+staleness_handling: Current ACTIVE state and supplied temporal filters
+contradiction_handling: No semantic entailment or contradiction comparison in inspected
+  linker; ADR-087 labels results advisory_projection, not canonical truth
+observed_compliance: Linker control flow aligns with ADR-087 at inspected boundary;
+  not an end-to-end verdict
+supporting_evidence:
+- src/l9_graphite_memory/graph/evidence.py
+- docs/adr/ADR-087-graph-intelligence-contracts-and-evidence-binding.md

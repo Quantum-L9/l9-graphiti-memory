@@ -1,0 +1,77 @@
+- operation: initialize
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: one usable initialized schema
+  evidence: schema advisory lock and migration transaction visible
+  deviations_or_defects: L1-05, L1-06
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: commit_write
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: atomic record, status events, receipt and outbox
+  evidence: call site and transaction helper visible; SQL body not returned
+  deviations_or_defects: UNVERIFIED
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: find_by_idempotency
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: scope retry by tenant/namespace/key; concurrent winner reported
+  evidence: unique tuple in DDL, service conflict handling
+  deviations_or_defects: L1-01 pertains to service, not SQL
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: get_record
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: record by ID or None; service enforces authority
+  evidence: two-connection and authorized service.get assertions inspected
+  deviations_or_defects: UNVERIFIED
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: search_records / list_records
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: scope and temporal/state predicates; bounded/unbounded list
+  evidence: SQL constants include tenant, namespace and time filters
+  deviations_or_defects: UNVERIFIED
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: commit_archive / commit_deletion
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: transactional evidence and state change
+  evidence: reviewed parameterized tests assert final states and receipts
+  deviations_or_defects: UNVERIFIED
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: rollback
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: no partial changes after failure
+  evidence: _transaction rolls back on exceptions
+  deviations_or_defects: UNVERIFIED
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: recovery
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: committed data survives PostgreSQL restart
+  evidence: independent client visibility test is not a server restart
+  deviations_or_defects: UNVERIFIED
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: migration
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: upgrade supported schemas without data loss
+  evidence: index/column ordering issue; historical baseline unknown
+  deviations_or_defects: L1-05
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: connection failure
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: explicit unavailability; no backend change
+  evidence: driver and factory error paths visible
+  deviations_or_defects: UNVERIFIED
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED
+- operation: all other port methods
+  implementation: src/l9_graphite_memory/adapters/postgres_store.py
+  expected: as specified in ports/record_store.py
+  evidence: not individually verified against adapter
+  deviations_or_defects: UNVERIFIED
+  test_result: NOT_EXECUTED
+  verdict: NOT_CERTIFIED

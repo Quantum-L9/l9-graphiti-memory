@@ -1,0 +1,52 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+flows:
+  - source: extraction
+    destination: memory_service
+    interface: MemoryService.write
+    identity_transformation: candidate content, source digest, source range, and idempotency key become a write request
+    authorization_boundary: principal passed through; admission not bypassed in distiller
+    evidence_propagation: EvidenceRef and source digest copied onto the request
+    state_transition: candidate to admitted, rejected, quarantined, or dry-run receipt
+    failure_behavior: rejected receipts collected; distillation status PARTIAL or FAILED
+    verified_correctness: SOURCE_LEVEL_PROVEN path; L2-001 and L2-002 remain
+    findings: [L2-001, L2-002]
+  - source: memory_service
+    destination: outbox_worker
+    interface: committed outbox event memory.record.project, retire, or erase
+    identity_transformation: record_id and target_identity
+    authorization_boundary: worker is internal; no new principal check in inspected worker
+    evidence_propagation: locator returned only after provider acceptance
+    state_transition: PENDING to DELIVERED, RETRY, or DEAD
+    failure_behavior: canonical commit is not undone; event remains durable until dead
+    verified_correctness: SOURCE_LEVEL_PROVEN through inspected worker body
+    findings: [L2-004]
+  - source: graph_projection
+    destination: retrieval
+    interface: ProjectionHit record_id and score
+    identity_transformation: provider hit hydrated by store.get_record
+    authorization_boundary: hydrate checks tenant, namespace set, lifecycle, class, confidence, valid time, recorded_before
+    evidence_propagation: served object is the canonical record
+    state_transition: none
+    failure_behavior: missing or ineligible record is skipped
+    verified_correctness: SOURCE_LEVEL_PROVEN in planner hydrate
+    findings: [L2-005]
+  - source: graph_intelligence
+    destination: canonical_record_store
+    interface: CanonicalEvidenceLinker.admit
+    identity_transformation: supporting_episode_ids treated as record ids
+    authorization_boundary: execute checks READ per namespace before provider work; linker checks tenant and namespace
+    evidence_propagation: unsupported observations excluded from results
+    state_transition: none
+    failure_behavior: rehydration exception clears results
+    verified_correctness: linker fail-closed proven; identity law contradicted by L2-003
+    findings: [L2-003]
+  - source: maintenance
+    destination: memory_service
+    interface: transition_lifecycle, link_conflicts, _admit under MAINTAIN
+    identity_transformation: existing record ids only
+    authorization_boundary: namespace_policy.require MAINTAIN before load
+    evidence_propagation: consolidation cites source ids; quarantine verdict stored on lifecycle receipt
+    state_transition: ACTIVE to SUPERSEDED or ARCHIVED; quarantine RELEASE to ACTIVE
+    failure_behavior: action exception recorded; run continues
+    verified_correctness: SOURCE_LEVEL_PROVEN for inspected apply methods
+    findings: [L2-006]

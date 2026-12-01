@@ -1,0 +1,18 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+edges:
+  - {consumer: Retrieval(RetrievalPlanner), provider: RecordStore, class: REQUIRED_FOR_CAPABILITY, failure: store failure -> FAILED receipt, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: Retrieval, provider: ProjectionRuntime/GraphitiProjection, class: OPTIONAL_ENHANCEMENT (REQUIRED_WHEN_CONFIGURED via projection_required), failure: PARTIAL, or FAILED if required, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: Retrieval, provider: GraphIntelligenceService, class: UNUSED (memory.search does not call it), verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: GraphIntelligenceService, provider: Neo4jGraphIntelligence, class: REQUIRED_WHEN_CONFIGURED, init: lazy driver; missing driver -> ConfigurationError at startup, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: GraphIntelligenceService, provider: RecordStore (CanonicalEvidenceLinker), class: REQUIRED_FOR_CAPABILITY, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: GraphIntelligenceService, provider: Redis, class: UNUSED, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: GraphIntelligenceService, provider: Graphiti MCP, class: OPTIONAL_ENHANCEMENT (graph.search/semantic_search only; structural ops use Neo4j directly), verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: OutboxWorker, provider: RecordStore + ProjectionRuntime, class: REQUIRED_FOR_CAPABILITY, init: verify_projection_runtime refuses unresolved identities, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: MemoryService.write, provider: Graph projection, class: NOT_REQUIRED (outbox intent only), verified: SOURCE_LEVEL_PROVEN per ARCHITECTURE; store txn not line-audited}
+  - {consumer: Extraction(SourceDistiller), provider: MemoryService.write, class: REQUIRED_FOR_CAPABILITY, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: Extraction, provider: graph infra, class: UNUSED, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: Maintenance, provider: MemoryService(_admit, transition_lifecycle, link_conflicts), class: REQUIRED_FOR_CAPABILITY, note: uses private _admit, verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: Maintenance, provider: Neo4j/Graphiti, class: UNUSED (retire via outbox), verified: SOURCE_LEVEL_PROVEN}
+  - {consumer: Runtime readiness, provider: active projection target, class: ACCIDENTALLY_REQUIRED, finding: L2-011}
+  - {consumer: Runtime, provider: active.* (Redis), class: OPTIONAL (null adapters when none), verified: SOURCE_LEVEL_PROVEN}
+cycles: none observed

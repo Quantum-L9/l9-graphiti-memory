@@ -1,0 +1,9 @@
+import json, subprocess
+from pathlib import Path
+import yaml
+rows=yaml.safe_load((Path(__file__).parent/'layer1_findings.yaml').read_text())
+for r in rows:
+    lines=subprocess.check_output(['git','show',r['revision']+':'+r['path']],text=True).splitlines()
+    hits=[i for i,s in enumerate(lines,1) if r['exact_source_anchor'] in s]
+    if not hits: raise SystemExit('unresolved '+r['id'])
+    print(json.dumps({'id':r['id'],'path':r['path'],'lines':hits,'sha':r['revision']}))
