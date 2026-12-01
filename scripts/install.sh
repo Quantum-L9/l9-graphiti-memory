@@ -38,8 +38,8 @@ Optional next steps:
   source .venv/bin/activate
   export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
   # or: uv run --with-editable . …
-  l9-memory client cursor install   # after: uv pip install -e .
-  l9-memory client cursor verify
+  l9-memory client cursor install   # after: uv pip install -e .  (native HTTP entry)
+  l9-memory client cursor verify --transport stdio   # local stdio probe; the remote entry is not probed
   python scripts/write_claude_config.py
   l9-memory-server --transport stdio
 

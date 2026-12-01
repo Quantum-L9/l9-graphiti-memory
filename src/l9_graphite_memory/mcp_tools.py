@@ -638,6 +638,13 @@ def mcp_capabilities() -> ControlPlaneCapabilities:
     return build_capabilities(cli_commands=cli_command_names(), mcp_tools=canonical_tool_names())
 
 
+class UnknownToolArgumentsError(ValueError):
+    """A tool call named an argument outside the tool's advertised input schema.
+
+    A ``ValueError``, so every transport reports it as an invalid request.
+    """
+
+
 #: Declared input properties per canonical tool. A KeyError for one of these,
 #: absent from the call, is a missing argument; any other is internal.
 _TOOL_INPUT_PROPERTIES: dict[str, frozenset[str]] = {
@@ -990,6 +997,15 @@ class MCPToolApplication:
             raise AuthorizationError(
                 "consequential write requires server-verified actor evidence; "
                 "an OAuth client is not an actor"
+            )
+        # An argument the tool does not advertise is refused, never ignored:
+        # a server that silently drops an unknown selector would answer a
+        # filtered query with unfiltered results (M-0).
+        unknown = sorted(set(arguments) - _TOOL_INPUT_PROPERTIES[canonical])
+        if unknown:
+            raise UnknownToolArgumentsError(
+                f"invalid {canonical} arguments: unknown argument(s) {', '.join(unknown)}; "
+                "the tool's input schema forbids additional properties"
             )
         handler = getattr(self, handler_name)
         try:

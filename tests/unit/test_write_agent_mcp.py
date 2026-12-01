@@ -139,7 +139,7 @@ def test_write_agent_alias_lesson_is_stored_as_procedural(memory_service, princi
     stored = app.call(
         principal,
         "memory.get",
-        {"namespace": "repo-a", "record_id": str(receipt.record_id)},
+        {"record_id": str(receipt.record_id)},
     )
     assert stored["found"] is True
     assert stored["record"]["memory_class"] == MemoryClass.PROCEDURAL.value

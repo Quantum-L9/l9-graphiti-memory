@@ -212,6 +212,131 @@ def test_cli_capabilities_names_contract_and_every_operation(
     assert receipt.exit_codes["dry_run_not_committed"] == 3
 
 
+#: The capability receipt fields a pre-M-0 (3.0.x) client binds with
+#: ``extra="forbid"``. A field added here breaks every pinned client at
+#: ``connect()``, so none ships before M-0 itself is released (D22).
+_PRE_M0_CAPABILITY_FIELDS = frozenset(
+    {
+        "package",
+        "package_version",
+        "schema_version",
+        "contract_version",
+        "mcp_protocol_version",
+        "http_mcp_protocol_versions",
+        "remote_mcp_contract_version",
+        "lifecycle_operations",
+        "transports",
+        "exit_codes",
+        "generated_data_classes",
+        "candidate_visibilities",
+    }
+)
+_PRE_M0_TRANSPORT_FIELDS = frozenset({"transport", "operations"})
+
+
+def _pre_m0_capabilities_model() -> type[Any]:
+    """The strict main-branch receipt model, as a 3.0.x client validates it."""
+
+    from pydantic import ConfigDict, create_model
+
+    strict = ConfigDict(extra="forbid")
+    transport = create_model(
+        "PreM0TransportSurface",
+        __config__=strict,
+        **{name: (Any, ...) for name in _PRE_M0_TRANSPORT_FIELDS},
+    )
+    fields: dict[str, Any] = {name: (Any, ...) for name in _PRE_M0_CAPABILITY_FIELDS}
+    fields["transports"] = (list[transport], ...)  # type: ignore[valid-type]
+    return create_model("PreM0ControlPlaneCapabilities", __config__=strict, **fields)
+
+
+def test_a_strict_pre_m0_client_validates_this_capability_receipt(
+    cli_env: Path, capsys: pytest.CaptureFixture[str], memory_service, principal
+) -> None:
+    """Regression (auditor F1 on #208): M-0 adds no capability field.
+
+    Every pre-M-0 client validates the receipt with ``extra="forbid"`` in
+    ``connect()``, so a new field would break it on the 3.1.0 deploy.
+    """
+
+    model = _pre_m0_capabilities_model()
+    code, cli_payload = _run(capsys, ["capabilities"])
+    assert code == 0
+    mcp_payload = (
+        MCPToolApplication(memory_service)
+        .call(principal, "memory.capabilities", {})
+        .model_dump(mode="json")
+    )
+    for payload in (cli_payload, mcp_payload):
+        assert set(payload) == _PRE_M0_CAPABILITY_FIELDS
+        model.model_validate(payload)
+    assert set(ControlPlaneCapabilities.model_fields) == _PRE_M0_CAPABILITY_FIELDS
+
+
+def test_search_canonicalization_is_already_on_the_pre_m0_search_receipt(
+    memory_service, principal
+) -> None:
+    """The client's canonicalization check reads only what a 3.1.0 server sends."""
+
+    from l9_graphite_memory.contracts import SEARCH_SELECTOR_CANONICALIZATION, SearchReceipt
+
+    receipt = MCPToolApplication(memory_service).call(
+        principal, "memory.search", {"query": "x", "namespaces": ["repo-a"]}
+    )
+    assert isinstance(receipt, SearchReceipt)
+    assert receipt.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
+
+
+def test_the_remote_client_sends_only_advertised_arguments() -> None:
+    """The server now refuses undeclared arguments, so the client must never send one."""
+
+    from uuid import UUID
+
+    from l9_graphite_memory.contracts import HydrationRequest
+    from l9_graphite_memory.mcp_tools import _TOOL_INPUT_PROPERTIES
+    from l9_graphite_memory.remote_client import AgentCredentials, RemoteMemoryClient
+
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    class _Recorder(RemoteMemoryClient):
+        def connect(self) -> Any:
+            return None
+
+        def _tool_payload(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+            sent.append((tool_name, arguments))
+            raise _Stop
+
+    class _Stop(Exception):
+        pass
+
+    credentials = AgentCredentials(
+        agent_assertion=f"cursor.{2_000_000_000}.{'ab' * 16}.{'cd' * 32}",
+        identity_assertion={"assertion_digest": "sha256:" + "e" * 64},
+        identity_assertion_hmac="f" * 64,
+    )
+    client = _Recorder("https://memory.example", credentials)
+    calls = [
+        lambda: client.health(),
+        lambda: client.search(MemorySearchRequest(query="q", namespaces=("repo-a",), tags=("t",))),
+        lambda: client.hydrate(HydrationRequest(task="t", namespaces=("repo-a",))),
+        lambda: client.get(UUID(int=1)),
+        lambda: client.conflicts("repo-a"),
+        lambda: client.phase_lock(
+            PhaseLockRequest(namespace="repo-a", task_signature="signature-1")
+        ),
+        lambda: client.verify_phase_lock("repo-a", "signature-1"),
+        lambda: client.close(CloseRequest(namespace="repo-a", summary="s")),
+        lambda: client.ingest_governed_candidate({"candidate_id": "x"}),
+    ]
+    for call in calls:
+        with pytest.raises(_Stop):
+            call()
+    assert len(sent) == len(calls)
+    for tool_name, arguments in sent:
+        undeclared = set(arguments) - _TOOL_INPUT_PROPERTIES[tool_name]
+        assert not undeclared, (tool_name, sorted(undeclared))
+
+
 def test_capabilities_receipt_cannot_claim_absent_surfaces() -> None:
     from l9_graphite_memory.contracts import build_capabilities
 
