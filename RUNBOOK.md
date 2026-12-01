@@ -6,7 +6,7 @@ layer: repository
 owner: memory-control-plane
 status: active
 version: 2.3.0
-updated: 2026-11-13
+updated: 2026-12-01
 /L9_META -->
 
 # Runbook
@@ -169,10 +169,16 @@ Use `l9-memory client cursor install` for Cursor (with `inspect`, `verify`, `sta
 
 ## Remote HTTP MCP
 
-**Status (2026-11-13).** The target is Memory 3.0.0: one `MemoryService`
-hosted on the operator's Hetzner C1 environment, reached by authorized agents
-over authenticated HTTPS MCP, backed by a new, empty PostgreSQL 16 database
-(ADR-038, ADR-100). It is **not deployed**, and no consumer is bound to it.
+**Status (2026-12-01).** Memory 3.0.0 is deployed: one `MemoryService`
+on the operator's Hetzner C1 environment, reached by authorized agents over
+authenticated HTTPS MCP and backed by PostgreSQL 16 (ADR-038, ADR-100). Its
+public `https://memory.quantumaipartners.com/healthz` reported
+`package_version` `3.0.0`, `schema_version` `2.2.0`, contract
+`memory-control-plane/v1` and a healthy `postgres` store on 2026-12-01. The
+deployed release is the `v3.0.0` container (`docs/receipts/l9-memory-release-3.0.0.md`).
+`3.0.1` is the PyPI package and is not deployed. `3.1.0` is the candidate on
+`main`: untagged, with its admission receipt pending. The deployment profile
+admits only `refs/tags/v3.1.0` (`.l9/deployment.yaml`).
 
 The hosted door is Auth0 OAuth only (ADR-100, 2026-10-27). Signed-agent HMAC
 and static bearer are not hosted doors and are not fallbacks, and Memory stdio
@@ -185,7 +191,7 @@ remain in the package for local use; neither is how C1 is reached. What exists d
 | Code | HTTP server |
 |---|---|
 | 2.5.0, 2.6.0, `main@441b741` | not qualified for remote agents: one JSON object per `POST /mcp`; `initialize` always answers `2024-11-05`; no negotiation, `MCP-Protocol-Version`, `Origin` or `Accept` handling; `notifications/initialized` gets `200 {"status":"ok"}` instead of `202`; static bearer tokens only. With authentication disabled, loopback HTTP serves the stdio principal, which is the administrator when `L9_MEMORY_HUMAN_DOOR_SECRET` is set, so never disable authentication there. Current code does not: `L9_MEMORY_HUMAN_DOOR_SECRET` is a local-stdio presence flag whose value is never compared, and HTTP never consults it (ADR-083 amendment of 2026-11-22). |
-| ADR-098 in the 3.0.0 release candidate (source 3.0.0; untagged) | stateless Streamable HTTP (`2025-11-25`, `2025-06-18`) with `bearer` (default) or `signed-agent` authentication; contract in `docs/REMOTE_MCP_CONTRACT.md`; not an accepted release, and neither mode is a hosted door (ADR-100) |
+| 3.0.0 and later (`v3.0.0`, `v3.0.1`, `main`) | stateless Streamable HTTP (`2025-11-25`, `2025-06-18`) with `bearer` (default), `signed-agent` or `oauth` authentication; contract in `docs/REMOTE_MCP_CONTRACT.md`. Only `oauth` is a hosted door, and the hosted carrier refuses the other two (ADR-100, ADR-102) |
 
 On every version, `GET /healthz`, `GET /readyz` and FastAPI's default `/docs`,
 `/redoc` and `/openapi.json` are served without authentication, and there is no
@@ -237,10 +243,14 @@ server does not accept bearer tokens, so bearer clients such as the
 TypeScript client cannot use it. Roll back with
 `L9_MEMORY_HTTP_AUTH_MODE=bearer`, or stop the HTTP transport.
 
-### Hosted Memory on C1: operator procedure (3.0.0 target)
+### Hosted Memory on C1: operator procedure (3.0.0)
 
-**Nothing in this section has been run on C1.** It is written for the operator
-to run later; Docker on C1 was out of reach when it was written (2026-11-13).
+**Written before the C1 deployment.** This section was written for the
+operator on 2026-11-13, while Docker on C1 was out of reach. 3.0.0 has since
+been deployed there: C1's public `/healthz` reported `package_version` `3.0.0`
+on 2026-12-01 (see "Remote HTTP MCP" above). This repository has no record of
+which steps below ran on C1 or how. The marks record the evidence as it was
+when the section was written, not what was later run.
 Each step carries one mark for the strongest evidence behind it:
 
 - **[repo]** — the fact the step relies on is verified in this repository
