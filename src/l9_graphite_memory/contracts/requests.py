@@ -114,11 +114,36 @@ class MemorySearchRequest(BaseModel):
     recorded_after: datetime | None = None
     # The write's operation identity, matched exactly.
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
+    # M-E as-of read (MEM-STATE-01, D41): the canonical state at transaction
+    # time ``as_of``, independent of the current state. A record is in it when
+    # it was recorded by then and not yet superseded then
+    # (``recorded_at <= as_of`` and ``superseded_at`` unset or later), so a
+    # record retired since is still returned. A request that sets it is
+    # canonicalized as ``SEARCH_SELECTOR_CANONICALIZATION_AS_OF``.
+    as_of: datetime | None = None
 
-    @field_validator("valid_at", "recorded_before", "recorded_after")
+    @field_validator("valid_at", "recorded_before", "recorded_after", "as_of")
     @classmethod
     def require_utc_coordinates(cls, value: datetime | None) -> datetime | None:
         return require_utc(value)
+
+    @property
+    def admits_superseded(self) -> bool:
+        """True when a superseded record may be returned (explicitly, or as of a time)."""
+
+        return self.include_superseded or self.as_of is not None
+
+    def selector_canonicalization(self) -> str:
+        """The canonicalization this request is read under (request-driven, D27/D41).
+
+        Only a request that uses ``as_of`` is read under v3; every other request
+        keeps ``SEARCH_SELECTOR_CANONICALIZATION`` unchanged, so a client that
+        never sends ``as_of`` sees exactly what it saw before.
+        """
+
+        if self.as_of is not None:
+            return SEARCH_SELECTOR_CANONICALIZATION_AS_OF
+        return SEARCH_SELECTOR_CANONICALIZATION
 
     @field_validator("namespaces")
     @classmethod
@@ -163,8 +188,8 @@ class MemorySearchRequest(BaseModel):
         part of what was asked for.
         """
 
-        return {
-            "canonicalization": SEARCH_SELECTOR_CANONICALIZATION,
+        identity: dict[str, Any] = {
+            "canonicalization": self.selector_canonicalization(),
             "query": self.query,
             "namespaces": list(self.namespaces),
             "tags": sorted(set(self.tags)),
@@ -186,11 +211,18 @@ class MemorySearchRequest(BaseModel):
             ),
             "idempotency_key": self.idempotency_key,
         }
+        # v3 (M-E as-of). Present only under v3, so every v1 and v2 identity
+        # keeps exactly the shape it had.
+        if self.as_of is not None:
+            identity["as_of"] = self.as_of.isoformat()
+        return identity
 
 
 #: Stamped into every selector identity so a change to *this* normalization can
 #: never be read as a change to the request itself.
 SEARCH_SELECTOR_CANONICALIZATION = "memory.search-selectors/v2"
+#: The canonicalization of a request that sets ``as_of`` (M-E, D41).
+SEARCH_SELECTOR_CANONICALIZATION_AS_OF = "memory.search-selectors/v3"
 
 
 def normalize_tag_selector(value: tuple[str, ...]) -> tuple[str, ...]:

@@ -259,3 +259,90 @@ def test_current_view_refuses_a_key_that_is_not_stable(tmp_path: Path) -> None:
     for key in ("deploy-day", "decision:", "note:deploy-day"):
         with pytest.raises(ValueError, match="decision:<id> or constraint:<id>"):
             service.current_view(_writer(), "repo-a", key)
+
+
+# -- as-of read agrees on every store, including after a retirement (D41) -----
+
+
+def _as_of_view(backend: str, tmp_path: Path) -> dict[str, object]:
+    from l9_graphite_memory.contracts import MemorySearchRequest
+
+    store = make_store(backend, tmp_path)
+    store.initialize()
+    try:
+        service = MemoryService(store, NullProjection(), clock=SteppingClock())
+        writer = _writer()
+        maintainer = MemoryPrincipal(
+            principal_id="maintainer",
+            tenant_id="tenant-a",
+            read_namespaces=("repo-a",),
+            write_namespaces=("repo-a",),
+            maintain_namespaces=("repo-a",),
+        )
+        first = service.write(writer, _decision("deploys run on friday"))
+        assert first.record_id is not None
+        a = first.record_id
+        second = service.write(writer, _decision("deploys run on monday", corrects=a))
+        assert second.record_id is not None
+        b = second.record_id
+        t1 = store.get_record(b).temporal.recorded_at
+        # Maintenance retires B by superseding it with C (MAINTAIN, F06).
+        retired = service.write(
+            maintainer,
+            _decision("deploys are paused").model_copy(update={"supersedes": (b,)}),
+        )
+        assert retired.superseded_record_ids == (b,)
+        c = retired.record_id
+        name = {a: "A", b: "B", c: "C"}
+
+        def read(**selectors: object) -> dict[str, object]:
+            receipt = service.search(
+                writer,
+                MemorySearchRequest(
+                    query="deploy", namespaces=("repo-a",), tags=(STABLE_KEY,), **selectors
+                ),
+            )
+            return {
+                "canonicalization": receipt.selector_canonicalization,
+                "order": [name[hit.record.record_id] for hit in receipt.hits],
+                "pending": {
+                    name[hit.record.record_id]: [
+                        name[item] for item in pending_corrections(hit.matched_by)
+                    ]
+                    for hit in receipt.hits
+                },
+            }
+
+        head_now = service.current_view(writer, "repo-a", STABLE_KEY)
+        head_then = service.current_view(writer, "repo-a", STABLE_KEY, as_of=t1)
+        return {
+            "as_of_t1": read(as_of=t1),
+            "now": read(),
+            "head_then": None if head_then is None else name[head_then.record_id],
+            "head_now": None if head_now is None else name[head_now.record_id],
+        }
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("backend", STORE_BACKENDS)
+def test_as_of_reads_the_chain_as_it_stood_after_a_retirement(tmp_path: Path, backend: str) -> None:
+    view = _as_of_view(backend, tmp_path)
+    # As of t1, B stood (retired only later) and corrected A.
+    assert view["as_of_t1"] == {
+        "canonicalization": "memory.search-selectors/v3",
+        "order": ["B", "A"],
+        "pending": {"B": [], "A": ["B"]},
+    }
+    assert view["head_then"] == "B"
+    # Now B is retired: it is not returned, and it no longer marks A.
+    assert view["now"]["canonicalization"] == "memory.search-selectors/v2"
+    assert view["now"]["pending"] == {"C": [], "A": []}
+    assert view["head_now"] == "C"
+
+
+def test_as_of_agrees_on_every_backend(tmp_path: Path) -> None:
+    views = {backend: _as_of_view(backend, tmp_path / backend) for backend in STORE_BACKENDS}
+    reference = views["memory"]
+    for backend, view in views.items():
+        assert view == reference, backend

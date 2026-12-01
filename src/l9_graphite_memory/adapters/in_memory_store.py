@@ -308,7 +308,7 @@ class InMemoryRecordStore:
         window = search_candidate_window(request.limit)
         wanted_tags = set(request.tags)
         allowed_states = {MemoryState.ACTIVE}
-        if request.include_superseded:
+        if request.admits_superseded:
             allowed_states.add(MemoryState.SUPERSEDED)
         if request.include_archived:
             allowed_states.add(MemoryState.ARCHIVED)
@@ -343,6 +343,8 @@ class InMemoryRecordStore:
             # The tag selector belongs to the predicate, before the window is
             # cut, exactly as in the SQL stores (ADR-039 amendment 2026-11-22).
             if not wanted_tags <= set(record.tags):
+                continue
+            if request.as_of is not None and not record.temporal.present_as_of(request.as_of):
                 continue
             results.append(record)
         ordered = sorted(results, key=lambda item: item.temporal.recorded_at, reverse=True)

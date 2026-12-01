@@ -17,7 +17,6 @@ from uuid import UUID
 
 from l9_graphite_memory.admission.normalization import canonical_json, sha256_text
 from l9_graphite_memory.contracts import (
-    SEARCH_SELECTOR_CANONICALIZATION,
     MemoryRecord,
     MemorySearchRequest,
     MemoryState,
@@ -56,6 +55,8 @@ def _matches_selectors(record: MemoryRecord, request: MemorySearchRequest) -> bo
     if request.author is not None and record.provenance.source_agent_id != request.author:
         return False
     if request.idempotency_key is not None and record.idempotency_key != request.idempotency_key:
+        return False
+    if request.as_of is not None and not record.temporal.present_as_of(request.as_of):
         return False
     return not (
         request.recorded_after is not None and record.temporal.recorded_at <= request.recorded_after
@@ -132,7 +133,7 @@ class RetrievalPlanner:
 
         known = {record.record_id for record in records}
         allowed_states = {MemoryState.ACTIVE}
-        if request.include_superseded:
+        if request.admits_superseded:
             allowed_states.add(MemoryState.SUPERSEDED)
         if request.include_archived:
             allowed_states.add(MemoryState.ARCHIVED)
@@ -440,7 +441,7 @@ class RetrievalPlanner:
             author=request.author,
             recorded_after=request.recorded_after,
             idempotency_key=request.idempotency_key,
-            selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION,
+            selector_canonicalization=request.selector_canonicalization(),
             request_digest=request_digest,
             hits=tuple(hits),
             query_pattern=classification.pattern,

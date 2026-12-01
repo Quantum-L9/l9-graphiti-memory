@@ -260,6 +260,31 @@ def test_hook_principal_cannot_supersede(service, store) -> None:
     assert prior is not None and prior.state is MemoryState.ACTIVE
 
 
+def test_hook_principal_cannot_write_a_correction(service, store) -> None:
+    """M-E, D41: a hook never authors a correction; refused before any lookup."""
+
+    from l9_graphite_memory.errors import AuthorizationError
+
+    writer = _principal()
+    first = service.write(writer, _request("phase A"))
+    assert first.status is WriteStatus.ADMITTED
+    before = _records(store)
+
+    with pytest.raises(AuthorizationError, match="hook principal cannot write a correction"):
+        service.write(
+            _hook(),
+            _request(
+                "phase B corrects A",
+                references=(first.record_id,),
+                tags=(f"corrects:{first.record_id}",),
+            ),
+        )
+
+    assert _records(store) == before
+    prior = store.get_record(first.record_id)
+    assert prior is not None and prior.state is MemoryState.ACTIVE
+
+
 def test_hook_continuation_refinement_is_rejected_explicitly(service, store) -> None:
     """The sessionEnd Phase B refinement is refused with a readable result."""
 

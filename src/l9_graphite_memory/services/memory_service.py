@@ -82,6 +82,7 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceInvalidationRequest,
     SourceInvalidationStatus,
 )
+from l9_graphite_memory.contracts.identity import HOOK_PRINCIPAL_TYPE
 from l9_graphite_memory.contracts.projection import (
     LEGACY_COPIES_KEY,
     PENDING_DELETION_RECEIPT_KEY,
@@ -508,6 +509,7 @@ class MemoryService:
                 tags=request.tags,
                 references=request.references,
                 lookup=self.store.get_record_for_tenant,
+                writer_is_hook=principal.principal_type == HOOK_PRINCIPAL_TYPE,
             )
         existing = (
             self.store.find_by_idempotency(
@@ -1391,10 +1393,16 @@ class MemoryService:
             principal.tenant_id,
             receipt,
             recorded_by=effective_request.recorded_before or now,
+            as_of=effective_request.as_of,
         )
 
     def _rank_corrections(
-        self, tenant_id: str, receipt: SearchReceipt, *, recorded_by: datetime
+        self,
+        tenant_id: str,
+        receipt: SearchReceipt,
+        *,
+        recorded_by: datetime,
+        as_of: datetime | None = None,
     ) -> SearchReceipt:
         """Mark superseded-pending hits and rank each correction above what it corrects (M-E).
 
@@ -1419,7 +1427,9 @@ class MemoryService:
                 wanted = set(chunk)
                 for candidate in self.store.list_referencing_records(tenant_id, namespace, chunk):
                     for corrected in wanted.intersection(candidate.references):
-                        if is_active_correction(candidate, corrected, recorded_by=recorded_by):
+                        if is_active_correction(
+                            candidate, corrected, recorded_by=recorded_by, as_of=as_of
+                        ):
                             pending.setdefault(corrected, []).append(candidate.record_id)
         if not pending:
             return receipt
@@ -1451,13 +1461,15 @@ class MemoryService:
         key: str,
         *,
         recorded_before: datetime | None = None,
+        as_of: datetime | None = None,
     ) -> MemoryRecord | None:
         """The head of a correction chain for a stable key (M-E current view).
 
         ``key`` is a ``decision:<id>`` or ``constraint:<id>`` tag. The head is
         the newest active record carrying the key that no active correction
-        names; ``None`` when there is none. ``recorded_before`` reads the chain
-        as it stood at that transaction time. This is an ordinary search, so it
+        names; ``None`` when there is none. ``as_of`` reads the chain as it
+        stood at that transaction time, including records retired since;
+        ``recorded_before`` only bounds which records exist. This is an ordinary search, so it
         is authorized, logged and ranked like one.
         """
 
@@ -1474,6 +1486,7 @@ class MemoryService:
                 tags=(key,),
                 limit=200,
                 recorded_before=recorded_before,
+                as_of=as_of,
             ),
         )
         current = [hit.record for hit in receipt.hits if not pending_corrections(hit.matched_by)]

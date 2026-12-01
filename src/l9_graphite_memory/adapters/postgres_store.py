@@ -111,6 +111,9 @@ _SEARCH_BY_TAGS = " AND tags_json::jsonb @> %s::jsonb"
 _SEARCH_RECORDED_AFTER = " AND recorded_at > %s"
 _SEARCH_BY_AUTHOR = " AND (provenance_json::jsonb->>'source_agent_id') = %s"
 _SEARCH_BY_IDEMPOTENCY_KEY = " AND idempotency_key = %s"
+# M-E as-of read: recorded by then, and not yet superseded then.
+_SEARCH_AS_OF_RECORDED = " AND recorded_at <= %s"
+_SEARCH_AS_OF_NOT_SUPERSEDED = " AND (superseded_at IS NULL OR superseded_at > %s)"
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,10 @@ def _bind_idempotency_key(request: MemorySearchRequest) -> Any | None:
     return request.idempotency_key
 
 
+def _bind_as_of(request: MemorySearchRequest) -> Any | None:
+    return request.as_of
+
+
 # The fixed, ordered selector table. A statement is the base predicate, then the
 # fragment of each selector the request uses in this order, then the order and
 # limit clause; parameters follow the same order. A new selector is a new row,
@@ -160,6 +167,8 @@ _SEARCH_SELECTORS: tuple[_SearchSelector, ...] = (
     _SearchSelector(fragment=_SEARCH_RECORDED_AFTER, bind=_bind_recorded_after),
     _SearchSelector(fragment=_SEARCH_BY_AUTHOR, bind=_bind_author),
     _SearchSelector(fragment=_SEARCH_BY_IDEMPOTENCY_KEY, bind=_bind_idempotency_key),
+    _SearchSelector(fragment=_SEARCH_AS_OF_RECORDED, bind=_bind_as_of),
+    _SearchSelector(fragment=_SEARCH_AS_OF_NOT_SUPERSEDED, bind=_bind_as_of),
 )
 
 
@@ -1102,7 +1111,7 @@ class PostgresRecordStore:
         if not namespaces:
             return SearchCandidateWindow(records=(), window=window, truncated=False)
         states = [MemoryState.ACTIVE.value]
-        if request.include_superseded:
+        if request.admits_superseded:
             states.append(MemoryState.SUPERSEDED.value)
         if request.include_archived:
             states.append(MemoryState.ARCHIVED.value)

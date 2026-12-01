@@ -347,6 +347,7 @@ def cmd_search(args: argparse.Namespace) -> int:
             limit=args.limit,
             token_budget=args.token_budget,
             tags=tuple(args.tag),
+            as_of=_parse_datetime(getattr(args, "as_of", None)),
             **_read_selector_kwargs(args),
         )
         receipt = runtime.service.search(principal, request)
@@ -1236,6 +1237,7 @@ def _remote_search(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
             limit=args.limit,
             token_budget=args.token_budget,
             tags=tuple(args.tag),
+            as_of=_parse_datetime(getattr(args, "as_of", None)),
             **_read_selector_kwargs(args),
         )
     )
@@ -1496,6 +1498,8 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--token-budget", type=int, default=None)
     search.add_argument("--valid-at", default=None)
     search.add_argument("--recorded-before", default=None)
+    # M-E as-of read (canonicalization v3 when given).
+    search.add_argument("--as-of", default=None)
     search.add_argument("--min-confidence", type=float, default=0.0)
     search.add_argument("--include-superseded", action="store_true")
     search.add_argument("--include-archived", action="store_true")

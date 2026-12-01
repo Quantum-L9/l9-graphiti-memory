@@ -857,7 +857,7 @@ class SQLiteRecordStore:
         if not namespaces:
             return SearchCandidateWindow(records=(), window=window, truncated=False)
         states = [MemoryState.ACTIVE.value]
-        if request.include_superseded:
+        if request.admits_superseded:
             states.append(MemoryState.SUPERSEDED.value)
         if request.include_archived:
             states.append(MemoryState.ARCHIVED.value)
@@ -896,6 +896,11 @@ class SQLiteRecordStore:
         if request.idempotency_key is not None:
             where.append("idempotency_key = ?")
             params.append(request.idempotency_key)
+        if request.as_of is not None:
+            # M-E as-of read: recorded by then, and not yet superseded then.
+            where.append("recorded_at <= ?")
+            where.append("(superseded_at IS NULL OR superseded_at > ?)")
+            params.extend([_dt(request.as_of), _dt(request.as_of)])
         if request.tags:
             # The tag selector is part of the predicate, so the recency window
             # is cut over tag matches only (ADR-039 amendment 2026-11-22): no requested tag may be

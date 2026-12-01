@@ -30,7 +30,7 @@ from datetime import datetime
 from uuid import UUID
 
 from l9_graphite_memory.contracts import MemoryRecord, MemoryState
-from l9_graphite_memory.errors import AdmissionError
+from l9_graphite_memory.errors import AdmissionError, AuthorizationError
 
 #: Tag prefix that marks a record as a correction of the named record id.
 CORRECTS_TAG_PREFIX = "corrects:"
@@ -40,6 +40,8 @@ STABLE_KEY_PREFIXES = frozenset({"decision", "constraint"})
 #: Carried in an existing response field, so a client pinned before M-0
 #: (3.0.1, strict response models) parses the receipt unchanged (D22).
 SUPERSEDED_PENDING_PREFIX = "superseded-pending:"
+#: States a record may hold now and still have stood at an earlier time.
+_AS_OF_STATES = frozenset({MemoryState.ACTIVE, MemoryState.SUPERSEDED})
 
 
 def corrected_record_ids(tags: Iterable[str]) -> tuple[str, ...]:
@@ -65,6 +67,7 @@ def validate_correction(
     tags: Iterable[str],
     references: Iterable[UUID],
     lookup: Callable[[str, UUID], MemoryRecord | None],
+    writer_is_hook: bool = False,
 ) -> tuple[UUID, ...]:
     """Check every ``corrects:`` tag on a write and return the corrected ids.
 
@@ -73,12 +76,17 @@ def validate_correction(
     namespace. A missing record and one in another namespace are refused with
     the same message, so the refusal discloses nothing outside the namespace
     the writer is authorized for. A write without ``corrects:`` tags is not a
-    correction and is returned ``()`` without any store lookup.
+    correction and is returned ``()`` without any store lookup. A hook
+    principal (``writer_is_hook``) is refused any correction.
     """
 
     raw_ids = corrected_record_ids(tags)
     if not raw_ids:
         return ()
+    if writer_is_hook:
+        # A hook captures session state; it never authors a correction of
+        # canonical memory (F06 for hooks, D41). Refused before any lookup.
+        raise AuthorizationError("a hook principal cannot write a correction (corrects: tag)")
     referenced = set(references)
     corrected: list[UUID] = []
     for raw in raw_ids:
@@ -126,21 +134,30 @@ def pending_corrections(matched_by: Iterable[str]) -> tuple[UUID, ...]:
     )
 
 
-def is_active_correction(record: MemoryRecord, corrected: UUID, *, recorded_by: datetime) -> bool:
-    """True when ``record`` is an active correction of ``corrected`` as read at ``recorded_by``.
+def is_active_correction(
+    record: MemoryRecord,
+    corrected: UUID,
+    *,
+    recorded_by: datetime,
+    as_of: datetime | None = None,
+) -> bool:
+    """True when ``record`` is an active correction of ``corrected`` for this read.
 
-    Active means: the record is ``ACTIVE``, it carries ``corrects:<corrected>``
-    and lists ``corrected`` in ``references``, and it was recorded no later than
-    the read's transaction-time bound, so a read bounded before the correction
-    existed does not see it.
+    The record must carry ``corrects:<corrected>``, list ``corrected`` in
+    ``references``, and have been recorded no later than the read's
+    transaction-time bound ``recorded_by``. Without ``as_of`` it must be
+    ``ACTIVE`` now. With ``as_of`` it must have been in canonical state then
+    (recorded by then, not yet superseded then), whatever its state now, so an
+    as-of read sees the corrections that stood at that time.
     """
 
-    return (
-        record.state is MemoryState.ACTIVE
-        and corrected in record.references
-        and corrects_tag(corrected) in record.tags
-        and record.temporal.recorded_at <= recorded_by
-    )
+    if corrected not in record.references or corrects_tag(corrected) not in record.tags:
+        return False
+    if record.temporal.recorded_at > recorded_by:
+        return False
+    if as_of is None:
+        return record.state is MemoryState.ACTIVE
+    return record.state in _AS_OF_STATES and record.temporal.present_as_of(as_of)
 
 
 def correction_distances(pending: Mapping[UUID, tuple[UUID, ...]]) -> dict[UUID, int]:
