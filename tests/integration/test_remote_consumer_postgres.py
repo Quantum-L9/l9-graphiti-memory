@@ -207,3 +207,53 @@ def test_records_outlive_server_processes_and_a_stopped_server_is_not_answered_l
         assert err["error"] == "ConnectionError"
         assert err["remote"]["failure_kind"] == "unreachable"
     consumer.assert_no_local_ledger()
+
+
+def test_read_selectors_cross_the_wire_and_filter_on_the_shared_store(
+    tmp_path: Path, schema: str, import_root: Path
+) -> None:
+    """M-C1 over the remote transport: the server applies ``author``,
+    ``recorded_after`` and ``idempotency_key`` and echoes them on the receipt.
+    A client that dropped a selector would return the unfiltered set, which
+    this case refuses."""
+
+    consumer = Consumer(tmp_path, import_root)
+    marker = uuid.uuid4().hex[:12]
+    keys = [f"sel-{marker}-{index}" for index in range(3)]
+    with server(tmp_path, schema, root=import_root) as (url, _):
+        written = []
+        for key in keys:
+            code, receipt, err = consumer(
+                url,
+                WRITER,
+                ["write", f"selector wire {marker} {key}", "--group-id", HOME_NAMESPACE]
+                + ["--idempotency-key", key],
+            )
+            assert code == 0, err
+            written.append(receipt["record_id"])
+
+        base = ["search", f"selector wire {marker}", "--group-id", HOME_NAMESPACE]
+
+        code, by_key, err = consumer(url, READER, [*base, "--idempotency-key", keys[1]])
+        assert code == 0, err
+        assert [hit["record"]["record_id"] for hit in by_key["hits"]] == [written[1]]
+        assert by_key["idempotency_key"] == keys[1]
+        assert by_key["selector_canonicalization"] == "memory.search-selectors/v2"
+
+        code, by_author, err = consumer(url, READER, [*base, "--author", WRITER])
+        assert code == 0, err
+        assert {hit["record"]["record_id"] for hit in by_author["hits"]} >= set(written)
+        assert by_author["author"] == WRITER
+        code, by_reader, err = consumer(url, READER, [*base, "--author", READER])
+        assert code == 0, err
+        assert by_reader["hits"] == []
+
+        code, first, err = consumer(url, READER, [*base, "--idempotency-key", keys[0]])
+        assert code == 0, err
+        after = first["hits"][0]["record"]["temporal"]["recorded_at"]
+        code, later, err = consumer(url, READER, [*base, "--recorded-after", after])
+        assert code == 0, err
+        later_ids = {hit["record"]["record_id"] for hit in later["hits"]}
+        assert written[0] not in later_ids
+        assert {written[1], written[2]} <= later_ids
+    consumer.assert_no_local_ledger()

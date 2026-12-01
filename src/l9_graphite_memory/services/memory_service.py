@@ -1385,6 +1385,9 @@ class MemoryService:
                 limit=request.max_records,
                 token_budget=request.token_budget,
                 tags=request.tags,
+                author=request.author,
+                recorded_after=request.recorded_after,
+                idempotency_key=request.idempotency_key,
             )
             search = self._search(principal, search_request)
             result = self.budget_allocator.allocate(

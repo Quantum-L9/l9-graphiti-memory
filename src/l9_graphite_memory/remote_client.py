@@ -154,6 +154,19 @@ REMOTE_BLOCKED_OPERATIONS: dict[str, str] = {
 }
 
 
+def _read_selector_arguments(request: MemorySearchRequest | HydrationRequest) -> dict[str, Any]:
+    """The M-C1 read selectors a request sets, in wire form (unset ones omitted)."""
+
+    arguments: dict[str, Any] = {}
+    if request.author is not None:
+        arguments["author"] = request.author
+    if request.recorded_after is not None:
+        arguments["recorded_after"] = request.recorded_after.isoformat()
+    if request.idempotency_key is not None:
+        arguments["idempotency_key"] = request.idempotency_key
+    return arguments
+
+
 class RemoteFailureKind(str, Enum):
     """Why a remote call produced no receipt. A receipt is never a failure kind."""
 
@@ -1097,6 +1110,7 @@ class RemoteMemoryClient:
         }
         if request.recorded_before is not None:
             arguments["recorded_before"] = request.recorded_before.isoformat()
+        arguments.update(_read_selector_arguments(request))
         receipt = self._typed(SearchReceipt, self.call("search", arguments))
         # The selectors this client sent mean what its canonicalization says.
         # A server applying another one (or reporting none) may have ignored a
@@ -1125,6 +1139,9 @@ class RemoteMemoryClient:
             "token_budget": request.token_budget,
             "max_records": request.max_records,
             "tags": list(request.tags),
+            # M-C1 selectors are sent only when set: a server that does not
+            # know one refuses the argument (M-0) rather than ignoring it.
+            **_read_selector_arguments(request),
         }
         return self._typed(HydrationResult, self.call("hydrate", arguments))
 

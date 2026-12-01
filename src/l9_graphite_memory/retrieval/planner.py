@@ -42,6 +42,25 @@ def _matches_tags(record: MemoryRecord, tags: tuple[str, ...]) -> bool:
     return all(tag in present for tag in tags)
 
 
+def _matches_selectors(record: MemoryRecord, request: MemorySearchRequest) -> bool:
+    """True when the record satisfies every M-C1 selector and the tag selector.
+
+    The stores apply the same terms inside their predicate; this is the one
+    place the planner re-applies them, to every record it serves, including a
+    projection hit the store window never read.
+    """
+
+    if not _matches_tags(record, request.tags):
+        return False
+    if request.author is not None and record.provenance.source_agent_id != request.author:
+        return False
+    if request.idempotency_key is not None and record.idempotency_key != request.idempotency_key:
+        return False
+    return not (
+        request.recorded_after is not None and record.temporal.recorded_at <= request.recorded_after
+    )
+
+
 def _strategy_hits(
     adapter: ProjectionAdapter,
     strategy: str,
@@ -105,7 +124,8 @@ class RetrievalPlanner:
         record that recency does not surface, so a hit outside that window is
         read back from the canonical store and admitted under exactly the
         filters the store applied: tenant, authorized namespace, lifecycle
-        state, class, confidence, valid time, and transaction time. The
+        state, class, tags, author, idempotency key, confidence, valid time,
+        and transaction time on both bounds. The
         projection contributes identity only; the record served is canonical.
         """
 
@@ -131,7 +151,7 @@ class RetrievalPlanner:
                 continue
             if request.memory_classes and record.memory_class not in request.memory_classes:
                 continue
-            if not _matches_tags(record, request.tags):
+            if not _matches_selectors(record, request):
                 continue
             if record.confidence.score < request.min_confidence:
                 continue
@@ -176,7 +196,7 @@ class RetrievalPlanner:
         try:
             window = self.store.search_record_window(tenant_id, request, namespaces)
             window_truncated = window.truncated
-            records = [record for record in window.records if _matches_tags(record, request.tags)]
+            records = [record for record in window.records if _matches_selectors(record, request)]
             stores_succeeded.append(self.store.name)
             if temporal_selector and "temporal-filter" in classification.strategies:
                 strategies_succeeded.append("temporal-filter")
@@ -296,10 +316,12 @@ class RetrievalPlanner:
                     pattern=classification.pattern,
                     now=now,
                 )
-                # A tag selector is an explicit match: a record the caller
-                # selected by tag is returned even when the query text shares
-                # no token with its content. Without tags, relevance decides.
-                if factors.relevance <= 0 and not request.tags:
+                # A tag, author or idempotency-key selector is an explicit
+                # match: a record the caller selected that way is returned even
+                # when the query text shares no token with its content.
+                # Without one, relevance decides (``recorded_after`` is a time
+                # window and does not exempt).
+                if factors.relevance <= 0 and not request.has_identity_selector:
                     continue
                 matched_by = ["canonical-store"]
                 if factors.lexical > 0:
@@ -308,6 +330,10 @@ class RetrievalPlanner:
                     matched_by.append("projection")
                 if request.tags:
                     matched_by.append("tag")
+                if request.author is not None:
+                    matched_by.append("author")
+                if request.idempotency_key is not None:
+                    matched_by.append("idempotency-key")
                 matched_by.append(f"pattern:{classification.pattern.value}")
                 hits.append(
                     SearchHit(
@@ -387,6 +413,9 @@ class RetrievalPlanner:
             include_superseded=request.include_superseded,
             include_archived=request.include_archived,
             min_confidence=request.min_confidence,
+            author=request.author,
+            recorded_after=request.recorded_after,
+            idempotency_key=request.idempotency_key,
             selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION,
             request_digest=request_digest,
             hits=tuple(hits),
