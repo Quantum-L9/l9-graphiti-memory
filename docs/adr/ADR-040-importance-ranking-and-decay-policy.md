@@ -8,7 +8,7 @@ layer: adr
 owner: memory-control-plane
 status: active
 version: 2.2.0
-updated: 2026-07-22
+updated: 2026-12-01
 /L9_META -->
 
 
@@ -73,3 +73,27 @@ Select the prior policy version through configuration and re-run retrieval; reco
 Harvests ImportanceRecipe while rejecting authority conflation.
 
 No later ADR supersedes this decision as of 2026-07-21.
+
+## Amendment 2026-12-01 — Class half-lives for decisions and constraints
+
+`RetentionPolicy.class_half_life_days` gains `decision` and `constraint` at 730 days, and `RETENTION_POLICY_VERSION` moves from `memory-retention/v2` to `memory-retention/v3` (MEM-STATE-01 slice M-D).
+
+**Context.** Before this amendment, both classes used the 120-day default. The recency factor (`RankingPolicy`) therefore halved a decision's weight every four months, so a two-year-old decision still in force ranked at under 2% recency weight against yesterday's episodic note. Decisions and constraints stay valid until something supersedes them. Their age alone says little about whether they still apply.
+
+**Decision.**
+
+| Class | Half-life (days) |
+|---|---|
+| `episodic` | 30 |
+| `observation` | 60 |
+| `insight` | 180 |
+| `semantic`, `meta` | 365 |
+| `decision`, `constraint` | 730 (was the 120-day default) |
+| every other class | 120 (default) |
+
+- Decay changes ranking weight only. Archive eligibility is unchanged: `decision` and `constraint` were already in `never_archive_classes` and stay there. Supersession, not age, retires them.
+- Every score stays decomposable and names its policy version. Receipts produced after this change carry `memory-retention/v3`.
+
+**Rollback.** Select the prior policy through configuration (`RetentionPolicy(class_half_life_days=...)`) and re-run retrieval. No record changes, and no store or schema change is involved.
+
+**Validation.** `tests/unit/test_retention_half_life.py` covers the version, the 730-day half-lives, half weight at two years, archive protection unchanged, and every other class unchanged.
