@@ -1,0 +1,15 @@
+{
+  "driver": "2.9.10 (dt dec pq3 ext lo64)",
+  "method": "psycopg2.extensions.parse_dsn, no network, fixture expression copied",
+  "results": {
+    "postgresql://localhost/audit": {
+      "dbname": "audit options=-csearch_path=l9_test_fixture",
+      "host": "localhost"
+    },
+    "dbname=audit host=localhost": {
+      "dbname": "audit",
+      "host": "localhost",
+      "options": "-csearch_path=l9_test_fixture"
+    }
+  }
+}

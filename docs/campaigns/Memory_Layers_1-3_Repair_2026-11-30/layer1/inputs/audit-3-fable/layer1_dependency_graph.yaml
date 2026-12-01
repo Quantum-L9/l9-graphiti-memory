@@ -1,0 +1,148 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+dependencies:
+- source_module: runtime.build_runtime
+  target_dependency: adapters.factory.build_store
+  classification: REQUIRED_FOUNDATION
+  initialization_behavior: First step after settings and logging; initialize() then backend-transition check
+  source_evidence: src/l9_graphite_memory/runtime.py build_runtime; src/l9_graphite_memory/adapters/factory.py build_store
+  applicable_contract: AGENTS.md invariants 1,3
+  failure_propagation: ConfigurationError / StoreError abort startup
+  correctness_assessment: 'Correct: explicit, no fallback'
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: adapters.factory.build_store
+  target_dependency: PostgresRecordStore
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization_behavior: Imported lazily only when store_backend == 'postgres'; DSN required
+  source_evidence: src/l9_graphite_memory/adapters/factory.py
+  applicable_contract: ADR-072 (cited, not read)
+  failure_propagation: ConfigurationError without DSN; StoreConnectionError when unreachable
+  correctness_assessment: Correct, but not the default backend (L1-F02)
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: adapters.factory.build_store
+  target_dependency: SQLiteRecordStore
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization_behavior: Imported eagerly at module top; selected by default
+  source_evidence: src/l9_graphite_memory/adapters/factory.py; src/l9_graphite_memory/config/models.py
+  applicable_contract: ADR-097 (cited, not read)
+  failure_propagation: n/a
+  correctness_assessment: Contradicts the PostgreSQL-only hypothesis (L1-F02)
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: PostgresRecordStore
+  target_dependency: psycopg2
+  classification: REQUIRED_WHEN_FEATURE_ENABLED
+  initialization_behavior: Imported inside _driver() on first use
+  source_evidence: src/l9_graphite_memory/adapters/postgres_store.py _driver
+  applicable_contract: pyproject 'postgres' extra (not read)
+  failure_propagation: ConfigurationError naming the extra
+  correctness_assessment: Correct
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: MemoryService.__init__
+  target_dependency: RecordStore
+  classification: REQUIRED_FOUNDATION
+  initialization_behavior: Positional constructor argument
+  source_evidence: src/l9_graphite_memory/services/memory_service.py
+  applicable_contract: AGENTS.md invariant 1
+  failure_propagation: n/a
+  correctness_assessment: Correct
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: MemoryService.__init__
+  target_dependency: ProjectionRuntime
+  classification: REQUIRED_FOUNDATION (object) / OPTIONAL (provider)
+  initialization_behavior: Positional argument, coerced; 'none' backend yields NullProjection
+  source_evidence: src/l9_graphite_memory/services/memory_service.py; src/l9_graphite_memory/adapters/factory.py
+    build_projection
+  applicable_contract: ADR-084 (cited)
+  failure_propagation: Write path only enqueues outbox events in the canonical transaction; no provider call seen
+    in _admit
+  correctness_assessment: Provider is not on the write path. Behaviour of delivery_targets() for NullProjection
+    NOT read
+  verification_status: UNVERIFIED
+- source_module: MemoryService.__init__
+  target_dependency: NamespacePolicy
+  classification: REQUIRED_FOUNDATION
+  initialization_behavior: Defaulted in constructor
+  source_evidence: src/l9_graphite_memory/services/memory_service.py
+  applicable_contract: ADR-006 (cited)
+  failure_propagation: evaluate() returns a receipt; require() raises AuthorizationError
+  correctness_assessment: Correct on the write path
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: MemoryService.__init__
+  target_dependency: AdmissionEngine + normalize_candidate
+  classification: REQUIRED_FOUNDATION
+  initialization_behavior: Defaulted in constructor; pure functions
+  source_evidence: src/l9_graphite_memory/admission/engine.py
+  applicable_contract: ADR-080 (cited)
+  failure_propagation: Decision object; no I/O
+  correctness_assessment: 'Correct ordering: authorization, duplicate, policy'
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: MemoryService (module import)
+  target_dependency: retrieval, curation, lineage, projections.runtime
+  classification: REQUIRED_FOUNDATION (import-time)
+  initialization_behavior: Imported at module top; RetrievalPlanner/RetentionEngine/LineageReplayer constructed
+    unconditionally
+  source_evidence: src/l9_graphite_memory/services/memory_service.py imports
+  applicable_contract: none resolved
+  failure_propagation: Import error in any of them prevents importing MemoryService
+  correctness_assessment: Layer 2 packages are import-time prerequisites of Layer 1. Their own imports were not
+    read
+  verification_status: UNVERIFIED
+- source_module: runtime (module import)
+  target_dependency: active.client, graph.service, graph.ports, graph.algorithm_policy
+  classification: ACCIDENTALLY_REQUIRED (import-time only)
+  initialization_behavior: Imported at module top of runtime.py and adapters/factory.py
+  source_evidence: src/l9_graphite_memory/runtime.py; src/l9_graphite_memory/adapters/factory.py
+  applicable_contract: none resolved
+  failure_propagation: Import error in these optional packages prevents composing any runtime
+  correctness_assessment: No third-party driver is imported eagerly (redis and neo4j are guarded), so the practical
+    risk is low; the coupling is structural
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: adapters.factory.build_active_memory
+  target_dependency: redis
+  classification: OPTIONAL
+  initialization_behavior: backend 'none' -> NullActiveStore/NullAwarenessBus; 'redis' imports redis.asyncio inside
+    _redis_modules(); connections open lazily
+  source_evidence: src/l9_graphite_memory/adapters/factory.py; src/l9_graphite_memory/active/redis_adapters.py
+  applicable_contract: ADR-065..068 (cited)
+  failure_propagation: Missing driver or unresolved credential -> ConfigurationError at startup; unreachable server
+    is not a construction error
+  correctness_assessment: Correct isolation when disabled. When selected, a construction error stops the whole runtime
+    regardless of active_memory_required
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: adapters.factory.build_graph_intelligence
+  target_dependency: neo4j
+  classification: OPTIONAL
+  initialization_behavior: '''none'' -> NullGraphIntelligence; ''neo4j'' requires URI and guarded driver module'
+  source_evidence: src/l9_graphite_memory/adapters/factory.py; src/l9_graphite_memory/adapters/neo4j_graph_intelligence.py
+  applicable_contract: ADR-086 (cited)
+  failure_propagation: Missing URI/driver -> ConfigurationError; unreachable server reported by health only
+  correctness_assessment: Correct isolation when disabled
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: runtime.build_graph_service
+  target_dependency: MemoryService.store
+  classification: OPTIONAL consumer of the canonical store
+  initialization_behavior: GraphIntelligenceService receives the raw RecordStore and the service's NamespacePolicy
+  source_evidence: src/l9_graphite_memory/runtime.py build_graph_service
+  applicable_contract: ADR-087 (cited)
+  failure_propagation: n/a
+  correctness_assessment: A second holder of the store reference outside MemoryService. It requires READ per namespace
+    (graph/service.py fragments). Whether it calls any mutator NOT read
+  verification_status: UNVERIFIED
+- source_module: MemoryRuntime.readiness
+  target_dependency: active_memory.health / graph capability report
+  classification: OPTIONAL
+  initialization_behavior: Probed per family; required flags come from settings
+  source_evidence: src/l9_graphite_memory/runtime.py readiness/_family
+  applicable_contract: ADR-097 (cited)
+  failure_propagation: Optional family unhealthy -> PARTIAL, ready stays true; required family -> FAILED
+  correctness_assessment: Correct by source. An exception raised by active_memory.health() would propagate out of
+    readiness (NOT verified whether it can raise)
+  verification_status: SOURCE_LEVEL_PROVEN
+- source_module: Layer 1
+  target_dependency: Constellation Gate / TransportPacket
+  classification: OPTIONAL
+  initialization_behavior: Not imported by runtime.py, factory.py, memory_service.py or postgres_store.py
+  source_evidence: src/l9_graphite_memory/runtime.py imports
+  applicable_contract: none
+  failure_propagation: n/a
+  correctness_assessment: No dependency observed in the files read
+  verification_status: SOURCE_LEVEL_PROVEN

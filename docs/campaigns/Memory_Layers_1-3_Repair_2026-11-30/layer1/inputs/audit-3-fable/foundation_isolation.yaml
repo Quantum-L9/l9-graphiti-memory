@@ -1,0 +1,86 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+note: No scenario was executed. Every row is a source-level reading.
+scenarios:
+- failure_scenario: 'scenario_1: Graphiti disabled or unavailable'
+  relevant_configuration: projection_backend=none, or http/zep with provider down
+  expected_foundation_behavior: Canonical write/read continue
+  observed_foundation_behavior: _admit commits record, receipt, status events and outbox intents in one store call
+    and makes no provider call. Provider delivery is the outbox worker's job
+  startup_result: 'Source: succeeds with ''none''. With http/zep selected but URL/key missing: ConfigurationError'
+  canonical_operation_result: 'Source: independent of provider'
+  readiness_result: Projection family selected+unhealthy -> ready False when an active target exists (required=projection_selected)
+  evidence: runtime.py readiness; memory_service.py _admit
+  runtime_execution: NOT_EXECUTED
+  classification: ISOLATED_BY_SOURCE; readiness intentionally coupled when a target is active
+- failure_scenario: 'scenario_2: Neo4j unavailable'
+  relevant_configuration: graph_intelligence_backend=neo4j, server down
+  expected_foundation_behavior: Canonical operations continue
+  observed_foundation_behavior: Driver construction is not a connectivity check; health reports it
+  startup_result: 'Source: succeeds'
+  canonical_operation_result: 'Source: no graph call in _admit'
+  readiness_result: PARTIAL unless graph_intelligence_required
+  evidence: factory.build_graph_intelligence docstring and code
+  runtime_execution: NOT_EXECUTED
+  classification: ISOLATED_BY_SOURCE
+- failure_scenario: 'scenario_3: Redis unavailable'
+  relevant_configuration: active_memory_backend=redis, server down
+  expected_foundation_behavior: Canonical operations continue
+  observed_foundation_behavior: Connections open lazily; binding health reports it
+  startup_result: 'Source: succeeds if driver and credential resolve'
+  canonical_operation_result: 'Source: no active-memory reference in _admit'
+  readiness_result: PARTIAL unless active_memory_required
+  evidence: factory.build_active_memory
+  runtime_execution: NOT_EXECUTED
+  classification: ISOLATED_BY_SOURCE
+- failure_scenario: 'scenario_4: Constellation Gate unavailable'
+  relevant_configuration: n/a
+  expected_foundation_behavior: Local canonical operations independent
+  observed_foundation_behavior: No Gate import in runtime, factory, memory_service or postgres_store
+  startup_result: 'Source: unaffected'
+  canonical_operation_result: 'Source: unaffected'
+  readiness_result: Not a readiness family
+  evidence: import lists of the four files
+  runtime_execution: NOT_EXECUTED
+  classification: ISOLATED_BY_SOURCE
+- failure_scenario: 'scenario_5: Optional capability imports unavailable'
+  relevant_configuration: redis / neo4j packages not installed, backends 'none'
+  expected_foundation_behavior: Startup succeeds
+  observed_foundation_behavior: redis imported inside _redis_modules(); neo4j behind a guarded module reference;
+    null adapters bound
+  startup_result: 'Source: succeeds. In-repo optional packages (active, graph) are still imported eagerly'
+  canonical_operation_result: 'Source: unaffected'
+  readiness_result: Families unselected, ready True
+  evidence: search_code results for redis.asyncio and GraphDatabase
+  runtime_execution: NOT_EXECUTED
+  classification: ISOLATED_BY_SOURCE with structural import coupling
+- failure_scenario: 'scenario_6: PostgreSQL unavailable'
+  relevant_configuration: store_backend=postgres
+  expected_foundation_behavior: Explicit failure, no backend switch
+  observed_foundation_behavior: psycopg2.connect error -> StoreConnectionError at build_store.initialize; no fallback
+    branch exists
+  startup_result: 'Source: fails with StoreConnectionError'
+  canonical_operation_result: 'Source: StoreError per operation'
+  readiness_result: canonical family unhealthy -> FAILED
+  evidence: factory.build_store; postgres_store._connection, health
+  runtime_execution: NOT_EXECUTED
+  classification: CORRECT_BY_SOURCE
+- failure_scenario: 'scenario_7: PostgreSQL with no optional services'
+  relevant_configuration: store_backend=postgres, projection none, graph none, active none
+  expected_foundation_behavior: Initialize and operate
+  observed_foundation_behavior: Composition path contains only null adapters besides the store
+  startup_result: 'Source: succeeds'
+  canonical_operation_result: 'Source: expected to succeed; NOT executed'
+  readiness_result: ready True, full_capability False
+  evidence: runtime.build_runtime
+  runtime_execution: NOT_EXECUTED
+  classification: EXPECTED_BY_SOURCE; no behavioural witness
+- failure_scenario: 'scenario_8: Optional capability explicitly required'
+  relevant_configuration: graph_intelligence_required / active_memory_required / active projection target
+  expected_foundation_behavior: Readiness follows configuration
+  observed_foundation_behavior: '_family: required and not (selected and healthy) -> ready False'
+  startup_result: 'Source: startup still succeeds'
+  canonical_operation_result: 'Source: canonical operations unaffected'
+  readiness_result: FAILED
+  evidence: runtime.py _family
+  runtime_execution: NOT_EXECUTED
+  classification: CORRECT_BY_SOURCE

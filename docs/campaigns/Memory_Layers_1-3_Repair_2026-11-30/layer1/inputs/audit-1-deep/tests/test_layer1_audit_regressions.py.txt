@@ -1,0 +1,64 @@
+"""Proposed regressions. Syntax-checked by audit; NOT executed against repository.
+Run from the pinned repository with PYTHONPATH=src:. and the audit path supplied to pytest.
+These tests assert corrected behavior and are expected to expose current defects.
+"""
+import pytest
+from pydantic import ValidationError
+from l9_graphite_memory.adapters import NullProjection
+from l9_graphite_memory.admission import AdmissionEngine
+from l9_graphite_memory.admission.policy import AdmissionPolicy
+from l9_graphite_memory.contracts import MemoryPrincipal, MemoryWriteRequest, Provenance, WriteStatus
+from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.memory_service import DRY_RUN_WARNING
+from tests.conftest import make_store
+
+@pytest.fixture(params=["memory", "sqlite", "postgres"])
+def service(request, tmp_path):
+    store = make_store(request.param, tmp_path)
+    svc = MemoryService(store, NullProjection())
+    svc.initialize()
+    try:
+        yield svc
+    finally:
+        store.close()
+
+def principal(namespace="repo-a"):
+    return MemoryPrincipal(principal_id="audit", tenant_id="audit-tenant", read_namespaces=(namespace,), write_namespaces=(namespace,))
+
+def candidate(**kw):
+    data = dict(namespace="repo-a", content="audit regression candidate", provenance=Provenance(source="layer1-audit"))
+    data.update(kw)
+    return MemoryWriteRequest(**data)
+
+@pytest.mark.parametrize("length", [253, 254, 300])
+def test_keyless_write_supports_all_valid_namespace_lengths(service, length):
+    namespace = "n" * length
+    p = principal(namespace)
+    receipt = service.write(p, candidate(namespace=namespace))
+    assert receipt.record_id is not None
+    assert len(receipt.idempotency_key) <= 300
+    assert service.get(p, receipt.record_id) is not None
+
+def test_empty_explicit_key_is_rejected_before_persistence():
+    with pytest.raises(ValidationError):
+        candidate(idempotency_key="")
+
+def test_custom_admission_policy_version_is_bound(service):
+    custom = "audit-custom-policy-v1"
+    service.admission = AdmissionEngine(AdmissionPolicy(policy_version=custom))
+    receipt = service.write(principal(), candidate(dry_run=True))
+    assert receipt.admission.policy_version == custom
+
+def test_duplicate_dry_run_is_labeled(service):
+    p = principal()
+    first = service.write(p, candidate(idempotency_key="audit-repeat"))
+    receipt = service.write(p, candidate(idempotency_key="audit-repeat", dry_run=True))
+    assert receipt.status is WriteStatus.DUPLICATE
+    assert receipt.record_id == first.record_id
+    assert DRY_RUN_WARNING in receipt.warnings
+
+@pytest.mark.parametrize("content", ["   ", "\n\t", "\u200b\ufeff"])
+def test_normalized_empty_content_is_rejected(service, content):
+    receipt = service.write(principal(), candidate(content=content, dry_run=True))
+    assert receipt.status is WriteStatus.REJECTED
+    assert receipt.record_id is None

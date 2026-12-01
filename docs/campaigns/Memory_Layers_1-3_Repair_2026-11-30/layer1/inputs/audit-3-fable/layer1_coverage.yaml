@@ -1,0 +1,142 @@
+audited_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+access_method: GitHub connector only (private repository; raw download and clone unavailable; file bodies truncated
+  near 30 KB)
+components:
+- foundation_component: Contracts
+  source_files_discovered:
+  - src/l9_graphite_memory/contracts/__init__.py
+  - src/l9_graphite_memory/contracts/capabilities.py
+  - src/l9_graphite_memory/contracts/class_vocabulary.py
+  - src/l9_graphite_memory/contracts/enums.py
+  - src/l9_graphite_memory/contracts/evidence.py
+  - src/l9_graphite_memory/contracts/generated_data.py
+  - src/l9_graphite_memory/contracts/identity.py
+  - src/l9_graphite_memory/contracts/maintenance.py
+  - src/l9_graphite_memory/contracts/memory.py
+  - src/l9_graphite_memory/contracts/privacy.py
+  - src/l9_graphite_memory/contracts/profiles.py
+  - src/l9_graphite_memory/contracts/projection.py
+  - src/l9_graphite_memory/contracts/receipts.py
+  - src/l9_graphite_memory/contracts/requests.py
+  - src/l9_graphite_memory/contracts/review.py
+  - src/l9_graphite_memory/contracts/temporal.py
+  - src/l9_graphite_memory/ports/record_store.py
+  - src/l9_graphite_memory/ports/service_capability.py
+  - src/l9_graphite_memory/ports/phase_lock.py
+  - src/l9_graphite_memory/errors.py
+  source_files_fully_inspected:
+  - src/l9_graphite_memory/contracts/requests.py
+  - src/l9_graphite_memory/ports/record_store.py
+  - src/l9_graphite_memory/errors.py
+  interface_coverage: Request contracts and the RecordStore protocol complete; MemoryRecord, MemoryPrincipal, receipts,
+    enums not read
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior:
+  - MemoryRecord validation
+  - TemporalCoordinates valid_from/valid_to ordering
+  - schema registry upcasters
+  - ServiceWriteCapability enforcement
+  coverage_limitations: 13 of 16 contract modules unread
+- foundation_component: Authorization
+  source_files_discovered:
+  - src/l9_graphite_memory/authz/__init__.py
+  - src/l9_graphite_memory/authz/authenticator.py
+  - src/l9_graphite_memory/authz/derived_grants.py
+  - src/l9_graphite_memory/authz/hook_principal.py
+  - src/l9_graphite_memory/authz/oauth.py
+  - src/l9_graphite_memory/authz/policy.py
+  - src/l9_graphite_memory/authz/remote_agent.py
+  - src/l9_graphite_memory/authz/signed_assertion.py
+  source_files_fully_inspected:
+  - src/l9_graphite_memory/authz/policy.py
+  interface_coverage: NamespacePolicy complete; principal construction and authentication not read
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior:
+  - Principal derivation (OAuth, hook principal, signed assertion)
+  - derived grants
+  - read/delete/promote authorization in MemoryService
+  coverage_limitations: 7 of 8 modules unread
+- foundation_component: Admission
+  source_files_discovered:
+  - src/l9_graphite_memory/admission/__init__.py
+  - src/l9_graphite_memory/admission/engine.py
+  - src/l9_graphite_memory/admission/normalization.py
+  - src/l9_graphite_memory/admission/policy.py
+  source_files_fully_inspected:
+  - src/l9_graphite_memory/admission/engine.py
+  interface_coverage: Decision engine complete
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior:
+  - normalization and redaction
+  - AdmissionPolicy defaults
+  - is_caller_asserted_explicit
+  coverage_limitations: normalization.py and policy.py unread
+- foundation_component: MemoryService
+  source_files_discovered:
+  - src/l9_graphite_memory/services/memory_service.py
+  - src/l9_graphite_memory/services/__init__.py
+  source_files_fully_inspected: []
+  interface_coverage: 'About the first 30 KB of 87.5 KB: constructor, write, _admit, _duplicate_receipt, transition_lifecycle.
+    Everything from _plan_lifecycle_transition onward unread'
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior:
+  - search, get, hydrate
+  - delete, promote, archive, close
+  - phase locks
+  - health
+  - source invalidation
+  coverage_limitations: Connector truncation
+- foundation_component: RecordStore (PostgreSQL)
+  source_files_discovered:
+  - src/l9_graphite_memory/adapters/postgres_store.py
+  - src/l9_graphite_memory/adapters/factory.py
+  - src/l9_graphite_memory/migration/backend_transition.py
+  - src/l9_graphite_memory/config/models.py
+  - src/l9_graphite_memory/config/loader.py
+  source_files_fully_inspected:
+  - src/l9_graphite_memory/adapters/factory.py
+  interface_coverage: 'About the first 30 KB of 83.7 KB: connection management, initialize, migrations, health,
+    serialization, start of the phase-lock check. All commit_* and read methods unread except two search fragments'
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior:
+  - commit_write atomicity and error translation
+  - every other protocol method
+  - backend transition detection
+  coverage_limitations: Connector truncation; no database available
+- foundation_component: Runtime assembly
+  source_files_discovered:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  - src/l9_graphite_memory/server.py
+  - src/l9_graphite_memory/cli.py
+  source_files_fully_inspected:
+  - src/l9_graphite_memory/runtime.py
+  - src/l9_graphite_memory/adapters/factory.py
+  interface_coverage: Composition root complete; server and CLI entrypoints unread
+  runtime_test_coverage: NOT_EXECUTED
+  unverified_behavior:
+  - threading model of server.py
+  - outbox worker composition
+  coverage_limitations: none for runtime.py
+governing_documents:
+  read:
+  - AGENTS.md
+  not_read:
+  - docs/adr/* (AGENTS.md names docs/adr/README.md as required reading)
+  - ARCHITECTURE.md
+  - SECURITY.md
+  - VALIDATION.md
+  - RUNBOOK.md
+tests:
+  read: []
+  executed: []
+  note: Test files were located by search only.
+files_fully_inspected:
+- AGENTS.md
+- src/l9_graphite_memory/ports/record_store.py
+- src/l9_graphite_memory/adapters/factory.py
+- src/l9_graphite_memory/runtime.py
+- src/l9_graphite_memory/admission/engine.py
+- src/l9_graphite_memory/authz/policy.py
+- src/l9_graphite_memory/contracts/requests.py
+- src/l9_graphite_memory/errors.py

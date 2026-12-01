@@ -1,0 +1,80 @@
+- scenario: Graphiti disabled
+  configuration: legacy projection_backend=none
+  source_evidence: NullProjection branch
+  expected: Authorized canonical write and get remain available
+  observed_foundation: No runtime observation
+  startup: NOT_EXECUTED
+  canonical_operation: NOT_EXECUTED
+  readiness: NOT_EXECUTED
+  classification: UNVERIFIED
+  source: runtime.py; adapters/factory.py
+- scenario: Neo4j offline
+  configuration: graph backend none vs selected neo4j
+  source_evidence: null branch established; selected outage not observed
+  expected: Authorized canonical write and get remain available
+  observed_foundation: No runtime observation
+  startup: NOT_EXECUTED
+  canonical_operation: NOT_EXECUTED
+  readiness: NOT_EXECUTED
+  classification: UNVERIFIED
+  source: runtime.py; adapters/factory.py
+- scenario: Redis offline
+  configuration: active backend none vs selected redis
+  source_evidence: null branch established; selected outage not observed
+  expected: Authorized canonical write and get remain available
+  observed_foundation: No runtime observation
+  startup: NOT_EXECUTED
+  canonical_operation: NOT_EXECUTED
+  readiness: NOT_EXECUTED
+  classification: UNVERIFIED
+  source: runtime.py; adapters/factory.py
+- scenario: Gate absent
+  configuration: local canonical composition
+  source_evidence: no Gate object in inspected runtime construction
+  expected: Authorized canonical write and get remain available
+  observed_foundation: No runtime observation
+  startup: NOT_EXECUTED
+  canonical_operation: NOT_EXECUTED
+  readiness: NOT_EXECUTED
+  classification: UNVERIFIED
+  source: runtime.py; adapters/factory.py
+- scenario: Optional packages removed
+  configuration: no optional extras except postgres
+  source_evidence: lazy provider branches; full import closure unknown
+  expected: Authorized canonical write and get remain available
+  observed_foundation: No runtime observation
+  startup: NOT_EXECUTED
+  canonical_operation: NOT_EXECUTED
+  readiness: NOT_EXECUTED
+  classification: UNVERIFIED
+  source: runtime.py; adapters/factory.py
+- scenario: PostgreSQL unavailable
+  configuration: store_backend=postgres
+  source_evidence: no factory fallback; driver connection error propagates
+  expected: Canonical failure with no alternate backend
+  observed_foundation: No runtime observation
+  startup: NOT_EXECUTED
+  canonical_operation: NOT_EXECUTED
+  readiness: NOT_EXECUTED
+  classification: UNVERIFIED
+  source: runtime.py; adapters/factory.py
+- scenario: PostgreSQL only
+  configuration: postgres; projection/graph/active none
+  source_evidence: composition wired; actual read-after-write not observed
+  expected: Authorized canonical write and get remain available
+  observed_foundation: No runtime observation
+  startup: NOT_EXECUTED
+  canonical_operation: NOT_EXECUTED
+  readiness: NOT_EXECUTED
+  classification: UNVERIFIED
+  source: runtime.py; adapters/factory.py
+- scenario: Optional family required
+  configuration: graph_intelligence_required / active_memory_required / active projection
+  source_evidence: readiness evaluates families independently, full capability stricter
+  expected: Required family controls aggregate readiness independently of canonical availability
+  observed_foundation: No runtime observation
+  startup: NOT_EXECUTED
+  canonical_operation: NOT_EXECUTED
+  readiness: NOT_EXECUTED
+  classification: UNVERIFIED
+  source: runtime.py; adapters/factory.py

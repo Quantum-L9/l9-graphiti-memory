@@ -1,0 +1,148 @@
+revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+readiness: INSUFFICIENT_EVIDENCE
+severity_note: P1 denotes bounded essential-operation/retry failure under accepted
+  input, not proven global outage or unauthorized access.
+findings:
+- finding_id: L1-001
+  severity: P1_HIGH
+  title: Generated operation identity exceeds canonical key bound
+  verification_status: SOURCE_LEVEL_PROVEN
+  exact_source_path: src/l9_graphite_memory/services/memory_service.py
+  source_line_range: UNRESOLVED; symbol and literal excerpts supplied; never guessed
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_foundation_component: Contracts / MemoryService
+  triggering_conditions: namespace length 254..300; no explicit key
+  expected_behavior: Every valid namespace supports an ordinary canonical write.
+  actual_behavior: Minted key length is namespace length + 47, exceeding MemoryRecord
+    max_length=300; construction fails before commit.
+  evidence:
+  - S01
+  - S02
+  - S03
+  root_cause: Namespace and generated identity bounds were designed independently.
+  operational_consequence: Valid configured namespaces cannot accept ordinary keyless
+    writes.
+  required_correction: Use a bounded operation identity, preserving operation rather
+    than semantic identity.
+  regression_requirements: Test namespace lengths 253, 254 and 300 on PostgreSQL;
+    a keyless write must commit and be retrievable.
+  closure_evidence: 'OPEN: pinned-checkout failing reproduction, fix review and passing
+    PostgreSQL regression required'
+  runtime_status: NOT_EXECUTED against repository; isolated expression witnesses only
+    for L1-001/L1-002
+- finding_id: L1-002
+  severity: P1_HIGH
+  title: Empty explicit idempotency key silently becomes a new operation
+  verification_status: SOURCE_LEVEL_PROVEN
+  exact_source_path: src/l9_graphite_memory/services/memory_service.py
+  source_line_range: UNRESOLVED; symbol and literal excerpts supplied; never guessed
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_foundation_component: Contracts / MemoryService / Admission
+  triggering_conditions: idempotency_key="" on repeated authorized writes
+  expected_behavior: Reject invalid explicit keys, or preserve a supported explicit
+    key consistently.
+  actual_behavior: Request allows empty string; identity generator and lookup treat
+    it as absent, while receipt marks it supplied using is not None. Each call mints
+    a different key.
+  evidence:
+  - S01
+  - S02
+  - S11
+  root_cause: Truthiness checks disagree with the null-based supplied marker.
+  operational_consequence: A caller receiving idempotency_key_supplied=true has no
+    same-key retry protection for this accepted input.
+  required_correction: Reject empty explicit keys at ingress; consistently distinguish
+    None from supplied values.
+  regression_requirements: Empty key must fail validation before any persistence;
+    nonempty same-key writes must resolve to one record across PostgreSQL clients.
+  closure_evidence: 'OPEN: pinned-checkout failing reproduction, fix review and passing
+    PostgreSQL regression required'
+  runtime_status: NOT_EXECUTED against repository; isolated expression witnesses only
+    for L1-001/L1-002
+- finding_id: L1-003
+  severity: P2_MEDIUM
+  title: Admission decision reports default rather than injected policy version
+  verification_status: SOURCE_LEVEL_PROVEN
+  exact_source_path: src/l9_graphite_memory/admission/engine.py
+  source_line_range: UNRESOLVED; symbol and literal excerpts supplied; never guessed
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_foundation_component: Admission / Contracts
+  triggering_conditions: AdmissionEngine(AdmissionPolicy(policy_version="audit/custom"))
+  expected_behavior: The decision identifies the policy instance actually evaluated.
+  actual_behavior: evaluate uses self.policy for rules but omits policy_version constructing
+    AdmissionDecision; the model inserts the global default.
+  evidence:
+  - S04
+  - S05
+  - S06
+  - S12
+  root_cause: Decision construction does not bind evaluated policy identity.
+  operational_consequence: Evidence-bearing receipts misattribute customized admission
+    decisions.
+  required_correction: Pass self.policy.policy_version into every decision.
+  regression_requirements: Assert custom version for admitted, rejected, duplicate,
+    quarantined and superseding outcomes.
+  closure_evidence: 'OPEN: pinned-checkout failing reproduction, fix review and passing
+    PostgreSQL regression required'
+  runtime_status: NOT_EXECUTED against repository; isolated expression witnesses only
+    for L1-001/L1-002
+- finding_id: L1-004
+  severity: P2_MEDIUM
+  title: Duplicate dry-run receipt omits mandatory dry-run warning
+  verification_status: SOURCE_LEVEL_PROVEN
+  exact_source_path: src/l9_graphite_memory/services/memory_service.py
+  source_line_range: UNRESOLVED; symbol and literal excerpts supplied; never guessed
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_foundation_component: MemoryService / receipt contract
+  triggering_conditions: Existing explicit-key record followed by dry_run=True replay
+  expected_behavior: Every dry-run write receipt explicitly identifies evaluation-only
+    behavior.
+  actual_behavior: Duplicate branch returns _duplicate_receipt, which suppresses commit
+    but returns receipt without _dry_run_receipt decoration.
+  evidence:
+  - S07
+  - S13
+  root_cause: Dry-run decoration is implemented in selected branches rather than at
+    the common return boundary.
+  operational_consequence: Duplicate simulations are indistinguishable from ordinary
+    duplicate operations by this warning. No new canonical record is shown to be written.
+  required_correction: Apply the dry-run marker to duplicate results without changing
+    duplicate identity semantics.
+  regression_requirements: Seed a record then dry-run same-key and drifted-payload
+    replays; assert warning and unchanged receipt/record counts.
+  closure_evidence: 'OPEN: pinned-checkout failing reproduction, fix review and passing
+    PostgreSQL regression required'
+  runtime_status: NOT_EXECUTED against repository; isolated expression witnesses only
+    for L1-001/L1-002
+- finding_id: L1-005
+  severity: P2_MEDIUM
+  title: Normalization can admit content that canonical record rejects
+  verification_status: SOURCE_LEVEL_PROVEN
+  exact_source_path: src/l9_graphite_memory/contracts/requests.py
+  source_line_range: UNRESOLVED; symbol and literal excerpts supplied; never guessed
+  immutable_revision: 16491abad7e52f7d84f5a97c56101c314750d7cc
+  affected_foundation_component: Admission / Contracts / MemoryService
+  triggering_conditions: Content contains only whitespace or zero-width characters;
+    authorized observation write
+  expected_behavior: A post-normalization empty candidate is rejected coherently before
+    record construction.
+  actual_behavior: Request raw min_length=1 permits it, normalization strips it to
+    empty, engine has no minimum normalized-content check, and MemoryRecord min_length=1
+    then raises validation error.
+  evidence:
+  - S02
+  - S03
+  - S04
+  - S08
+  root_cause: Post-normalization lower bound is not enforced by admission.
+  operational_consequence: Normal admission cannot produce a representable canonical
+    record; dry-run also raises instead of a rejected decision. No invalid record
+    is proven persisted.
+  required_correction: Validate normalized content before returning an accepted admission
+    decision.
+  regression_requirements: Whitespace, newline and zero-width-only candidates must
+    yield an explicit rejection with no canonical record.
+  closure_evidence: 'OPEN: pinned-checkout failing reproduction, fix review and passing
+    PostgreSQL regression required'
+  runtime_status: NOT_EXECUTED against repository; isolated expression witnesses only
+    for L1-001/L1-002
