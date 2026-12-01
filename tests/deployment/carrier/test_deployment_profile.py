@@ -461,3 +461,28 @@ def test_the_release_tag_ref_moves_with_the_package_version(monkeypatch) -> None
 
     monkeypatch.setattr(profile_contract, "PACKAGE_VERSION", "3.1.1")
     assert "only the release tag v3.1.1 may deploy" in violations(_profile())
+
+
+def test_the_maintenance_command_runs_as_the_maintain_only_principal() -> None:
+    # D-MAINT (decision D15): l9-deploy runs this vector nightly on C1. It must run
+    # inside the release container (which holds the DSN), as nightly-maintenance
+    # with READ and MAINTAIN only, over every granted namespace, and render cleanly.
+    maintenance = _profile()["maintenance"]
+    command = rendered(maintenance["command"])
+    assert command[:2] == ["docker", "exec"]
+    assert "l9-graphiti-memory-app-1" in command
+    forced = {command[i + 1] for i, part in enumerate(command) if part == "-e"}
+    assert forced == {
+        "L9_MEMORY_LOCAL_PRINCIPAL_ID=nightly-maintenance",
+        "L9_MEMORY_LOCAL_WRITE_NAMESPACES=",
+        "L9_MEMORY_LOCAL_PROMOTE_NAMESPACES=",
+        "L9_MEMORY_LOCAL_IS_ADMIN=false",
+        "L9_MEMORY_LOCAL_IS_GLOBAL_ADMIN=false",
+    }
+    script = command[-1]
+    assert "l9-memory maintain --all-granted" in script
+    # D26: the first maintenance release is a dry run; --apply comes in a later release.
+    assert "--apply" not in script
+    assert 'test -n "$L9_MEMORY_MAINTENANCE_NAMESPACES"' in script
+    assert "DSN" not in script and "PASSWORD" not in script
+    assert 1 <= maintenance["timeout_seconds"] <= 7200
