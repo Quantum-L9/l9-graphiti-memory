@@ -38,7 +38,7 @@ from l9_graphite_memory.authz.signed_assertion import (
 )
 from l9_graphite_memory.contracts.identity import (
     AGENT_BINDINGS_REF,
-    GLOBAL_IDENTITY_AUTHORITY_REVISION,
+    IDENTITY_AUTHORITY_RECEIPT_ENV,
     IDENTITY_BINDING_REF,
     IDENTITY_PROJECTION_REF,
     IDENTITY_RESOLVER_REF,
@@ -46,6 +46,38 @@ from l9_graphite_memory.contracts.identity import (
 )
 
 PROTOCOL_VERSION = "2025-11-25"
+
+# The identity projection receipt the server operator pins (ADR-083,
+# 2026-12-01). Every assertion this harness mints carries these coordinates.
+AUTHORITY_REVISION = "d0d292721046cc5e6e5083ee798aa652728d9af1"
+AUTHORITY_ACTOR_REGISTRY_DIGEST = (
+    "sha256:34fbe4abc246e21c28401941025317be52c109c88335577616a2648cc93c6f6f"
+)
+AUTHORITY_PROJECTION_DIGEST = (
+    "sha256:9d7491d507b7204caeaa9892019ab39a5e459cf507c59fa192fa238e3a953c5c"
+)
+AUTHORITY_SURFACE_REGISTRY_DIGEST = (
+    "sha256:d7200409ff02141a274ff8c9221d31429f6a6fae27539e6d9c8d20f1a6eba988"
+)
+AUTHORITY_RECEIPT = {
+    "schema": "l9.projection-receipt/v1",
+    "projection": {
+        "artifact_ref": IDENTITY_PROJECTION_REF,
+        "source_repository": "Quantum-L9/.github",
+        "source_revision": AUTHORITY_REVISION,
+        "sources": {
+            "actor_registry": {
+                "artifact_ref": "l9.actor-registry/global@1",
+                "digest": AUTHORITY_ACTOR_REGISTRY_DIGEST,
+            },
+            "surface_registry": {
+                "artifact_ref": "l9.surface-registry/global@1",
+                "digest": AUTHORITY_SURFACE_REGISTRY_DIGEST,
+            },
+        },
+    },
+    "output": {"digest": AUTHORITY_PROJECTION_DIGEST},
+}
 ACCEPT = "application/json, text/event-stream"
 ALLOWED_ORIGIN = "https://console.l9.example"
 FORBIDDEN_ORIGIN = "https://attacker.example"
@@ -117,19 +149,13 @@ def identity_body(agent_id: str, *, actor: str | None = None) -> dict[str, Any]:
         ],
         "resolver_ref": IDENTITY_RESOLVER_REF,
         "governing_coordinates": {
-            "actor_registry_digest": (
-                "sha256:34fbe4abc246e21c28401941025317be52c109c88335577616a2648cc93c6f6f"
-            ),
+            "actor_registry_digest": AUTHORITY_ACTOR_REGISTRY_DIGEST,
             "agent_bindings_ref": AGENT_BINDINGS_REF,
-            "global_identity_authority_revision": GLOBAL_IDENTITY_AUTHORITY_REVISION,
+            "global_identity_authority_revision": AUTHORITY_REVISION,
             "identity_binding_ref": IDENTITY_BINDING_REF,
-            "identity_projection_digest": (
-                "sha256:9d7491d507b7204caeaa9892019ab39a5e459cf507c59fa192fa238e3a953c5c"
-            ),
+            "identity_projection_digest": AUTHORITY_PROJECTION_DIGEST,
             "identity_projection_ref": IDENTITY_PROJECTION_REF,
-            "surface_registry_digest": (
-                "sha256:d7200409ff02141a274ff8c9221d31429f6a6fae27539e6d9c8d20f1a6eba988"
-            ),
+            "surface_registry_digest": AUTHORITY_SURFACE_REGISTRY_DIGEST,
         },
         "result": "resolved",
         "provenance": {
@@ -204,6 +230,7 @@ def server_environment() -> dict[str, str]:
     return {
         "L9_MEMORY_AGENT_SIGNING_KEYS_JSON": json.dumps(AGENT_KEYS),
         "L9_MEMORY_AGENT_GRANTS_JSON": json.dumps(AGENT_GRANTS),
+        IDENTITY_AUTHORITY_RECEIPT_ENV: json.dumps(AUTHORITY_RECEIPT),
     }
 
 
