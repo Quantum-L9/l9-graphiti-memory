@@ -74,6 +74,14 @@
 		{
 			"node_id": "tests/deployment/carrier/test_deployment_profile.py::test_the_maintenance_command_runs_as_the_maintain_only_principal",
 			"reason": "Behaviour removed by the MAINT-SCHED1 maintenance simplification (C1 maintenance brief; decisions D15 and D26 stay in the campaign log as history): the deployment profile no longer declares a maintenance command at all, because the only maintenance schedule is .github/workflows/nightly-maintenance.yml and this repository does not SSH to C1. Replacement asserting the new contract: tests/deployment/carrier/test_deployment_profile.py::test_the_profile_does_not_declare_a_second_maintenance_schedule (the profile and the l9-deploy v2 schema have no 'maintenance' property)."
+		},
+		{
+			"node_id": "tests/unit/test_nightly_maintenance_schedule.py::test_workflow_invokes_the_control_plane_cli",
+			"reason": "Replaced by D-MAINT (2026-12-02): the workflow no longer invokes the CLI on a GitHub-hosted runner. The command now executes inside the C1 release container; covered by tests/unit/test_nightly_maintenance_schedule.py::test_workflow_runs_on_the_c1_runner."
+		},
+		{
+			"node_id": "tests/unit/test_nightly_maintenance_schedule.py::test_workflow_targets_the_shared_backend",
+			"reason": "Replaced by D-MAINT (2026-12-02): the workflow no longer configures the store backend itself; the C1 release container carries the store DSN. The workflow holds no database credential, covered by tests/unit/test_nightly_maintenance_schedule.py::test_workflow_holds_no_database_credential."
 		}
 	]
 }
