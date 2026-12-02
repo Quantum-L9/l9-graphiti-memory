@@ -292,3 +292,5 @@ Until then reads stay correct under R3 ranking; retirement and curation do not r
 ## 10. Deferred work (DEFER33, 2026-12-02)
 
 3.3.0 and later work is halted by operator decision DEFER33. The deferred lanes, their PR state, the fixed compatibility rules, the resume steps and the full campaign decision log are in [HANDOFF_3.3.0_DEFERRED.md](HANDOFF_3.3.0_DEFERRED.md).
+
+All work stopped on 2026-12-02 at the operator's instruction. The campaign state at the stop, the remaining path to 3.2.0, the C1 deploy and the cross-agent proof, and every PR head are in [MASTER_END_SESSION_BRIEF.md](MASTER_END_SESSION_BRIEF.md).
