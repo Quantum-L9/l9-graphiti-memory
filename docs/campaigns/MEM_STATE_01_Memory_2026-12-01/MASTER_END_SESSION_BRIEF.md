@@ -88,11 +88,56 @@ The memory main head at halt was `df0b1bbbb3f9db9d1519d5d5a886af440ea9d482`, fro
 
 l9-deploy #97 merged as `4319719`. It is the make-v2 facade that fixes `Analyze (central Core)` on every l9-deploy PR.
 
-## 5. Known facts a resumer needs
+## 5. Plan to complete 3.3.0 and 3.4.0 (for the agent who picks this up)
+
+Do this only after 3.2.0 has been released and deployed (section 2). DEFER33 halts 3.3.0 until the operator resumes it. The binding sources are, highest first:
+1. [EXECUTABLE_SPEC.md](EXECUTABLE_SPEC.md): section 3 (releases and store rules), section 4 (slice contracts and tests), section 5 (lane paths).
+2. [HANDOFF_3.3.0_DEFERRED.md](HANDOFF_3.3.0_DEFERRED.md): section 2 (lane state and open audit items), section 3 (fixed compatibility rules), section 4 (resume steps).
+3. The decision logs.
+
+**Already shipped from the original 3.3.0 list (not to be redone):** M-H1 typed payloads (#213) and M-H2 same-digest hint (#222).
+
+**3.3.0 scope and order**
+
+| # | Slice | PR (draft) | What is left before ready-to-merge |
+|---|---|---|---|
+| 1 | M-G hydrate extension (L7) | #219 | Merge main. Fix the red `validate (3.12)`. Close F2 (V-011 pin) and F1 (a real store failure after expiry must not be labelled DEFERRED). Re-audit. |
+| 2 | M-E correction under R3 = AUTHORITY (L8) | #231, stacked on #219 | After #219 merges: retarget to main, merge main, re-pin V-011 (151→152), and advertise capability V3 (audit NIT). Re-audit. Per D41, `as_of` uses request-driven canonicalization v3 with no response field. |
+| 3 | M-C2 `memory.list` (L9) | #230 | Its mergeable state is `dirty`, so merge main and resolve the conflicts. Close the F1/F2 pin findings and the conformance-skip NIT. Re-audit. |
+| 4 | SECRET-PII (D44, D49) | #232 | Close the audit findings: the D49 digest is taken over the redacted content; F1 takes userinfo up to the last `@`; NIT 1 is the ADR-080 amendment; NIT 2. Re-audit. |
+| 5 | SONAR-CI (D50) | #234 | Read the `validate` job log for the SonarCloud background-task result, then fix the root cause. It is CI only and does not gate the release. |
+| 6 | GRAPH-ON (c): projection on by default | none | Not started. Set the backends in the deployment profile (`.l9/deployment.yaml` and its rendered runtime.env); never in the Dockerfile (rule 93; startup guard at `Dockerfile:100-107`). Read the C1 Neo4j facts from l9-deploy. Choosing the reranker and embedder (DeepSeek has no embedding API) is the CTO's decision, based on code and the secrets that exist. Add a test that the profile value wins over the image default. |
+
+**Release 3.3.0:**
+- A release-prep PR (version carriers, CHANGE_SUMMARY, RUNBOOK) merges last.
+- Then the receipt at that merge commit, built twice and byte-identical, which the CTO merges.
+- Then dispatch `release.yml` (`version=3.3.0`, `admitted_commit=<sha>`); the operator gives one `release` approval.
+- The consumer-pin gate (EXECUTABLE_SPEC section 3) and D31 apply.
+- C1 then gets one more deploy, with one `production` approval and a re-run of proof kit #236.
+
+**3.4.0 (not started):**
+- M-F export. It depends on M-C2 and M-E (`as_of`). Spec section 4 lists its tests.
+- M-H3 proposals. It needs D-MAINT live on C1 and an ADR-075 amendment.
+
+**Rules that bind all of it:**
+- Index-only DDL. No `_SCHEMA_VERSION` or `MEMORY_SCHEMA_VERSION` bump in 3.2.0–3.3.0. Never bump `CONTROL_PLANE_CONTRACT_VERSION`.
+- Response fields only under D22 and D31.
+- One PR per lane: the auditor commits its failing tests to the lane's PR, under the operator's rule in Cursor-Governance #1334, once merged.
+- The per-merge proof is green CI at the live head plus an audit PASS at that head (Cursor-Governance #1315).
+- The operator approves only GitHub environments (OPAPPROVE1).
+
+## 6. Decision ledgers
+
+- The sub-CTO's log D1–D52 is verbatim in [HANDOFF_3.3.0_DEFERRED.md](HANDOFF_3.3.0_DEFERRED.md) section 5.
+- The master CTO's ledger is readable in that file's section 6, and machine-readable in [master_decision_ledger.json](master_decision_ledger.json), exported from `ops/autonomy/cto_campaign.py decide show` at the halt.
+  - Entries with `"answer": null` were never answered by the operator. They are master CTO choices, made on each entry's `recommended` option.
+  - OPAPPROVE1 was recorded late: the first write failed on the registry mirror, and the answer was stored at 2026-12-01T23:58Z. Its timestamp is the time of recording, not of the operator's words (~20:38Z).
+
+## 7. Known facts a resumer needs
 
 - **3.1.0 defect:** 3.1.0 refuses Cursor-Governance hosted hook writes that carry `hook-surface:` tags. #226 fixes it in 3.2.0, so C1 must never run 3.1.0.
 - **Release:** `release.yml` (#221) is proven. A 3.1.0-style backfill takes zero approvals; a new version takes one `release` approval. Release creation over REST is refused for these cloud sessions; `release.yml` is the route.
 - **Memory main merge rule:** memory main is non-strict, so a PR whose required CI is green and whose `mergeable_state` is `clean` or `unstable` may merge while behind. Catch up only on a real conflict. SonarCloud is not required.
 - **Operator approvals:** only GitHub environment approvals (`release`, `production`); see OPAPPROVE1. Every other question is resolved by the CTO from evidence.
 - **Cursor-Governance:** handed to the other master CTO and its Cursor-Governance CTO under SCOPE2. That includes CG-PIN #1331, #1283, #1326, #1314, #1299, #1305, #1306, #1294 and the CTO-ONE-PR, LIFECYCLE-PROOF-BOT, MYPY-AUTH0 and PROVENANCE-TAGS-3.2.0 lanes. The CTO-mode velocity rules are law in Cursor-Governance #1315.
-- **Sessions:** the memory sub-CTO `session_013kCcgPh7cvQUdENTkq6isd` and its agents were interrupted at halt. They were not archived. A queued message may still start a turn in them.
+- **Sessions:** at 00:15Z the memory sub-CTO and every idle agent with nothing to push were archived (lm-1, lm-3, lm-8, lm-10, lm-12, lm-13, lm-14, lm-15). One session is kept: **lm-2** (`session_013kCcgKc9rkB8NJnNH8MTvf`). It holds **3 unpushed commits for l9-deploy #96** (the D43 fixes and the merge of l9-deploy main) and waits for a "continue" to publish them via `make pr`. Release those commits before the session is reclaimed, or redo D43 from this brief.
