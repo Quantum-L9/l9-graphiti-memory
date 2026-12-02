@@ -247,8 +247,11 @@ def test_the_dockerfile_is_the_profile_carrier() -> None:
         "L9_MEMORY_HTTP_AUTH_MODE must be oauth, the hosted door (ADR-100, ADR-102)",
         "L9_MEMORY_HTTP_OAUTH_ISSUER is required by the hosted OAuth door (ADR-102)",
         "L9_MEMORY_PROJECTION_BACKEND must be none",
-        "L9_MEMORY_PROJECTION_RUNTIME must be legacy",
-        "L9_MEMORY_GRAPH_BACKEND must be none",
+        "L9_MEMORY_PROJECTION_RUNTIME must be legacy or manifest",
+        "L9_MEMORY_GRAPH_BACKEND must be none when L9_MEMORY_PROJECTION_RUNTIME=legacy",
+        "L9_MEMORY_GRAPH_BACKEND must be neo4j when L9_MEMORY_PROJECTION_RUNTIME=manifest",
+        "L9_MEMORY_PROJECTION_MANIFEST is required",
+        "L9_MEMORY_GRAPH_NEO4J_URI is required when L9_MEMORY_GRAPH_BACKEND=neo4j",
         "L9_MEMORY_ACTIVE_BACKEND must be none",
     ):
         assert refused in text

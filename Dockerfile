@@ -6,8 +6,8 @@
 #   layer: deployment
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.0
-#   updated: 2026-11-13
+#   version: 3.4.0
+#   updated: 2026-12-02
 #
 # The one OCI carrier for the hosted Memory 3.0 service (ADR-098): the existing
 # l9-memory-server, Streamable HTTP on /mcp, over the canonical PostgreSQL
@@ -49,7 +49,7 @@ COPY src ./src
 # source and installed as a wheel, not an editable checkout, so the runtime
 # holds no source tree.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --no-build --no-install-project --extra server --extra postgres
+    uv sync --frozen --no-dev --no-build --no-install-project --extra server --extra postgres --extra graph-intelligence
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv build --wheel --out-dir /build/dist \
     && uv pip install --python /opt/venv/bin/python --no-deps --no-build /build/dist/*.whl
@@ -73,6 +73,10 @@ RUN groupadd --gid 10001 memory \
        /var/lib/l9-memory /var/lib/l9-memory/data /var/lib/l9-memory/state
 
 COPY --from=builder /opt/venv /opt/venv
+# The graph-enabled profile's single active projection manifest travels with
+# the image, read-only, so the admitted target identity is the one the artifact
+# was built from. The graph-off profile never reads it.
+COPY --chmod=0444 config/projections/facts-v9.yaml /etc/l9-memory/projections/facts-v9.yaml
 
 # The hosted profile has exactly one canonical store. The guard refuses to start
 # on anything but authenticated HTTP over PostgreSQL, so a missing or overridden
@@ -96,15 +100,31 @@ refuse() {
   || refuse "L9_MEMORY_POSTGRES_DSN is required"
 [ "${L9_MEMORY_HTTP_AUTH_REQUIRED:-}" = "true" ] \
   || refuse "L9_MEMORY_HTTP_AUTH_REQUIRED must be true"
-# No other backend: an unset variable takes the package default, which is off.
+# No other projection backend: the scalar backend is off in both admitted
+# configurations (manifest mode compiles targets from the manifest).
 [ "${L9_MEMORY_PROJECTION_BACKEND:-none}" = "none" ] \
   || refuse "L9_MEMORY_PROJECTION_BACKEND must be none"
-[ "${L9_MEMORY_PROJECTION_RUNTIME:-legacy}" = "legacy" ] \
-  || refuse "L9_MEMORY_PROJECTION_RUNTIME must be legacy"
-[ "${L9_MEMORY_GRAPH_BACKEND:-none}" = "none" ] \
-  || refuse "L9_MEMORY_GRAPH_BACKEND must be none"
 [ "${L9_MEMORY_ACTIVE_BACKEND:-none}" = "none" ] \
   || refuse "L9_MEMORY_ACTIVE_BACKEND must be none"
+# Exactly two admitted projection configurations: graph-off (the rollback
+# carrier) and the graph-enabled manifest carrier. A missing or partial graph
+# binding stops the container instead of serving graph-off as success.
+case "${L9_MEMORY_PROJECTION_RUNTIME:-legacy}" in
+  legacy)
+    [ "${L9_MEMORY_GRAPH_BACKEND:-none}" = "none" ] \
+      || refuse "L9_MEMORY_GRAPH_BACKEND must be none when L9_MEMORY_PROJECTION_RUNTIME=legacy" ;;
+  manifest)
+    [ "${L9_MEMORY_GRAPH_BACKEND:-none}" = "neo4j" ] \
+      || refuse "L9_MEMORY_GRAPH_BACKEND must be neo4j when L9_MEMORY_PROJECTION_RUNTIME=manifest"
+    [ -n "${L9_MEMORY_PROJECTION_MANIFEST:-}" ] \
+      || refuse "L9_MEMORY_PROJECTION_MANIFEST is required when L9_MEMORY_PROJECTION_RUNTIME=manifest"
+    [ -r "${L9_MEMORY_PROJECTION_MANIFEST}" ] \
+      || refuse "L9_MEMORY_PROJECTION_MANIFEST must be a readable file"
+    [ -n "${L9_MEMORY_GRAPH_NEO4J_URI:-}" ] \
+      || refuse "L9_MEMORY_GRAPH_NEO4J_URI is required when L9_MEMORY_GRAPH_BACKEND=neo4j" ;;
+  *)
+    refuse "L9_MEMORY_PROJECTION_RUNTIME must be legacy or manifest" ;;
+esac
 case "${L9_MEMORY_HTTP_AUTH_MODE:-}" in
   oauth)
     [ -n "${L9_MEMORY_HTTP_OAUTH_ISSUER:-}" ] \
