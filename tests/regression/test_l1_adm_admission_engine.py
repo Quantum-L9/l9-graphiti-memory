@@ -137,8 +137,9 @@ def test_default_policy_version_is_unchanged(backend: str, tmp_path: Path) -> No
     receipt = service.write(_principal(), _request("default policy control"))
     assert receipt.status is WriteStatus.ADMITTED
     assert receipt.admission.policy_version == ADMISSION_POLICY_VERSION
-    # MEM-STATE-01 M-D: credential redaction changed what admission stores.
-    assert ADMISSION_POLICY_VERSION == "memory-admission/v3"
+    # MEM-STATE-01 M-D (v3) and D44 credentialed-URL redaction (v4) changed
+    # what admission stores.
+    assert ADMISSION_POLICY_VERSION == "memory-admission/v4"
 
 
 # --- L1-005: normalized-empty content is a governed rejection ----------------
