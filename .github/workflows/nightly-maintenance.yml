@@ -81,9 +81,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${EVENT_NAME}" = 'workflow_dispatch' ]; then
-            python tools/ci/nightly_maintenance_gate.py --force
+            python3 tools/ci/nightly_maintenance_gate.py --force
           else
-            python tools/ci/nightly_maintenance_gate.py
+            python3 tools/ci/nightly_maintenance_gate.py
           fi
 
       # The runner is a caller, not a replica. Canonical state lives in the
