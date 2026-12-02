@@ -310,15 +310,15 @@ schedule could not do the work it was released to do.
 
 1. `.github/workflows/nightly-maintenance.yml` remains the only schedule
    (MAINT-SCHED1) and the only gate (02:00 America/New_York). It no longer
-   runs `l9-memory maintain` itself. It dispatches
-   `Quantum-L9/l9-deploy`'s `memory-maintenance.yml` with the tenant, the
-   concrete grants, the optional narrowing override, the apply flag, the
-   backup id, and a reason, and it waits for that run's result.
-2. The l9-deploy workflow runs on C1's self-hosted deployment runner inside
+   runs on `ubuntu-latest`. It runs on the repository's own C1 runner
+   (labels `self-hosted, l9-memory`) and executes `l9-memory maintain` inside
    the release container `l9-graphiti-memory-app-1` (`docker exec`), which
    carries the store DSN on `l9-runtime`. The memory repository holds no
-   database credential. Dispatch uses the organization secret `GH_TOKEN`
-   (deployment broker token), the same secret `release-container.yml` uses.
+   database credential.
+2. The C1 runner is repository-scoped to this repository and is provisioned
+   once by `Quantum-L9/l9-deploy`'s `secondary-runner.yml`; the deployment
+   runner at `/opt/actions-runner` is not shared or re-registered. The
+   maintenance job runs no GitHub-hosted step.
 3. DMAINT1: the first l9-deploy run is a dry run, sealed by this release; it
    needs no per-run approval and no two-review process. The master merges the
    l9-deploy change. The maintenance receipt is uploaded as an artifact with

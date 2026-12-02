@@ -5,7 +5,7 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.3.0
+#   version: 2.4.0
 #   updated: 2026-12-02
 
 name: Nightly Memory Maintenance
@@ -18,20 +18,31 @@ name: Nightly Memory Maintenance
 # admits exactly one of them, including on the spring-forward date when 02:00
 # local does not exist.
 #
-# This workflow is the single schedule (MAINT-SCHED1) and the gate; it does not
-# run the command. The canonical store publishes no host port and its name
-# resolves only on C1's l9-runtime network (ADR-075, amendment 2026-12-01
-# decision 3; RUNBOOK "Hosted Memory on C1"), so a GitHub-hosted runner can
-# never reach it. D-MAINT (master decision Q3) runs the command on C1 inside
-# the release container through Quantum-L9/l9-deploy's memory-maintenance.yml;
-# this workflow dispatches that run with the principal's concrete grants and
-# waits for its result. The container carries the store DSN, so no database
-# credential is held here.
+# The canonical store publishes no host port and its name resolves only on
+# C1's l9-runtime network (ADR-075, amendment 2026-12-01 decision 3;
+# RUNBOOK "Hosted Memory on C1"), so a GitHub-hosted runner can never reach
+# it. This workflow therefore runs on the repository's own C1 runner
+# (labels: self-hosted, l9-memory) and executes `l9-memory maintain` inside
+# the running release container, which already carries the store DSN. The
+# runner is provisioned by Quantum-L9/l9-deploy's secondary-runner.yml; no
+# database credential is held in this repository.
 on:
   schedule:
     - cron: '0 6,7 * * *'
   workflow_dispatch:
     inputs:
+      project:
+        description: Deployment project id whose release container is maintained.
+        required: false
+        type: string
+      tenant_id:
+        description: Tenant the maintenance principal acts in. Empty uses the repository variable, then `l9`.
+        required: false
+        type: string
+      grants:
+        description: Comma-separated concrete namespaces the principal holds MAINTAIN on. Empty uses the repository variable, then `l9-graphiti-memory`.
+        required: false
+        type: string
       namespace:
         description: Optional comma-separated narrowing override. Empty uses every concrete MAINTAIN grant.
         required: false
@@ -57,7 +68,7 @@ concurrency:
 
 jobs:
   maintain:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, l9-memory]
     environment: memory-maintenance
     timeout-minutes: 30
     steps:
@@ -75,54 +86,46 @@ jobs:
             python tools/ci/nightly_maintenance_gate.py
           fi
 
-      - name: Require the GH_TOKEN organization secret
-        if: steps.gate.outputs.should_run == 'true'
-        env:
-          TOKEN_PRESENT: ${{ secrets.GH_TOKEN != '' }}
-        run: |
-          set -euo pipefail
-          if [ "${TOKEN_PRESENT}" != 'true' ]; then
-            echo "::error::organization secret GH_TOKEN must be available; it dispatches Quantum-L9/l9-deploy memory-maintenance.yml" >&2
-            exit 1
-          fi
-
       # The runner is a caller, not a replica. Canonical state lives in the
       # shared store (ADR-072); this job never creates, downloads, uploads,
-      # caches, or commits a database file, and never writes to the store
-      # except through the l9 control plane on C1 (ADR-075, D-MAINT).
-      - name: Dispatch maintenance on C1 through l9-deploy
+      # caches, or commits a database file. The command executes inside the
+      # release container on C1, which carries the DSN (ADR-075, D-MAINT).
+      - name: Run canonical memory maintenance in the release container
         if: steps.gate.outputs.should_run == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
-          TENANT_ID: ${{ vars.L9_MEMORY_TENANT_ID }}
+          PROJECT: ${{ inputs.project || 'l9-graphiti-memory' }}
+          TENANT_ID: ${{ inputs.tenant_id || vars.L9_MEMORY_TENANT_ID || 'l9' }}
           # Grants are the principal's concrete namespaces, not the override.
           # Least privilege: READ and MAINTAIN only. No write, promote, or
           # administrator grant is issued to the scheduled principal.
-          GRANTS: ${{ vars.L9_MEMORY_MAINTENANCE_GRANTS }}
-          NAMESPACE: ${{ vars.L9_MEMORY_MAINTENANCE_NAMESPACES }}
-          BACKUP_ID: ${{ vars.L9_MEMORY_MAINTENANCE_BACKUP_ID }}
+          GRANTS: ${{ inputs.grants || vars.L9_MEMORY_MAINTENANCE_GRANTS || 'l9-graphiti-memory' }}
+          NAMESPACE: ${{ inputs.namespace || vars.L9_MEMORY_MAINTENANCE_NAMESPACES || '' }}
+          BACKUP_ID: ${{ inputs.backup_id || vars.L9_MEMORY_MAINTENANCE_BACKUP_ID || '' }}
           # Every expression below is bound to an environment variable rather
           # than interpolated into the script. workflow_dispatch inputs are
           # supplied by whoever triggers the run, so expanding one inside a
           # run block would let it be read as shell (githubactions:S7630).
           INPUT_NAMESPACE: ${{ inputs.namespace }}
           INPUT_APPLY: ${{ inputs.apply }}
-          INPUT_BACKUP_ID: ${{ inputs.backup_id }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           if [ -z "${GRANTS:-}" ]; then
-            echo "::error::L9_MEMORY_MAINTENANCE_GRANTS is empty; refusing to dispatch" >&2
+            echo "::error::no maintenance namespace configured; refusing the run" >&2
             exit 1
           fi
+          container="${PROJECT}-app-1"
+          # The running release is the only executable this workflow trusts:
+          # the container carries the store DSN and runs on l9-runtime, so the
+          # maintenance run sees the same store the service serves.
+          docker inspect --type container "$container" >/dev/null
           # A dispatch namespace narrows this run only. It never becomes a grant.
           NS="${INPUT_NAMESPACE:-${NAMESPACE:-}}"
           APPLY=false
-          BACKUP=""
           REASON="nightly maintenance run ${RUN_ID}"
           if [ "${EVENT_NAME}" = 'workflow_dispatch' ] && [ "${INPUT_APPLY}" = 'true' ]; then
-            BACKUP="${INPUT_BACKUP_ID:-${BACKUP_ID:-}}"
+            BACKUP="${BACKUP_ID:-}"
             if [ -z "$BACKUP" ]; then
               echo "refusing to apply without a verified backup id" >&2
               exit 1
@@ -130,30 +133,26 @@ jobs:
             APPLY=true
             REASON="nightly maintenance run ${RUN_ID} backup ${BACKUP}"
           fi
-          gh workflow run memory-maintenance.yml \
-            -R Quantum-L9/l9-deploy \
-            -f project=l9-graphiti-memory \
-            -f environment=production \
-            -f tenant_id="${TENANT_ID}" \
-            -f grants="${GRANTS}" \
-            -f namespace="${NS}" \
-            -f apply="${APPLY}" \
-            -f backup_id="${BACKUP}" \
-            -f reason="${REASON}"
-
-      - name: Wait for the C1 maintenance run
-        if: steps.gate.outputs.should_run == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
-        run: |
-          set -euo pipefail
-          sleep 15
-          run_id="$(gh run list -R Quantum-L9/l9-deploy \
-            --workflow memory-maintenance.yml --event workflow_dispatch \
-            --limit 1 --json databaseId --jq '.[0].databaseId')"
-          if [ -z "${run_id}" ] || [ "${run_id}" = 'null' ]; then
-            echo "::error::no memory-maintenance run was found after dispatch" >&2
-            exit 1
+          args=(maintain --all-granted --reason "$REASON")
+          if [ "$APPLY" = 'true' ]; then
+            args+=(--apply)
           fi
-          echo "watching Quantum-L9/l9-deploy run ${run_id}"
-          gh run watch "${run_id}" -R Quantum-L9/l9-deploy --exit-status --interval 20
+          docker exec \
+            -e L9_MEMORY_STORE_BACKEND=postgres \
+            -e L9_MEMORY_PROJECTION_BACKEND=none \
+            -e L9_MEMORY_LOCAL_PRINCIPAL_ID=nightly-maintenance \
+            -e L9_MEMORY_LOCAL_TENANT_ID="$TENANT_ID" \
+            -e L9_MEMORY_LOCAL_READ_NAMESPACES="$GRANTS" \
+            -e L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES="$GRANTS" \
+            -e L9_MEMORY_MAINTENANCE_NAMESPACES="$NS" \
+            -e L9_MEMORY_JSON_LOGS=true \
+            "$container" l9-memory "${args[@]}" | tee maintenance-receipt.json
+
+      - name: Upload the maintenance receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: maintenance-receipt-${{ github.run_id }}
+          path: maintenance-receipt.json
+          if-no-files-found: warn
+          retention-days: 90
