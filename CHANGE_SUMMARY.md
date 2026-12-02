@@ -308,7 +308,7 @@ Decision D13 adds M-0 to the release set. M-0 is pending as #208, which has not 
 
 ## 3.2.0 — MEM-STATE-01 day 1, hosted hook tags, and the configured model stack
 
-Candidate on `main`. It is untagged and has no admission receipt yet. Its admitted source is the merge commit of this entry's PR, which merges last (decision D48). The deployment profile admits only `refs/tags/v3.2.0`.
+Candidate on `main`. It is untagged and has no admission receipt yet. This entry is release preparation, not a release admission. It merges last, after the final release content, and the admission receipt is bound to that tree (decision D48 named this pull request as the last preparation step). The deployment profile admits only `refs/tags/v3.2.0`.
 
 **Deploy precondition (decision D31).** Every Python consumer must pin `>=3.1.0` before 3.2.0 is deployed. Cursor-Governance's pin bump (CG-PIN) is the minimum. 3.1.0 carries M-0 (#208): the client tolerates response fields it does not know, and the server refuses tool arguments a tool does not declare. A client older than 3.1.0 fails `CONTRACT_MISMATCH` on any 3.2.0 response that adds a field.
 
@@ -326,7 +326,7 @@ Versions are unchanged: `MEMORY_SCHEMA_VERSION` stays `2.2.0`, and the control p
 - **Same-digest hint on the write receipt (#222, M-H2).** A write whose content already exists in the namespace under another operation gets an advisory `WriteReceipt.warnings` entry. Admission is unchanged (ADR-071).
 - **Reader attribution (#204, G4).** Every get, search and hydrate writes one `l9.memory.access` log line. It names the reader's server-derived `agent_id` and surface, the records served and the receipt id, with no token, subject, client id or credential.
 - **Identity authority from an operator-pinned receipt (#212, G2, ADR-083 amendment).** The identity authority revision comes from `L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON`, the consumer's `l9.projection-receipt/v1`, instead of a package constant. Re-projecting identity no longer needs a memory release.
-- **Nightly maintenance contract on C1 (#218, track D-MAINT, decisions D15, D26).** Pending. The deployment profile declares the sealed `maintenance` command that l9-deploy's scheduled maintenance runs on the target, as a dry run, and adds `maintain --all-granted`. This entry is updated when #218 merges.
+- **Nightly maintenance (#218, MAINT-SCHED1, D51).** The only schedule is `.github/workflows/nightly-maintenance.yml`. `maintain --all-granted` uses `L9_MEMORY_MAINTENANCE_GRANTS`. `L9_MEMORY_MAINTENANCE_NAMESPACES` is an optional narrowing override and cannot widen those grants. An unattended run is a dry run; apply names a verified backup id. The deployment profile does not add a second schedule. D15 and D26 remain history.
 
 ### Hosted hook writes and clients
 
