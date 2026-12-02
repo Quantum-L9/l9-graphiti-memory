@@ -64,3 +64,5 @@ config/auth_tokens.json
 *.swp
 *.swo
 .DS_Store
+
+.local/

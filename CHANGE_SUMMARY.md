@@ -378,15 +378,12 @@ Versions: `MEMORY_SCHEMA_VERSION` stays `2.2.0`, and the control plane stays `me
 - **Correction records and the current view (#231, M-E, R3 = AUTHORITY).** A write that carries `corrects:<record_id>` and names the target in `references` is checked at admission in `services/corrections.py`: the tag must be a canonical id, the id must be listed in `references`, and the target must be in the same tenant and namespace, checked only after authorization allows the write (F12). It needs only WRITE and retires nothing (ADR-007 unchanged, F06). Reverse lookup `RecordStore.list_referencing_records` on all three stores; Postgres uses `@> ANY(jsonb[])` on a new GIN index (`idx_records_references`). A hit named by an active correction gets one `matched_by` entry `superseded-pending:<correction id>` per correction and is stably ranked above what it corrects; scores are unchanged, and no response field is added (D22), so a 3.0.1 client parses the marks. Hydrate names each served superseded-pending record in warnings, which `result_digest` does not cover. `MemoryService.current_view` returns the newest active record for a `decision:<id>` or `constraint:<id>` key that no active correction names, as an ordinary authorized, logged search. Retirement stays with maintenance.
 - **Credentials block at quarantine review; credentialed URLs redacted (#232, D44, D49).** Every credential type admission redacts now blocks an automated release of a quarantined record: a record carrying one goes to a person instead of an automated verdict. Credentialed URLs are redacted during normalization, so the content digest carries no secret.
 
-### Release, CI and tests
-
-- **SonarCloud quality-gate wait (#234, D50).** The scan step waits for the background Compute Engine task (`-Dsonar.qualitygate.wait=true`, timeout 300 s), so a processing failure reaches the job log and the job fails instead of a cancelled check reporting it after the fact. The scan is not disabled and no required status changes. This is a diagnostic: while SonarCloud processing fails, `validate` reports it.
-
 ### Merged
 
 #219 (`47b70a7`), #232 (`357361a`), #231 (`cb02d67`), #230 (`e879240`).
 
 ### Not in 3.3.0
 
+- SONAR-CI (#234, D50). The diagnostic pull request adds `-Dsonar.qualitygate.wait=true` so a failed SonarCloud Compute Engine task reaches the job log. The diagnostic succeeded at what it was built to show: the CE task fails server-side (`CE Task finished abnormally with status: FAILED`) on every attempt, so the wait turns a silently cancelled check into a red `validate` job. The wait is not merged until SonarCloud processes this project again; merging it now would make every pull request's `validate` red for a server-side cause.
 - GRAPH-ON (c): the Graphiti projection and Neo4j graph backend on by default in the hosted profile. It stays design-only in this release: the carrier guard (`Dockerfile:100-107`) refuses both backends, and changing that protected file needs an operator ruling.
 - 3.4.0: M-F export and M-H3 (D-MAINT). `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md` §3 places them in 3.4.0.
