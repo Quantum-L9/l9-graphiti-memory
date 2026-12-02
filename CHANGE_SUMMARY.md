@@ -13,7 +13,7 @@ updated: 2026-12-02
 
 ## Release
 
-`3.3.0` is the release candidate on `main` (`pyproject.toml` says `3.3.0`). It is untagged, and its admission receipt is pending: writing and merging that receipt is the operator's decision (ADR-094). The 3.3.0 entry at the end of this file lists what the release carries and its deploy precondition.
+`3.3.0` is published (annotated tag `v3.3.0`, PyPI wheel and sdist, GitHub Release, receipt `docs/receipts/l9-memory-release-3.3.0.md`). It is not deployed: C1 still runs 3.0.0, and the next C1 deploy is the v3.4.0 release (D29 single-deploy cadence). The 3.3.0 entry below lists what the release carries.
 `3.0.0`, `3.0.1`, `3.1.0` and `3.2.0` are published, each admitted by a receipt under `docs/receipts/`:
 
 - `v3.0.0` (annotated, on `d8b3387`) is a GitHub Release with wheel and sdist, and the container release the hosted C1 service runs. Its public `https://memory.quantumaipartners.com/healthz` reported `package_version` `3.0.0` on 2026-12-01. PyPI has no 3.0.0.
@@ -394,4 +394,9 @@ Not in 3.3.0: the released workflow ran the maintain job on `ubuntu-latest`, whi
 
 - `.github/workflows/nightly-maintenance.yml` remains the single schedule (MAINT-SCHED1) and the 02:00 America/New_York gate. It now runs on the repository's own C1 runner (labels `self-hosted, l9-memory`) and executes `l9-memory maintain --all-granted` inside the release container `l9-graphiti-memory-app-1` (`docker exec`), which carries the store DSN. The memory repository holds no database credential.
 - `Quantum-L9/l9-deploy`'s `secondary-runner.yml` provisions that repository-scoped runner at `/opt/actions-runner-l9-memory`; the deployment runner at `/opt/actions-runner` is untouched. The maintenance job uploads its receipt as an artifact with 90-day retention (DMAINT1: first run is a release-sealed dry run; the master merges).
-- ADR-075 gains the 2026-12-02 amendment; RUNBOOK "Nightly scheduled run" documents the dispatcher and the `GH_TOKEN` setting. Tests: `tests/unit/test_nightly_maintenance_schedule.py`.
+- ADR-075 gains the 2026-12-02 amendment; RUNBOOK "Nightly scheduled run" documents the runner labels and the maintenance environment settings. Tests: `tests/unit/test_nightly_maintenance_schedule.py`.
+- The gate calls `python3`; C1 has no `python` on PATH. The first dry run reached the release container and was refused by the deployed 3.0.0 CLI, which predates `--all-granted`; full proof waits for the v3.4.0 C1 deploy.
+
+### v3.4.0 scope amendment (GRAPH-ON)
+
+The 2026-12-02 operator release specification amendment makes Graphiti projection and Neo4j graph intelligence a mandatory v3.4.0 release gate: a graph-enabled production carrier, exactly one active Graphiti projection, a continuously supervised outbox worker, a bounded Neo4j reader over a fresh Cursor-owned Neo4j 5.26.31 + GDS 2.13.13 substrate, and a native graph capability census with disposition and proof. M-F governed export is retained, D-MAINT remains the operational dependency, M-H3 is revised to a native-first residual, and the legacy graph is excluded. The amendment is incorporated in `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md` (sections 3–6, 8, 10) and the 3.3.0 handoff.

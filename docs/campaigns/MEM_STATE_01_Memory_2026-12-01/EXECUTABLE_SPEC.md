@@ -73,7 +73,7 @@ by `memory-cross-repo.yml`, and a dated CANONICAL_LAW §8.x pin section.
 | 3.1.0 + M-0, or 3.1.1 | **M-0 compatibility** (section 4); #205 token providers | M-0 must be in a release that every consumer pins **before** 3.2.0 is deployed. Recommended: fold M-0 into 3.1.0 before the tag (one release cycle saved; decision Q1) |
 | 3.2.0 day-1 | M-C1, M-D, #204 reader attribution, G2 identity receipt | consumer pin on a release containing M-0; integration recipe green; RELEASE GO |
 | 3.3.0 | M-C2 `list`, M-G hydrate extension, M-E correction, M-H1, M-H2 | same; Governance G-F (brief) consumes M-G |
-| 3.4.0 | M-F export; M-H3 proposals (needs D-MAINT) | same |
+| 3.4.0 | **GRAPH-ON production activation**: carrier, single production projection, Neo4j reader, continuously supervised worker; native graph capability utilization; M-F governed export; D-MAINT retained operational dependency; M-H3 native-first residual; legacy graph data excluded | Graph-enabled release boots and operates against a real fresh Graphiti/Neo4j substrate; no silent graph-off production fallback; native feature census with disposition and proof; M-F original acceptance; exact consumer compatibility; release admission |
 | later | graph edges, presence SDK, restore test (pack "Deferred") | deployment-profile change approved |
 
 Release mechanics are unchanged: `skill/l9-release-publication`, ADR-022 amendments, the admission receipt merged by
@@ -216,6 +216,50 @@ Requires decision Q2 (trust semantics) and amendments to ADR-044 (trust per door
   `tests/security/test_export_tenant_isolation.py`. The pack's "restore test fails on an empty table" stays deferred
   with the protected deploy files.
 
+### GRAPH-ON production activation (L; 3.4.0) — mandatory gate
+
+Operator amendment 2026-12-02 (`Memory_v3.4.0_Release_Spec_Manus_Rev2`): v3.4.0 enables Graphiti projection and
+Neo4j graph intelligence in the production configuration by default. This is a release obligation, not optional
+support, a documentation-only change, a flag left off, or future work. The raw provider must not become a second
+canonical Memory system.
+
+- **Carrier/profile delta**: `Dockerfile:100-107` currently refuses every non-off projection and graph backend;
+  `.l9/deployment.yaml:60-62` pins them off. Include the existing `graph-intelligence` extra, package or bind the
+  selected versioned projection manifest read-only, and allow exactly the admitted graph-enabled production
+  configuration (manifest runtime, one active Graphiti target, Neo4j reader). Preserve PostgreSQL, the OAuth-only
+  door, non-root and read-only root filesystem, no silent local fallback and the unrelated C1 services. Do not
+  simply delete guards: the admitted graph-enabled configuration is the only accepted one, and a missing or wrong
+  binding fails closed. Protected Dockerfile/profile changes and the l9-deploy transport go through the operator.
+- **Manifest**: `config/projections/facts-v8.yaml` carries a Zep `shadow` provider, so activating it unchanged is
+  incorrect. Use the lawful manifest owner/versioning procedure to establish exactly one active Graphiti target and
+  Zep disabled; do not silently mutate a persisted target identity. Manifest mode requires scalar projection
+  backend `none` plus an explicitly configured manifest; health must distinguish this from graph-off mode.
+- **Projection and worker**: reuse `adapters/factory.py`, `GraphitiProjection`, `HttpMcpTransport`, the ADR-084
+  projection runtime/compiler/renderer and `services/outbox_worker.py`. Same store/target/config as the server,
+  continuous supervision, retry/lease handling, restart safety, bounded queue and monitoring. A queued provider
+  acknowledgement is not confirmed ingestion. Verify no prior links or pending target obligations before fresh
+  activation; the last live census reported zero in both tables. Rollback to a graph-off carrier must not strand
+  pending delivery or verified erasure obligations.
+- **Native capabilities**: bind `Neo4jGraphIntelligence` to the same scoped database through `GraphScopeKey` v1,
+  tenant+namespace isolation and canonical record provenance. All nine mature operations must work under existing
+  policy: entity search, semantic/fact search, traversal, neighborhood, paths, centrality (PageRank/degree/
+  betweenness), community (Louvain/Leiden), structural embedding and structural similarity. Link prediction stays
+  inside its existing explicit flag and alpha ceiling. `memory.graph.capabilities` reports actual availability
+  with reasons.
+- **Native census and qualification**: inventory the pinned Graphiti core and the actual MCP server, classifying
+  core-supported, advertised, implemented, configured, qualified and exposed through governed L9. Prove entity/fact
+  extraction, resolution/deduplication, temporal invalidation and evidence-linked hybrid retrieval through the real
+  HTTP server with DeepSeek deep/small roles (defaults `deepseek-v4-pro`/`deepseek-flash`), OpenAI
+  `text-embedding-3-large` at 3072 dimensions (cosine) and the qualified reranker; no silent fallback. Evaluate
+  native saga summarization, communities, custom ontology, episode-to-entity lookup and triplets; enable safe
+  applicable features by default, record reasons for absent, redundant, unsafe, unsupported or expensive ones, and
+  never expose `clear_graph`, `delete_entity_edge`, unscoped writes or provider credentials.
+- **Evidence and exclusions**: the Cursor substrate handoff (versions, digests, GDS inventory, network, secret
+  references, empty-state proof) is consumed through the CTO; Manus returns the Graphiti image/core, effective
+  model roles and dimension, MCP tool inventory and live functional proof. Legacy graph data is excluded: no
+  migration, restore, import, re-embedding or old-volume destruction. Canonical PostgreSQL is untouched. If actual
+  current canonical projection links exist, reconcile those actual obligations before activation.
+
 ## 5. Lane plan (after GO: 9 coding agents + 1 auditor)
 
 Hotspot files are owned by one lane at a time; others stack.
@@ -232,17 +276,33 @@ Hotspot files are owned by one lane at a time; others stack.
 | L8 M-E | 3.3.0 | references index, as-of predicate, correction ranking | L2 merged |
 | L9 M-C2 `list` + M-H1/H2 | 3.3.0 | `list` operation; `generated_data*`; digest hint | L2 merged |
 | Auditor | all | read-only: audits each lane diff against this spec and the contracts before ready-to-merge; reports to the repo CTO | — |
+| L10 GRAPH-ON carrier + profile | 3.4.0 | `Dockerfile:100-107`, `.l9/deployment.yaml:60-62`, versioned projection manifest, ADR-084/092 carriers | protected-file approval (operator/CTO) |
+| L11 GRAPH-ON projection + worker | 3.4.0 | `adapters/factory.py`, projection runtime/compiler/renderer, `services/outbox_worker.py` | L10 contract; live binding after substrate handoff |
+| L12 GRAPH-ON native capabilities | 3.4.0 | `graph/service.py`, graph-intelligence query policy, `contracts/capabilities.py` | L11; live binding after substrate handoff |
+| L13 GRAPH-ON qualification + security | 3.4.0 | `tests/graph-intelligence/*`, `tools/assurance/*` | L11, L12 |
+| L14 M-F export | 3.4.0 | export slice (section 4) | independent; parallel |
+| L15 M-H3 native-first residual | 3.4.0 | `ports/synthesis.py`, maintenance path (ADR-075) | D-MAINT actual status |
 
 L1, L3, L5, L6 start on GO; L4 starts on Q2. 3.2.0 = L1–L6. The auditor is a coding-agent session that never
 publishes.
 
+L10–L13 are the GRAPH-ON chain for 3.4.0. Manus does not provision Neo4j or edit Cursor-owned database
+configuration; the fresh Neo4j/GDS substrate is a Cursor deliverable handed over through the CTO. Source-owned lanes
+(L10–L13 carriers, manifest, worker, capabilities, qualification) proceed in parallel against the selected
+versions; the actual live binding waits for the forwarded substrate handoff. L14 (M-F) and L15 (M-H3 assessment)
+keep their original dependency edges and do not block initial graph activation.
+
 ## 6. Track D-MAINT (deployment; protected files; not this repository)
 
-Nightly maintenance must reach the hosted store to retire corrected records (R3), retire accumulating hook capsules
-(ADR-007:147-154) and run M-H3. It needs: a maintenance job that runs on C1 inside `l9-runtime` (l9-deploy), the
-maintenance namespace list, and a DSN reaching the store; or a self-hosted runner on C1 for the existing workflow.
-Both touch C1 deployment and protected files (rules 93/94): operator-approved, owned by whoever owns l9-deploy.
-Until then reads stay correct under R3 ranking; retirement and curation do not run (decision Q3).
+D-MAINT remains the retained operational dependency for deterministic retirement (R3), hook-capsule retirement
+(ADR-007:147-154) and M-H3, independent of initial graph activation. The self-hosted-runner variant (Q3 option b)
+was delivered on 2026-12-02: `nightly-maintenance.yml` v2.4.0 runs on the repository-scoped C1 runner `c1`
+(label `l9-memory`) and executes `l9-memory maintain --all-granted` inside `l9-graphiti-memory-app-1`, so no
+PostgreSQL port is opened and no second scheduler exists (memory #244, #245; l9-deploy #98, #99). Dry-run evidence:
+the schedule gate passes; the container step is refused by the deployed image, which predates v3.2.0 and does not
+accept `--all-granted`. Full D-MAINT proof therefore waits for the next C1 deploy (v3.4.0, D29 single deploy);
+until then reads stay correct under R3 ranking and retirement does not run. Operator instruction 2026-12-02:
+do not run the nightly workflow manually.
 
 ## 7. Corrections for the Governance slices (owner: Governance CTO; sent as CTO NOTICE)
 
@@ -280,6 +340,16 @@ Until then reads stay correct under R3 ranking; retirement and curation do not r
 | 3.3.0 | hydrate with `deadline_ms` returns `DEFERRED` inside the deadline against a slow store, never an empty success | `tests/unit/test_hydrate_deadline.py` |
 | 3.3.0 | `list` pages identically on three stores under concurrent inserts | conformance |
 | each release | integration recipe (PostgreSQL 16 + Redis, full suite) 0 failed, 0 PostgreSQL skips; rollback of the hosted deploy to the previous release starts cleanly on the new store | integration receipt; a downgrade test against a store initialized by the new release |
+| 3.4.0 G34-01 | Production-profile carrier starts with the selected Graphiti and Neo4j, graph driver present, one active target, Zep disabled; a missing or wrong binding cannot silently serve as graph-enabled success; canonical OAuth and PostgreSQL guards preserved | carrier boot test + deployment profile |
+| 3.4.0 G34-02 | Cursor substrate handoff consumed and Manus exercises the actual pinned Graphiti HTTP server and fresh Neo4j/GDS; same database identity; effective provider roles and dimensions match the manifest; native supported core capabilities proven; real schema fingerprint and scope evidence | live substrate + provider proof |
+| 3.4.0 G34-03 | Two tenants sharing a namespace cannot retrieve each other's graph; foreign entity/record and unauthorized provider-result negatives are refused; all graph observations are evidence-bound and advisory | security tests + live negative cases |
+| 3.4.0 G34-04 | An eligible canonical new write reaches the actual Graphiti episode through the continuous outbox; queued-but-unconfirmed is not success; link identity/provenance correct; restart and transient failure recover without duplicate records or false delivery | worker integration + restart test |
+| 3.4.0 G34-05 | Native entity/fact retrieval plus all mature graph operations return bounded canonical support; GDS stream and cleanup leave zero leaked catalog graphs; unavailable/alpha capabilities reported honestly | graph operation suite + catalog check |
+| 3.4.0 G34-06 | Correction, retirement/withdrawal, verified erasure and retry/pending cases maintain canonical truth; graph deletion is not claimed before every known copy is confirmed gone; no raw provider bypass | lifecycle tests |
+| 3.4.0 G34-07 | Fresh graph contains no legacy imported episodes; canonical PostgreSQL and all prior Memory contract behavior are preserved; no old graph migration, restore or re-embedding run | empty-state + regression evidence |
+| 3.4.0 G34-08 | Actual memory and graph readiness, capability report, outbox lag/dead-letter and worker status, provider errors and bounded resource/cost evidence; partial/degraded is distinguished from full graph-ready; no unintended model or Zep calls | live status + cost evidence |
+| 3.4.0 G34-09 | Existing release/full integration (PG16 + Redis, no failed or PostgreSQL-skipped tests where required), downgrade/rollback obligations on the canonical store including projection lifecycle compatibility, required consumer pin/proof and five-actor/live 3.3 proofs preserved; final graph-enabled deployment through D29 admission and protected approvals; old graph restoration not a prerequisite | release receipt + deploy record |
+| 3.4.0 G34-10 | M-F original tests pass; D-MAINT/M-H3 actual statuses and explicit residual disposition documented; every relevant native feature classified and the graph scope amendment reflected in canonical campaign docs | M-F suite + campaign record |
 
 ## 9. Decisions for the operator
 
@@ -291,6 +361,18 @@ Until then reads stay correct under R3 ranking; retirement and curation do not r
 
 ## 10. Deferred work (DEFER33, 2026-12-02)
 
-3.3.0 and later work is halted by operator decision DEFER33. The deferred lanes, their PR state, the fixed compatibility rules, the resume steps and the full campaign decision log are in [HANDOFF_3.3.0_DEFERRED.md](HANDOFF_3.3.0_DEFERRED.md).
+DEFER33 halted 3.3.0 and later work on 2026-12-02. It was superseded the same day: the operator directed the 3.3.0
+build ("Yes build 3.3"), and 3.3.0 shipped (M-C2 #230, M-G #219, M-E #231, SECRET-PII #232). The deferred-lane
+history, fixed compatibility rules, resume steps and campaign decision log remain in
+[HANDOFF_3.3.0_DEFERRED.md](HANDOFF_3.3.0_DEFERRED.md) as a historical record.
 
-All work stopped on 2026-12-02 at the operator's instruction. The campaign state at the stop, the remaining path to 3.2.0, the C1 deploy and the cross-agent proof, and every PR head are in [MASTER_END_SESSION_BRIEF.md](MASTER_END_SESSION_BRIEF.md).
+GRAPH-ON is no longer design-only deferred work. The 2026-12-02 v3.4.0 release specification amendment makes it a
+mandatory release gate: a graph-enabled production carrier, one active Graphiti projection, a continuously
+supervised outbox worker, a bounded Neo4j reader over the fresh Cursor-owned substrate, and a native graph
+capability census with disposition and proof. M-F export is retained, D-MAINT remains the operational dependency,
+and M-H3 is revised to a native-first residual. The legacy graph is excluded. The parent design pack remains the
+design of record.
+
+All work stopped on 2026-12-02 at the operator's instruction. The campaign state at the stop, the remaining path to
+3.2.0, the C1 deploy and the cross-agent proof, and every PR head are in
+[MASTER_END_SESSION_BRIEF.md](MASTER_END_SESSION_BRIEF.md).
