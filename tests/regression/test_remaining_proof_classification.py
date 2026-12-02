@@ -64,7 +64,7 @@ def _file() -> dict[str, object]:
 
 def _document_rows() -> set[tuple[str, str, str]]:
     text = DOCUMENT.read_text(encoding="utf-8")
-    section = text.split("## 3.0.0 classification", 1)[1].split("\n## ", 1)[0]
+    section = text.split("## 3.4.0 classification", 1)[1].split("\n## ", 1)[0]
     rows: set[tuple[str, str, str]] = set()
     for line in section.splitlines():
         if not line.startswith("| RP-0"):

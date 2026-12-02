@@ -80,8 +80,13 @@ REQUIRED_ENVIRONMENT = {
     # Compose lets these override runtime.env, so a stale secret-store entry
     # cannot turn on a backend the profile does not declare.
     "L9_MEMORY_PROJECTION_BACKEND": "none",
-    "L9_MEMORY_PROJECTION_RUNTIME": "legacy",
-    "L9_MEMORY_GRAPH_BACKEND": "none",
+    "L9_MEMORY_PROJECTION_RUNTIME": "manifest",
+    "L9_MEMORY_PROJECTION_MANIFEST": "/etc/l9-memory/projections/facts-v9.yaml",
+    "L9_MEMORY_GRAPH_BACKEND": "neo4j",
+    "L9_MEMORY_GRAPH_NEO4J_URI": "bolt://l9-memory-graph-neo4j:7687",
+    "L9_MEMORY_GRAPH_NEO4J_DATABASE": "neo4j",
+    "L9_MEMORY_GRAPH_NEO4J_USER": "neo4j",
+    "GRAPHITI_MCP_URL": "http://l9-graphiti-mcp:8000",
     "L9_MEMORY_ACTIVE_BACKEND": "none",
 }
 # ADR-100: neither is a hosted door.

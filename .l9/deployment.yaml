@@ -5,7 +5,7 @@
 # layer: deployment
 # owner: memory-control-plane
 # status: candidate
-# version: 3.0.0
+# version: 3.4.0
 # updated: 2026-11-13
 # --- /L9_META ---
 #
@@ -56,10 +56,15 @@ runtime:
     L9_MEMORY_HTTP_OAUTH_ISSUER: https://quantum-ai-partners.us.auth0.com/
     # Every other backend is pinned off here, where a stale runtime.env entry
     # cannot reach it: the only external system this release talks to is
-    # its PostgreSQL store.
+    # its PostgreSQL store, the Neo4j graph substrate, and the Graphiti MCP server.
     L9_MEMORY_PROJECTION_BACKEND: none
-    L9_MEMORY_PROJECTION_RUNTIME: legacy
-    L9_MEMORY_GRAPH_BACKEND: none
+    L9_MEMORY_PROJECTION_RUNTIME: manifest
+    L9_MEMORY_PROJECTION_MANIFEST: /etc/l9-memory/projections/facts-v9.yaml
+    L9_MEMORY_GRAPH_BACKEND: neo4j
+    L9_MEMORY_GRAPH_NEO4J_URI: bolt://l9-memory-graph-neo4j:7687
+    L9_MEMORY_GRAPH_NEO4J_DATABASE: neo4j
+    L9_MEMORY_GRAPH_NEO4J_USER: neo4j
+    GRAPHITI_MCP_URL: http://l9-graphiti-mcp:8000
     L9_MEMORY_ACTIVE_BACKEND: none
     L9_MEMORY_JSON_LOGS: "1"
 health:
@@ -250,5 +255,5 @@ targets:
     # Only the admitted release tag. A version bump moves this with
     # PACKAGE_VERSION (tests/deployment/carrier/test_deployment_profile.py).
     allowed_source_refs:
-      - refs/tags/v3.3.0
+      - refs/tags/v3.4.0
     secrets_environment: prod
