@@ -17,7 +17,11 @@ from l9_graphite_memory import cli
 
 @pytest.fixture
 def maintenance_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    for name in ("L9_MEMORY_CONFIG", "L9_MEMORY_POSTGRES_DSN"):
+    for name in (
+        "L9_MEMORY_CONFIG",
+        "L9_MEMORY_POSTGRES_DSN",
+        "L9_MEMORY_MAINTENANCE_NAMESPACES",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("L9_MEMORY_STORE_BACKEND", "sqlite")
     monkeypatch.setenv("L9_MEMORY_DATA_DIR", str(tmp_path / "data"))
@@ -50,6 +54,53 @@ def test_all_granted_runs_every_concrete_maintain_grant(
     assert {receipt["actor"] for receipt in receipts} == {"l9:nightly-maintenance"}
 
 
+def test_all_granted_narrows_to_an_override_subset(
+    maintenance_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An override may name a subset of the principal's concrete MAINTAIN grants."""
+
+    _grant(monkeypatch, "repo-a,repo-b,team-*")
+    monkeypatch.setenv("L9_MEMORY_MAINTENANCE_NAMESPACES", "repo-b")
+
+    code = cli.main(["maintain", "--all-granted", "--reason", "scheduled test run"])
+
+    captured = capsys.readouterr()
+    receipts = [json.loads(line) for line in captured.out.splitlines() if line]
+    assert code == 0
+    assert [receipt["namespace"] for receipt in receipts] == ["repo-b"]
+    assert captured.err == ""
+
+
+def test_all_granted_refuses_an_override_that_widens_authorization(
+    maintenance_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _grant(monkeypatch, "repo-a,repo-b")
+    monkeypatch.setenv("L9_MEMORY_MAINTENANCE_NAMESPACES", "repo-a,repo-c")
+
+    code = cli.main(["maintain", "--all-granted"])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "widens authorization" in captured.err
+    assert "repo-c" in captured.err
+    assert captured.out == ""
+
+
+def test_blank_override_keeps_every_concrete_grant(
+    maintenance_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _grant(monkeypatch, "repo-a,repo-b,team-*")
+    monkeypatch.setenv("L9_MEMORY_MAINTENANCE_NAMESPACES", " , ")
+
+    code = cli.main(["maintain", "--all-granted", "--reason", "scheduled test run"])
+
+    captured = capsys.readouterr()
+    receipts = [json.loads(line) for line in captured.out.splitlines() if line]
+    assert code == 0
+    assert [receipt["namespace"] for receipt in receipts] == ["repo-a", "repo-b"]
+    assert captured.err == ""
+
+
 def test_all_granted_refuses_a_principal_without_a_concrete_grant(
     maintenance_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -57,9 +108,10 @@ def test_all_granted_refuses_a_principal_without_a_concrete_grant(
 
     code = cli.main(["maintain", "--all-granted"])
 
+    captured = capsys.readouterr()
     assert code == 1
-    assert "no concrete MAINTAIN grant" in capsys.readouterr().err
-    assert capsys.readouterr().out == ""
+    assert "no concrete MAINTAIN grant" in captured.err
+    assert captured.out == ""
 
 
 def test_group_id_and_all_granted_are_exclusive(maintenance_env) -> None:

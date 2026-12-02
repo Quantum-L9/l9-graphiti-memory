@@ -1037,11 +1037,13 @@ Configure before enabling:
 |---|---|---|
 | `L9_MEMORY_POSTGRES_DSN` | environment secret | shared canonical store; TLS required when reached over a network (on-host C1 container excepted, see "Hosted Memory on C1") |
 | `L9_MEMORY_TENANT_ID` | environment variable | tenant the run operates in |
-| `L9_MEMORY_MAINTENANCE_NAMESPACES` | environment variable | comma-separated namespaces to maintain |
+| `L9_MEMORY_MAINTENANCE_GRANTS` | environment variable | comma-separated concrete namespaces the nightly principal may read and maintain. This is the grant. A wildcard is not concrete and is not run. |
+| `L9_MEMORY_MAINTENANCE_NAMESPACES` | environment variable | optional narrowing override. Every name must already be a concrete grant. A name that is not granted fails the run before any namespace is maintained. Blank means every concrete grant. |
+| `L9_MEMORY_MAINTENANCE_BACKUP_ID` | environment variable | id of a verified backup. A manual apply without this, or the dispatch `backup_id`, is refused. |
 
-Scope the credential to the `memory-maintenance` GitHub environment. The workflow grants the run `MAINTAIN` only — it sets no write, promote, or administrator namespaces, and the database role it connects as should be similarly restricted.
+Scope the credential to the `memory-maintenance` GitHub environment. The workflow grants the run `MAINTAIN` and the read that maintenance needs — it sets no write, promote, or administrator namespaces, and the database role it connects as should be similarly restricted. The override is not copied into the grant.
 
-Scheduled runs apply. `workflow_dispatch` defaults to a dry run; tick `apply` to make a manual run take effect.
+The only schedule is this workflow. It calls `l9-memory maintain --all-granted`. It does not publish the database, and the deployment profile does not add a second maintenance command. An unattended firing is a dry run. `workflow_dispatch` applies only when `apply` is checked and a verified backup id is present. A dispatch `namespace` is the same narrowing override for that run only.
 
 ## Rebuilding a projection
 

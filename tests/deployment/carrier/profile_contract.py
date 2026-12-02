@@ -52,10 +52,10 @@ from l9_graphite_memory.version import PACKAGE_VERSION
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / ".l9" / "deployment.yaml"
 SCHEMAS = ROOT / "tests" / "fixtures" / "l9_deploy_v2"
-SCHEMA_SOURCE = "Quantum-L9/l9-deploy@4ced9a127eeb22bb49716babac642925f663f85e"
+SCHEMA_SOURCE = "Quantum-L9/l9-deploy@b1bdaac50e22ddda526bd99203f498b6b4afd437"
 SCHEMA_DIGESTS = {
     "deployment-profile.schema.json": (
-        "616120c920c538d3a61f22ad4055d7fbafc89b2587d6dafbfece0ebe3cbd1d97"
+        "e69f7146a8035b9e8e000f4cb41726ebd8c9b218f99d66feb947f90662d4d14f"
     ),
     "health-probe.schema.json": (
         "72d94cccb68a23c5bb48e6e5e13c7553a01109334847fde471890ff0e6b20900"

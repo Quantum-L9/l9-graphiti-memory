@@ -847,6 +847,10 @@ def cmd_maintain(args: argparse.Namespace) -> int:
     receipt per line (JSON Lines), so a scheduler needs no shell loop. Exit 2 when
     any run reports a failure; a principal with no concrete MAINTAIN grant is
     refused rather than reported clean.
+
+    ``L9_MEMORY_MAINTENANCE_NAMESPACES``, when set, is an optional narrowing
+    override. A name it adds that the principal was not granted refuses the run
+    before any namespace is maintained. A blank value maintains every concrete grant.
     """
 
     runtime = _runtime(args)
@@ -856,10 +860,31 @@ def cmd_maintain(args: argparse.Namespace) -> int:
             namespaces = tuple(
                 namespace
                 for namespace in principal.maintain_namespaces
-                if not any(character in namespace for character in "*?[]")
+                if namespace and not any(character in namespace for character in "*?[]")
             )
             if not namespaces:
                 raise L9MemoryError("--all-granted: the principal holds no concrete MAINTAIN grant")
+            override = tuple(
+                part.strip()
+                for part in os.environ.get("L9_MEMORY_MAINTENANCE_NAMESPACES", "").split(",")
+                if part.strip()
+            )
+            if override:
+                # The override is a narrowing request. It is not a grant.
+                granted = set(namespaces)
+                widened = tuple(name for name in override if name not in granted)
+                if widened:
+                    raise L9MemoryError(
+                        "--all-granted: L9_MEMORY_MAINTENANCE_NAMESPACES widens "
+                        "authorization: " + ", ".join(widened)
+                    )
+                requested = set(override)
+                namespaces = tuple(namespace for namespace in namespaces if namespace in requested)
+                if not namespaces:
+                    raise L9MemoryError(
+                        "--all-granted: L9_MEMORY_MAINTENANCE_NAMESPACES matches "
+                        "no concrete MAINTAIN grant"
+                    )
         else:
             namespace = args.group_id or resolution.group_id
             if not namespace:
