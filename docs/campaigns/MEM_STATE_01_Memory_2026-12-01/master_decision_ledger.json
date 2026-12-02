@@ -567,6 +567,27 @@
       "recommended": null,
       "state": "answered",
       "supersedes": null
+    },
+    {
+      "answer": "The only maintenance schedule is .github/workflows/nightly-maintenance.yml. Grants are L9_MEMORY_MAINTENANCE_GRANTS. L9_MEMORY_MAINTENANCE_NAMESPACES may only narrow them. An unattended run is a dry run, and apply names a verified backup id. This repository does not SSH to C1.",
+      "answered_at": "2026-12-02T02:10:00Z",
+      "asked_at": "2026-12-02T02:10:00Z",
+      "id": "MAINT-SCHED1",
+      "note": "operator direction in the 2026-12-01 maintenance audit: reuse the existing nightly schedule, drop the unmerged l9-deploy maintenance contract as a release prerequisite, and keep D15 and D26 as history",
+      "options": [
+        {
+          "key": "A",
+          "text": "one nightly-maintenance.yml schedule; grants are not the override; dry run until a verified backup id"
+        },
+        {
+          "key": "B",
+          "text": "keep the sealed l9-deploy maintenance profile as a 3.2.0 prerequisite"
+        }
+      ],
+      "question": "Which maintenance schedule is on the 3.2.0 path?",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": "sealed l9-deploy maintenance profile as a 3.2.0 prerequisite"
     }
   ],
   "grants_permission": false,
