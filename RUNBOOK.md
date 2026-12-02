@@ -176,9 +176,15 @@ public `https://memory.quantumaipartners.com/healthz` reported
 `package_version` `3.0.0`, `schema_version` `2.2.0`, contract
 `memory-control-plane/v1` and a healthy `postgres` store on 2026-12-01. The
 deployed release is the `v3.0.0` container (`docs/receipts/l9-memory-release-3.0.0.md`).
-`3.0.1` is the PyPI package and is not deployed. `3.1.0` is the candidate on
-`main`: untagged, with its admission receipt pending. The deployment profile
-admits only `refs/tags/v3.1.0` (`.l9/deployment.yaml`).
+`3.0.1` and `3.1.0` are published and not deployed: `3.1.0` has its tag, its
+GitHub Release and its PyPI package (2026-12-01,
+`docs/receipts/l9-memory-release-3.1.0.md`). C1 does not deploy `3.1.0`,
+because it refuses Cursor-Governance's hosted hook writes (fixed in #226).
+`3.2.0` is the candidate on `main`: untagged, with its admission receipt
+pending. The deployment profile admits only `refs/tags/v3.2.0`
+(`.l9/deployment.yaml`). Before it is deployed, every Python consumer pins
+`>=3.1.0`, Cursor-Governance's pin first (decision D31; `CHANGE_SUMMARY.md`
+3.2.0). C1 gets one deploy of the final release (decision D29).
 
 The hosted door is Auth0 OAuth only (ADR-100, 2026-10-27). Signed-agent HMAC
 and static bearer are not hosted doors and are not fallbacks, and Memory stdio
@@ -1037,11 +1043,13 @@ Configure before enabling:
 |---|---|---|
 | `L9_MEMORY_POSTGRES_DSN` | environment secret | shared canonical store; TLS required when reached over a network (on-host C1 container excepted, see "Hosted Memory on C1") |
 | `L9_MEMORY_TENANT_ID` | environment variable | tenant the run operates in |
-| `L9_MEMORY_MAINTENANCE_NAMESPACES` | environment variable | comma-separated namespaces to maintain |
+| `L9_MEMORY_MAINTENANCE_GRANTS` | environment variable | comma-separated concrete namespaces the nightly principal may read and maintain. This is the grant. A wildcard is not concrete and is not run. |
+| `L9_MEMORY_MAINTENANCE_NAMESPACES` | environment variable | optional narrowing override. Every name must already be a concrete grant. A name that is not granted fails the run before any namespace is maintained. Blank means every concrete grant. |
+| `L9_MEMORY_MAINTENANCE_BACKUP_ID` | environment variable | id of a verified backup. A manual apply without this, or the dispatch `backup_id`, is refused. |
 
-Scope the credential to the `memory-maintenance` GitHub environment. The workflow grants the run `MAINTAIN` only — it sets no write, promote, or administrator namespaces, and the database role it connects as should be similarly restricted.
+Scope the credential to the `memory-maintenance` GitHub environment. The workflow grants the run `MAINTAIN` and the read that maintenance needs — it sets no write, promote, or administrator namespaces, and the database role it connects as should be similarly restricted. The override is not copied into the grant.
 
-Scheduled runs apply. `workflow_dispatch` defaults to a dry run; tick `apply` to make a manual run take effect.
+The only schedule is this workflow. It calls `l9-memory maintain --all-granted`. It does not publish the database, and the deployment profile does not add a second maintenance command. An unattended firing is a dry run. `workflow_dispatch` applies only when `apply` is checked and a verified backup id is present. A dispatch `namespace` is the same narrowing override for that run only.
 
 ## Rebuilding a projection
 

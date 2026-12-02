@@ -263,12 +263,30 @@ def test_dispatch_inputs_reach_the_script_only_through_env(workflow) -> None:
     assert "${INPUT_APPLY}" in run_step["run"]
 
 
-def test_scheduled_runs_apply_and_manual_runs_default_to_dry_run(workflow) -> None:
+def test_unattended_run_is_a_dry_run_and_apply_requires_a_backup(workflow) -> None:
+    """One schedule, the principal's grants, and no apply without a backup id."""
+
     steps = _job(workflow)["steps"]
     run_step = next(
         step for step in steps if step.get("name") == "Run canonical memory maintenance"
     )
     body = run_step["run"]
-    assert "APPLY='--apply'" in body
-    assert "workflow_dispatch" in body
+    env = run_step["env"]
+    assert "--all-granted" in body
+    assert "--group-id" not in body
+    assert "for ns in" not in body
+    assert "refusing to apply without a verified backup id" in body
+    assert body.index("refusing to apply without a verified backup id") < body.index(
+        "APPLY='--apply'"
+    )
+    assert env["L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES"] == "${{ vars.L9_MEMORY_MAINTENANCE_GRANTS }}"
+    assert env["L9_MEMORY_LOCAL_READ_NAMESPACES"] == "${{ vars.L9_MEMORY_MAINTENANCE_GRANTS }}"
+    assert env["L9_MEMORY_MAINTENANCE_NAMESPACES"] == "${{ vars.L9_MEMORY_MAINTENANCE_NAMESPACES }}"
+    assert env["L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES"] != env["L9_MEMORY_MAINTENANCE_NAMESPACES"]
     assert workflow[True]["workflow_dispatch"]["inputs"]["apply"]["default"] is False
+    assert workflow[True]["workflow_dispatch"]["inputs"]["namespace"]["required"] is False
+
+    runbook = (ROOT / "RUNBOOK.md").read_text(encoding="utf-8")
+    assert "L9_MEMORY_MAINTENANCE_GRANTS" in runbook
+    assert "narrowing override" in runbook
+    assert "Scheduled runs apply." not in runbook
