@@ -121,7 +121,9 @@ case "${L9_MEMORY_PROJECTION_RUNTIME:-legacy}" in
     [ -r "${L9_MEMORY_PROJECTION_MANIFEST}" ] \
       || refuse "L9_MEMORY_PROJECTION_MANIFEST must be a readable file"
     [ -n "${L9_MEMORY_GRAPH_NEO4J_URI:-}" ] \
-      || refuse "L9_MEMORY_GRAPH_NEO4J_URI is required when L9_MEMORY_GRAPH_BACKEND=neo4j" ;;
+      || refuse "L9_MEMORY_GRAPH_NEO4J_URI is required when L9_MEMORY_GRAPH_BACKEND=neo4j"
+    [ -n "${L9_MEMORY_GRAPHITI_MCP_URL:-}" ] \
+      || refuse "L9_MEMORY_GRAPHITI_MCP_URL is required when L9_MEMORY_PROJECTION_RUNTIME=manifest" ;;
   *)
     refuse "L9_MEMORY_PROJECTION_RUNTIME must be legacy or manifest" ;;
 esac
