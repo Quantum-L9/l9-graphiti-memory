@@ -1,0 +1,595 @@
+{
+  "decisions": [
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-01T16:13:02Z",
+      "id": "D1",
+      "options": [
+        {
+          "key": "A",
+          "text": "claude-opus-5-5"
+        },
+        {
+          "key": "B",
+          "text": "claude-sonnet-5-5"
+        }
+      ],
+      "question": "Model for the l9-graphiti-memory sub-CTO and its coding-agent pool",
+      "recommended": "A",
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-01T16:13:03Z",
+      "id": "D2",
+      "options": [
+        {
+          "key": "A",
+          "text": "Tag v3.1.0 at the final campaign head on main (includes #148-#193 and last-mile lanes); deployment profile already allows only v3.1.0"
+        },
+        {
+          "key": "B",
+          "text": "Tag v3.1.0 at #145 source, then bump and cut v3.2.0 for the campaign work"
+        }
+      ],
+      "question": "Release identity: 3.1.0 was bumped in #145 but never tagged; every L1-3 fix (#148-#193) landed after it",
+      "recommended": "A",
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-01T16:13:04Z",
+      "id": "D3",
+      "options": [
+        {
+          "key": "A",
+          "text": "Raise the floor to redis>=6,<7 and record it in CHANGE_SUMMARY"
+        },
+        {
+          "key": "B",
+          "text": "Keep >=5 and add a redis-py 5.x CI/test leg"
+        }
+      ],
+      "question": "redis-py 5.x reconnect under the Lua CAS lease path is untested (pyproject allows >=5,<7; lock and CI run 6.4.0)",
+      "recommended": "A",
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": "B",
+      "answered_at": "2026-12-01T17:32:35Z",
+      "asked_at": "2026-12-01T16:13:04Z",
+      "id": "D4",
+      "note": "Operator 2026-12-01: 'you can't delete just leave that' \u2014 no branch deletions and leave L2-m commit b885546 untouched; merges of #196/#194/#189/#190 stay in the train",
+      "options": [
+        {
+          "key": "A",
+          "text": "Merge #196 (handoff), #194 (phase6 /tmp fix), #189 and #190 (Dependabot) in the train; drop L2-m commit b885546 and archive L2-m; delete remote branches l3/adp-3, l3/ses, fix/lapsed-lease-clears-presence, docs/memory-layers-1-3-handoff; leave #191/#192 to their owner"
+        },
+        {
+          "key": "B",
+          "text": "Same, but keep all remote branches"
+        }
+      ],
+      "question": "Housekeeping in this campaign",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-01T16:13:05Z",
+      "id": "D5",
+      "options": [
+        {
+          "key": "A",
+          "text": "XL-06 (per-group Redis ACLs) and the Layer 2 follow-up audit stay out; each becomes its own later campaign; DONE does not depend on them"
+        },
+        {
+          "key": "B",
+          "text": "Include both in this campaign"
+        }
+      ],
+      "question": "Scope of the deferred follow-ons",
+      "recommended": "A",
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T17:32:34Z",
+      "asked_at": "2026-12-01T16:13:05Z",
+      "id": "D6",
+      "note": "Operator 2026-12-01: 'Yes to all but 4'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Master CTO may direct merges of campaign PRs that are green and proven in the integration run, bottom-up via stack_safe_merge"
+        },
+        {
+          "key": "B",
+          "text": "Each PR merge comes back to you"
+        }
+      ],
+      "question": "Merge authority (merge-authority switch is disabled; agents merge on your explicit request)",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T18:08:28Z",
+      "asked_at": "2026-12-01T18:08:24Z",
+      "id": "Q1",
+      "note": "Operator 2026-12-01: 'Yes to Q1-Q3 as recommended, GO'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Fold M-0 into 3.1.0 before the tag"
+        },
+        {
+          "key": "B",
+          "text": "Ship as 3.1.1"
+        }
+      ],
+      "question": "Where M-0 (response-tolerant client, selector canonicalization check, unknown-argument refusal) ships",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T18:08:30Z",
+      "asked_at": "2026-12-01T18:08:25Z",
+      "id": "Q2",
+      "note": "Operator 2026-12-01: 'Yes to Q1-Q3 as recommended, GO'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Per-door cap; caller may lower, never raise: operator CLI and maintenance 1.0, signed agent 0.8, OAuth agent 0.8, hook 0.6 (ADR-044 amendment)"
+        },
+        {
+          "key": "B",
+          "text": "Server-derived only"
+        },
+        {
+          "key": "C",
+          "text": "Leave caller-set"
+        }
+      ],
+      "question": "Trust semantics (MEM-STATE-01 M-A)",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T18:08:31Z",
+      "asked_at": "2026-12-01T18:08:26Z",
+      "id": "Q3",
+      "note": "Operator 2026-12-01: 'Yes to Q1-Q3 as recommended, GO'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Maintenance job on C1 inside l9-runtime via l9-deploy, operator-approved"
+        },
+        {
+          "key": "B",
+          "text": "Self-hosted runner on C1"
+        },
+        {
+          "key": "C",
+          "text": "Defer"
+        }
+      ],
+      "question": "D-MAINT: nightly maintenance reaching the hosted store",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T18:08:32Z",
+      "asked_at": "2026-12-01T18:08:27Z",
+      "id": "GO1",
+      "note": "Operator 2026-12-01: 'Yes to Q1-Q3 as recommended, GO'",
+      "options": [
+        {
+          "key": "A",
+          "text": "GO"
+        },
+        {
+          "key": "B",
+          "text": "Hold"
+        }
+      ],
+      "question": "GO for MEM-STATE-01 memory build (9 coding agents + 1 auditor)",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T18:15:37Z",
+      "asked_at": "2026-12-01T18:15:36Z",
+      "id": "POOL1",
+      "note": "Operator 2026-12-01: '10 concurrently running coding agents under each cto under you ... 2 -> l9-graphiti-memory and Cursor-Governance along the memory lane. 9 coding one auditor for each ... keep idle agent busy or archive them and launch new ones'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Two CTOs under the master (l9-graphiti-memory; Cursor-Governance memory lane), each running 10 concurrent agents (9 coding + 1 auditor); idle agents are reassigned or archived and replaced so the pool stays full"
+        }
+      ],
+      "question": "Pool and CTO structure for the memory lane",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T18:31:58Z",
+      "asked_at": "2026-12-01T18:31:56Z",
+      "id": "MQ1",
+      "note": "Operator 2026-12-01: 'Yes to all three as recommended. I'll update ui and activate it last after all code is done so nothing breaks'",
+      "options": [
+        {
+          "key": "A",
+          "text": "MERGE (merge commits)"
+        },
+        {
+          "key": "B",
+          "text": "SQUASH after the l9-ci-core fix"
+        }
+      ],
+      "question": "Cursor-Governance merge queue merge method",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T18:32:00Z",
+      "asked_at": "2026-12-01T18:31:59Z",
+      "id": "MQ2",
+      "note": "Operator 2026-12-01: 'Yes to all three as recommended. I'll update ui and activate it last after all code is done so nothing breaks'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Delete"
+        },
+        {
+          "key": "B",
+          "text": "Keep"
+        }
+      ],
+      "question": "Delete the orphan queue ref gh-readonly-queue/main/pr-1140-6106fece\u2026",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T18:32:02Z",
+      "asked_at": "2026-12-01T18:32:01Z",
+      "id": "MQ3",
+      "note": "Operator 2026-12-01: 'Yes to all three as recommended. I'll update ui and activate it last after all code is done so nothing breaks'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Approve"
+        },
+        {
+          "key": "B",
+          "text": "Reject"
+        }
+      ],
+      "question": "Law carve-out: stack_safe_merge --queue/--run is the sole sanctioned enqueue (CANONICAL_LAW \u00a76.2.12, rule 48); every other enqueue denied",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T19:42:35Z",
+      "asked_at": "2026-12-01T19:42:34Z",
+      "id": "LAW1",
+      "note": "Operator 2026-12-01: 'Yes \u2014 approve the \u00a78.15 hook-token law text, with item 5 corrected'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Approve"
+        },
+        {
+          "key": "B",
+          "text": "Reject"
+        }
+      ],
+      "question": "Approve CANONICAL_LAW \u00a78.15 Bounded hook-token issuance (Cursor-Governance #1287), with item 5's conditional loss bound and the corrected provenance line",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T20:14:02Z",
+      "asked_at": "2026-12-01T20:14:00Z",
+      "id": "REL1",
+      "note": "Operator 2026-12-01: 'RELEASE GO, adopt #191/#192, you merge the receipt; fix projections enable by default; [qualification] should use deepseek instead which exists as an org github actions secret'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Yes"
+        },
+        {
+          "key": "B",
+          "text": "No"
+        }
+      ],
+      "question": "RELEASE GO for l9-graphite-memory 3.1.0 at e9ce2ef4d278d90f2693b43e02a0cc929d24c510 (wheel 577d9acb\u2026, sdist d0b109e6\u2026); master merges the admission receipt",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T20:14:04Z",
+      "asked_at": "2026-12-01T20:14:03Z",
+      "id": "G191",
+      "note": "Operator 2026-12-01: 'RELEASE GO, adopt #191/#192, you merge the receipt; fix projections enable by default; [qualification] should use deepseek instead which exists as an org github actions secret'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Yes"
+        },
+        {
+          "key": "B",
+          "text": "No"
+        }
+      ],
+      "question": "Adopt l9-graphiti-memory #191/#192 (graph extraction fix; configurable model port, DeepSeek default) into the campaign",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T20:14:06Z",
+      "asked_at": "2026-12-01T20:14:05Z",
+      "id": "PROJ1",
+      "note": "Operator 2026-12-01: 'RELEASE GO, adopt #191/#192, you merge the receipt; fix projections enable by default; [qualification] should use deepseek instead which exists as an org github actions secret'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Yes"
+        },
+        {
+          "key": "B",
+          "text": "No"
+        }
+      ],
+      "question": "Fix graph projection and enable it by default on the hosted service",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T20:14:09Z",
+      "asked_at": "2026-12-01T20:14:07Z",
+      "id": "QUALM",
+      "note": "Operator 2026-12-01: 'RELEASE GO, adopt #191/#192, you merge the receipt; fix projections enable by default; [qualification] should use deepseek instead which exists as an org github actions secret'",
+      "options": [
+        {
+          "key": "A",
+          "text": "Yes"
+        },
+        {
+          "key": "B",
+          "text": "No"
+        }
+      ],
+      "question": "Graph qualification uses DeepSeek via the org Actions secret instead of gpt-5.6-luna",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T20:24:30Z",
+      "asked_at": "2026-12-01T20:24:29Z",
+      "id": "DMAINT1",
+      "note": "Operator 2026-12-01: 'no per-run approval; nothing should need two reviews \u2014 one man operation; launch a cto to handle deploy if necessary; 90 days of kept logs is long enough'",
+      "options": [
+        {
+          "key": "A",
+          "text": "No per-run approval (release-sealed waiver, first release dry); no two-review process \u2014 agent opens the l9-deploy PR, master merges; 90-day artifact retention"
+        },
+        {
+          "key": "B",
+          "text": "Other"
+        }
+      ],
+      "question": "D-MAINT approvals and review path",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "this is the ONLY approval i should ever be asked to make and you must run those release commands not me!",
+      "answered_at": "2026-12-01T23:58:11Z",
+      "asked_at": "2026-12-01T20:40:09Z",
+      "id": "OPAPPROVE1",
+      "note": "operator, 2026-12-01 ~20:38Z, with a screenshot of the GitHub release environment review dialog; recorded late (first write failed on the registry mirror)",
+      "options": [
+        {
+          "key": "A",
+          "text": "agent runs all release commands; operator only approves GitHub deployment environments"
+        },
+        {
+          "key": "B",
+          "text": "operator runs tag/release commands"
+        }
+      ],
+      "question": "Which release steps may the master CTO run without the operator?",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "release approved \u2014 we push to C1 once all releases are finished in github to reduce work",
+      "answered_at": "2026-12-01T20:41:49Z",
+      "asked_at": "2026-12-01T20:41:48Z",
+      "id": "C1BATCH1",
+      "note": "operator, 2026-12-01",
+      "options": [
+        {
+          "key": "A",
+          "text": "deploy each release as it ships"
+        },
+        {
+          "key": "B",
+          "text": "deploy once, after all planned releases are finished on GitHub"
+        }
+      ],
+      "question": "When is C1 upgraded?",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "queue it as a lane in l9-ci-core / i won't turn on \"Require lockfile\" was just curious - it stays off",
+      "answered_at": "2026-12-01T20:44:58Z",
+      "asked_at": "2026-12-01T20:44:57Z",
+      "id": "LOCKFILE1",
+      "note": "operator, 2026-12-01",
+      "options": [
+        {
+          "key": "A",
+          "text": "lane in l9-ci-core; Require lockfile stays off"
+        },
+        {
+          "key": "B",
+          "text": "not now"
+        }
+      ],
+      "question": "GitHub Actions workflow lockfiles: adopt, and enforce?",
+      "recommended": null,
+      "state": "superseded",
+      "superseded_by": "LOCKFILE2",
+      "supersedes": null
+    },
+    {
+      "answer": "i said LOCKFILE stays out of scope",
+      "answered_at": "2026-12-01T20:54:09Z",
+      "asked_at": "2026-12-01T20:54:08Z",
+      "id": "LOCKFILE2",
+      "note": "operator, 2026-12-01; supersedes the agent assignment made under LOCKFILE1",
+      "options": [
+        {
+          "key": "A",
+          "text": "queued only, out of scope, no agent"
+        },
+        {
+          "key": "B",
+          "text": "active lane"
+        }
+      ],
+      "question": "Is CI-LOCKFILE active campaign work?",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": "LOCKFILE1"
+    },
+    {
+      "answer": "let your cto do the fixes for 1-2 / send 3 to the other master cto and let him know you got 1-2 handled so it's not duplicated since the other cto is already touching canonical law it's in that agents lane!",
+      "answered_at": "2026-12-01T21:05:28Z",
+      "asked_at": "2026-12-01T21:05:27Z",
+      "id": "VEL1",
+      "note": "operator, 2026-12-01; also approves the \u00a712 amendment direction",
+      "options": [
+        {
+          "key": "A",
+          "text": "1-2 by memory master's Cursor-Governance CTO; 3 by the other master's CTO (canonical-law lane)"
+        },
+        {
+          "key": "B",
+          "text": "all by the other master"
+        }
+      ],
+      "question": "Who lands the velocity changes: (1) retire CTO local integration proof after CI, (2) audit at PR open in parallel with CI, (3) amend CANONICAL_LAW \u00a712 pre-push gate to secret scan + autofix formatters + publication checks, tests to CI?",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "Archive all idle https://github.com/Quantum-L9/Cursor-Governance agents and wind down the active ones. Let other master cto pick up where the work leaves the campaign off I want you only on the memory lane",
+      "answered_at": "2026-12-01T23:29:31Z",
+      "asked_at": "2026-12-01T23:29:30Z",
+      "id": "SCOPE2",
+      "note": "operator, 2026-12-01",
+      "options": [
+        {
+          "key": "A",
+          "text": "memory lane only; Cursor-Governance CTO and agents wound down; other master picks up the Cursor-Governance work"
+        },
+        {
+          "key": "B",
+          "text": "keep both lanes"
+        }
+      ],
+      "question": "Master CTO scope after 23:30Z?",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "Halt work on 3.3. Defer. Add to handoff in GitHub with campaign records",
+      "answered_at": "2026-12-01T23:57:48Z",
+      "asked_at": "2026-12-01T23:57:45Z",
+      "id": "DEFER33",
+      "note": "operator, 2026-12-02 ~00:00Z",
+      "options": [
+        {
+          "key": "A",
+          "text": "halt and defer; record a handoff in GitHub with the campaign records"
+        },
+        {
+          "key": "B",
+          "text": "continue"
+        }
+      ],
+      "question": "3.3.0 work?",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "The only maintenance schedule is .github/workflows/nightly-maintenance.yml. Grants are L9_MEMORY_MAINTENANCE_GRANTS. L9_MEMORY_MAINTENANCE_NAMESPACES may only narrow them. An unattended run is a dry run, and apply names a verified backup id. This repository does not SSH to C1.",
+      "answered_at": "2026-12-02T02:10:00Z",
+      "asked_at": "2026-12-02T02:10:00Z",
+      "id": "MAINT-SCHED1",
+      "note": "operator direction in the 2026-12-01 maintenance audit: reuse the existing nightly schedule, drop the unmerged l9-deploy maintenance contract as a release prerequisite, and keep D15 and D26 as history",
+      "options": [
+        {
+          "key": "A",
+          "text": "one nightly-maintenance.yml schedule; grants are not the override; dry run until a verified backup id"
+        },
+        {
+          "key": "B",
+          "text": "keep the sealed l9-deploy maintenance profile as a 3.2.0 prerequisite"
+        }
+      ],
+      "question": "Which maintenance schedule is on the 3.2.0 path?",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": "sealed l9-deploy maintenance profile as a 3.2.0 prerequisite"
+    }
+  ],
+  "grants_permission": false,
+  "schema": "l9.cto-decisions/v1"
+}

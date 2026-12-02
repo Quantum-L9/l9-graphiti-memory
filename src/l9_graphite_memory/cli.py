@@ -871,34 +871,87 @@ def cmd_graph_cutover_status(args: argparse.Namespace) -> int:
 
 
 def cmd_maintain(args: argparse.Namespace) -> int:
-    """Run scheduled canonical-memory maintenance for one namespace."""
+    """Run scheduled canonical-memory maintenance for one namespace, or for all granted.
+
+    ``--all-granted`` runs every concrete namespace the principal holds a MAINTAIN
+    grant for (``L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES``) and prints one compact JSON
+    receipt per line (JSON Lines), so a scheduler needs no shell loop. Exit 2 when
+    any run reports a failure; a principal with no concrete MAINTAIN grant is
+    refused rather than reported clean.
+
+    ``L9_MEMORY_MAINTENANCE_NAMESPACES``, when set, is an optional narrowing
+    override. A name it adds that the principal was not granted refuses the run
+    before any namespace is maintained. A blank value maintains every concrete grant.
+    """
 
     runtime = _runtime(args)
     try:
         resolution, principal = _context(runtime, args)
-        namespace = args.group_id or resolution.group_id
-        if not namespace:
-            raise L9MemoryError(resolution.error or "namespace is unresolved")
+        if args.all_granted:
+            namespaces = tuple(
+                namespace
+                for namespace in principal.maintain_namespaces
+                if namespace and not any(character in namespace for character in "*?[]")
+            )
+            if not namespaces:
+                raise L9MemoryError("--all-granted: the principal holds no concrete MAINTAIN grant")
+            override = tuple(
+                part.strip()
+                for part in os.environ.get("L9_MEMORY_MAINTENANCE_NAMESPACES", "").split(",")
+                if part.strip()
+            )
+            if override:
+                # The override is a narrowing request. It is not a grant.
+                granted = set(namespaces)
+                widened = tuple(name for name in override if name not in granted)
+                if widened:
+                    raise L9MemoryError(
+                        "--all-granted: L9_MEMORY_MAINTENANCE_NAMESPACES widens "
+                        "authorization: " + ", ".join(widened)
+                    )
+                requested = set(override)
+                namespaces = tuple(namespace for namespace in namespaces if namespace in requested)
+                if not namespaces:
+                    raise L9MemoryError(
+                        "--all-granted: L9_MEMORY_MAINTENANCE_NAMESPACES matches "
+                        "no concrete MAINTAIN grant"
+                    )
+        else:
+            namespace = args.group_id or resolution.group_id
+            if not namespace:
+                raise L9MemoryError(resolution.error or "namespace is unresolved")
+            namespaces = (namespace,)
         operations = (
             tuple(MaintenanceOperation(value) for value in args.operation)
             if args.operation
             else ALL_MAINTENANCE_OPERATIONS
         )
-        request = MaintenanceRequest(
-            namespace=namespace,
-            operations=operations,
-            max_records=args.max_records,
-            max_actions=args.max_actions,
-            dry_run=not args.apply,
-            reason=args.reason,
-        )
         reviewer = None
         provider_spec = runtime.settings.quarantine_review_provider
         if provider_spec:
             reviewer = EvidenceBoundProviderReviewer(load_review_provider(provider_spec))
-        receipt = MaintenanceService(runtime.service, reviewer=reviewer).run(principal, request)
-        _print(receipt)
-        return 0 if not receipt.failures else 2
+        service = MaintenanceService(runtime.service, reviewer=reviewer)
+        failed = False
+        for namespace in namespaces:
+            request = MaintenanceRequest(
+                namespace=namespace,
+                operations=operations,
+                max_records=args.max_records,
+                max_actions=args.max_actions,
+                dry_run=not args.apply,
+                reason=args.reason,
+            )
+            receipt = service.run(principal, request)
+            if args.all_granted:
+                # JSON Lines: one compact receipt per namespace, so a scheduler
+                # (and the deploy receipt that carries this output) parses each.
+                sys.stdout.write(
+                    json.dumps(receipt.model_dump(mode="json"), sort_keys=True, default=str) + "\n"
+                )
+            else:
+                _print(receipt)
+            failed = failed or bool(receipt.failures)
+        return 2 if failed else 0
     finally:
         runtime.close()
 
@@ -1638,7 +1691,13 @@ def build_parser() -> argparse.ArgumentParser:
     synthesize.add_argument("--dry-run", action="store_true")
 
     maintain = sub.add_parser("maintain")
-    maintain.add_argument("--group-id", default=None)
+    maintain_target = maintain.add_mutually_exclusive_group()
+    maintain_target.add_argument("--group-id", default=None)
+    maintain_target.add_argument(
+        "--all-granted",
+        action="store_true",
+        help="maintain every concrete namespace the principal holds a MAINTAIN grant for",
+    )
     maintain.add_argument(
         "--operation",
         action="append",
