@@ -61,9 +61,13 @@ jobs:
       # below observes what the remote holds.
       - name: Fetch the release tag object
         shell: bash
+        env:
+          FETCH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "+${GITHUB_REF}:${GITHUB_REF}"
+          # persist-credentials: false leaves origin unauthenticated. This
+          # private tag fetch must send the job token or git prompts and exits.
+          git -c http.extraheader="AUTHORIZATION: bearer ${FETCH_TOKEN}" fetch --no-tags --depth=1 origin "+${GITHUB_REF}:${GITHUB_REF}"
       - name: Require an annotated tag on the run's exact commit
         shell: bash
         run: |
