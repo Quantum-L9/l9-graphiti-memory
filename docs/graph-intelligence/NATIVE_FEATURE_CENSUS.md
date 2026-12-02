@@ -1,0 +1,103 @@
+<!-- L9_META
+l9_schema: 1
+repo: Quantum-L9/l9-graphiti-memory
+path: docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md
+layer: documentation
+owner: memory-control-plane
+status: active
+version: 3.4.0
+updated: 2026-12-02
+/L9_META -->
+
+# Native Graphiti feature census (v3.4.0 G34-C)
+
+The v3.4.0 release enables Graphiti projection and Neo4j graph intelligence in
+production by default. This census inventories the pinned native stack, states
+for every feature what it actually is, and records a disposition for what L9
+does not expose. It is the evidence behind `memory.graph.capabilities` and the
+EXECUTABLE_SPEC's native-capability obligation (G34-C).
+
+## Pinned identities
+
+| Artifact | Pinned identity | Evidence |
+| --- | --- | --- |
+| Graphiti core | `graphiti-core==0.30.2` | `pyproject.toml` `graph-intelligence` extra; `tests/qualification/graphiti_harness.py` |
+| Graphiti MCP server | getzep/graphiti tag `v0.30.2`, `mcp_server/src/graphiti_mcp_server.py` (13 `@mcp.tool` handlers) | server source inspected at the tag; default transport is streamable HTTP (`/mcp`), SSE deprecated |
+| L9 transport | `HttpMcpTransport` (JSON-RPC over MCP Streamable HTTP, `Accept: application/json, text/event-stream`) | `src/l9_graphite_memory/transport.py:93` |
+| Neo4j / GDS | Neo4j 5.26.31 + GDS 2.13.13 (qualified baseline) | `docs/graph-intelligence/QUALIFICATION.md` |
+| Projection manifest | `config/projections/facts-v9.yaml` — one active `graphiti-primary` target, no Zep shadow | this release |
+
+## Classification states
+
+Each feature is classified along six independent axes:
+
+- **core-supported** — the pinned `graphiti_core` implements it;
+- **advertised** — the pinned MCP server exposes it as a tool;
+- **implemented** — L9's adapter calls it (or implements the equivalent path);
+- **configured** — the graph-on profile binds what the feature needs;
+- **qualified** — proven by the qualification suite (in-process harness
+  today; the live HTTP-server pass is G34-D and runs after the CTO forwards
+  the Cursor substrate handoff);
+- **exposed** — reachable by an agent through a governed L9 surface.
+
+## The pinned MCP server tool inventory and dispositions
+
+The v0.30.2 server advertises exactly these tools:
+
+| Tool | core | advertised | implemented in L9 | configured | qualified | exposed through L9 | Disposition / reason |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `add_memory` | yes (`add_episode`) | yes | yes — `GraphitiProjection.add` | yes (manifest target `graphiti-primary`) | in-process (GI-080); live HTTP = G34-D | no direct tool; the outbox worker delivers | The one writer. Agents never call it directly: canonical writes queue an outbox event, the worker renders and delivers it. |
+| `search_nodes` | yes (entity hybrid search) | yes | yes — `graph.search` strategy `graphiti-graph-search` | yes | in-process | yes — `memory.graph.search` | Entity hits are bound to canonical support through entity → `MENTIONS` → episode → record (ADR-093). |
+| `search_memory_facts` | yes (fact hybrid search) | yes | yes — `graph.semantic_search` strategy `graphiti-semantic-search` | yes | in-process | yes — `memory.graph.semantic_search` | Same evidence binding; unsupported observations are reported, never served as authority. |
+| `get_episodes` | yes | yes | yes — withdrawal and erasure lookup | yes | in-process | no | Lifecycle support for `delete_episode`; not a user-facing read. |
+| `delete_episode` | yes (`remove_episode`) | yes | yes — verified erasure | yes | in-process | no direct tool; reached only through `memory.delete` | Provider queued acknowledgement is not confirmed ingestion; erasure completes through the existing outbox protocol. |
+| `delete_entity_edge` | yes | yes | no | — | — | no | **Unsafe**: an unscoped delete outside the canonical lifecycle. A graph edge has no L9 authority to retire it. |
+| `get_entity_edge` | yes | yes | no | — | — | no | **Redundant**: governed reads answer through `memory.graph.*` with evidence binding; a raw edge read would bypass scope and support checks. |
+| `summarize_saga` | yes | yes | no | — | — | no | **Expensive on demand**: an LLM batch over a saga. Evaluated for M-H3; native summaries are derived graph knowledge, not canonical proposals (see `M_H3_NATIVE_FIRST_ASSESSMENT.md`). |
+| `build_communities` | yes | yes | no | — | — | no | **Expensive on demand**, and **different object**: native Graphiti communities are derived from the graph; L9 `graph.community` is a bounded GDS (Louvain/Leiden) operation with its own policy. Not run per write. |
+| `add_triplet` | yes | yes | no | — | — | no | **Unsafe**: an unscoped write bypass that would create graph facts with no canonical record behind them. |
+| `get_episode_entities` | yes | yes | no | — | — | no | **Redundant**: the entity → episode → record binding already resolves evidence through the graph backend; a second lookup path would be parallel custom extraction. |
+| `clear_graph` | yes | yes | no | — | — | no | **Unsafe/destructive**: no scope, no canonical authority. Never exposed to agents. |
+| `get_status` | yes | yes | no | — | — | no | **Redundant**: backend health and `memory.graph.capabilities` govern status; a raw provider status is not evidence L9 can bind. |
+
+The governed L9 graph surface itself (nine mature operations plus the
+flag-gated tenth) is unchanged by this census: entity search, semantic/fact
+search, traversal, neighborhood, paths, centrality (PageRank/degree/
+betweenness), community (Louvain/Leiden), structural embedding and structural
+similarity; `graph.link_prediction` stays inside its explicit flag and alpha
+ceiling (`docs/graph-intelligence/USAGE.md`).
+
+## Core-level capabilities proven through `add_episode`
+
+The pinned core's episode pipeline is the projection writer's whole
+behaviour, and it is what the qualification suite proves (in-process today,
+live HTTP in G34-D):
+
+- **Entity and fact extraction** — LLM extraction of nodes/edges per episode.
+- **Resolution/deduplication** — node and edge resolution across episodes.
+- **Temporal invalidation** — bi-temporal edge validity; Graphiti's temporal
+  facts are derived knowledge, never canonical correction or retirement.
+- **Evidence-linked hybrid retrieval** — `search_nodes`/`search_memory_facts`
+  hits bound to canonical record ids through the backend.
+- **Episode identity and idempotency** — `episode_name`/locator lookups make
+  delivery retries idempotent before `add_memory` is called.
+
+## What is deliberately not enabled
+
+- No automatic community or saga batches per write; they are expensive and
+  demand-driven only under an approved maintenance path.
+- No raw `clear_graph`, `delete_entity_edge`, `add_triplet`, unscoped writes
+  or provider credentials reachable by agents.
+- No parallel custom extraction, ranking or summarization where a native
+  implementation meets the governed requirement; the two search strategies
+  are native, and structural analytics stay in the existing GDS policy.
+
+## Qualification status and the open item
+
+The in-process harness (`tests/qualification/graphiti_harness.py`) drives the
+real `graphiti_core` 0.30.2 against a real Neo4j 5.26 + GDS 2.13. The pinned
+HTTP server itself is exercised by G34-D once the fresh Neo4j/GDS substrate
+handoff arrives through the CTO: same database identity, effective DeepSeek
+deep/small roles and `text-embedding-3-large` 3072-dimension embeddings, tool
+semantics, restart and provider-failure behaviour. Until that pass runs, the
+`qualified` column above says "in-process", never "live".

@@ -72,6 +72,7 @@ from l9_graphite_memory.curation.procedural import (
     ProceduralSynthesisWorker,
 )
 from l9_graphite_memory.errors import L9MemoryError
+from l9_graphite_memory.export_bundle import ExportRequest, export_signing_key_from_env
 from l9_graphite_memory.extraction import SourceDistiller
 from l9_graphite_memory.group_resolver import GroupResolution, resolve_group
 from l9_graphite_memory.ingestion import (
@@ -383,6 +384,39 @@ def cmd_list(args: argparse.Namespace) -> int:
         namespaces = tuple(args.namespace) if args.namespace else (resolution.group_id,)
         receipt = runtime.service.list_page(principal, _list_request(args, namespaces))
         _print(receipt)
+        return 0
+    finally:
+        runtime.close()
+
+
+def _write_export(bundle: Any, output: str) -> None:
+    payload = bundle.model_dump_json(indent=2)
+    if output == "-":
+        sys.stdout.write(payload + "\n")
+    else:
+        Path(output).write_text(payload + "\n", encoding="utf-8")
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    """A sealed as-of export of authorized records (M-F, ADR-053)."""
+    runtime = _runtime(args)
+    try:
+        resolution, principal = _context(runtime, args)
+        if not resolution.group_id and not args.namespace:
+            raise L9MemoryError(resolution.error or "namespace is unresolved")
+        namespaces = tuple(args.namespace) if args.namespace else (resolution.group_id,)
+        bundle = runtime.service.export_bundle(
+            principal,
+            ExportRequest(
+                namespaces=namespaces,
+                as_of=_parse_datetime(args.as_of),
+                memory_classes=tuple(args.memory_class),
+                tags=tuple(args.tag),
+                max_records=args.max_records,
+            ),
+            signing_key=export_signing_key_from_env(),
+        )
+        _write_export(bundle, args.output)
         return 0
     finally:
         runtime.close()
@@ -1487,6 +1521,20 @@ def _remote_ingest_governed_candidate(args: argparse.Namespace, client: RemoteMe
     return 0 if result.status.value != "rejected" else 7
 
 
+def _remote_export(args: argparse.Namespace, client: Any) -> int:
+    bundle = client.export_bundle(
+        ExportRequest(
+            namespaces=tuple(args.namespace),
+            as_of=_parse_datetime(args.as_of),
+            memory_classes=tuple(args.memory_class),
+            tags=tuple(args.tag),
+            max_records=args.max_records,
+        )
+    )
+    _write_export(bundle, args.output)
+    return 0
+
+
 #: Commands served by the remote control plane: the ADR-082 lifecycle set
 #: (``write`` is the CLI form of ``ingest``) and the local ``resolve``.
 REMOTE_COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
@@ -1496,6 +1544,7 @@ REMOTE_COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "hydrate": _remote_hydrate,
     "search": _remote_search,
     "list": _remote_list,
+    "export": _remote_export,
     "get": _remote_get,
     "write": _remote_write,
     "ingest-governed-candidate": _remote_ingest_governed_candidate,
@@ -1611,6 +1660,18 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--cursor", default=None)
     _add_read_selector_arguments(listing)
 
+    export_parser = sub.add_parser("export")
+    export_parser.add_argument("--group-id", default=None)
+    export_parser.add_argument("--namespace", action="append", default=[])
+    export_parser.add_argument("--memory-class", type=_memory_class, action="append", default=[])
+    export_parser.add_argument("--tag", action="append", default=[])
+    export_parser.add_argument(
+        "--as-of", default=None, help="Transaction time (ISO 8601); default: now"
+    )
+    export_parser.add_argument("--max-records", type=int, default=10_000)
+    export_parser.add_argument(
+        "--output", default="-", help="Bundle JSON path, or - for stdout (default)"
+    )
     hydrate = sub.add_parser("hydrate")
     hydrate.add_argument("task")
     hydrate.add_argument("--group-id", default=None)
@@ -1902,6 +1963,7 @@ def main(argv: list[str] | None = None) -> int:
         "write": cmd_write,
         "search": cmd_search,
         "list": cmd_list,
+        "export": cmd_export,
         "hydrate": cmd_hydrate,
         "get": cmd_get,
         "stats": cmd_stats,

@@ -93,7 +93,10 @@ def test_list_is_registered_for_both_transports_but_is_not_a_lifecycle_operation
     assert "list" not in LIFECYCLE_OPERATIONS
     # A newer client binds an older server on the lifecycle set only.
     assert "list" not in REMOTE_OPERATION_TOOLS
-    assert REMOTE_OPTIONAL_OPERATION_TOOLS == {"list": "memory.list"}
+    assert REMOTE_OPTIONAL_OPERATION_TOOLS == {
+        "list": "memory.list",
+        "export": "memory.export",
+    }
     receipt = build_capabilities(
         cli_commands=cli.cli_command_names(), mcp_tools=canonical_tool_names()
     )
