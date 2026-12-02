@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-22
+#   version: 2.3.0
+#   updated: 2026-12-02
 
 """SP-15 / SP-16: nightly scheduling is 02:00 America/New_York, and the runner
 is a caller of the control plane rather than an owner of canonical state."""
@@ -151,25 +151,32 @@ def _job(workflow: dict) -> dict:
     return workflow["jobs"]["maintain"]
 
 
-def test_workflow_invokes_the_control_plane_cli(workflow) -> None:
-    steps = _job(workflow)["steps"]
+def test_workflow_runs_on_the_c1_runner(workflow) -> None:
+    """D-MAINT (Q3): the command runs on C1, inside the release container."""
+
+    job = _job(workflow)
+    assert job["runs-on"] == ["self-hosted", "l9-memory"]
+    steps = job["steps"]
     run_step = next(
-        step for step in steps if step.get("name") == "Run canonical memory maintenance"
+        step
+        for step in steps
+        if step.get("name") == "Run canonical memory maintenance in the release container"
     )
-    assert "l9-memory maintain" in run_step["run"]
+    body = run_step["run"]
+    assert "docker exec" in body
+    assert "--all-granted" in body
+    assert "l9-memory" in body
+    # The project is deployment configuration, not a name baked into the command.
+    assert "l9-graphiti-memory-app-1" not in body
+    assert run_step["env"]["PROJECT"].startswith("${{ inputs.project")
 
 
-def test_workflow_targets_the_shared_backend(workflow) -> None:
-    """SP-16: canonical state is the shared store, reached over the network."""
+def test_workflow_holds_no_database_credential(workflow) -> None:
+    """The store publishes no port; only the C1 release container reaches it."""
 
-    steps = _job(workflow)["steps"]
-    run_step = next(
-        step for step in steps if step.get("name") == "Run canonical memory maintenance"
-    )
-    env = run_step["env"]
-    assert env["L9_MEMORY_STORE_BACKEND"] == "postgres"
-    assert "L9_MEMORY_POSTGRES_DSN" in env
-    assert "secrets.L9_MEMORY_POSTGRES_DSN" in env["L9_MEMORY_POSTGRES_DSN"]
+    text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "L9_MEMORY_POSTGRES_DSN" not in text
+    assert "secrets.L9_MEMORY_POSTGRES_DSN" not in text
 
 
 def test_workflow_grants_only_maintain_authority(workflow) -> None:
@@ -177,10 +184,12 @@ def test_workflow_grants_only_maintain_authority(workflow) -> None:
 
     steps = _job(workflow)["steps"]
     run_step = next(
-        step for step in steps if step.get("name") == "Run canonical memory maintenance"
+        step
+        for step in steps
+        if step.get("name") == "Run canonical memory maintenance in the release container"
     )
     env = run_step["env"]
-    assert "L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES" in env
+    assert "L9_MEMORY_MAINTENANCE_GRANTS" in env["GRANTS"]
     for forbidden in (
         "L9_MEMORY_LOCAL_WRITE_NAMESPACES",
         "L9_MEMORY_LOCAL_PROMOTE_NAMESPACES",
@@ -209,10 +218,10 @@ def test_workflow_never_owns_or_synchronizes_a_database_file(workflow) -> None:
         assert marker not in text, f"workflow must not reference {marker!r}"
 
     steps = _job(workflow)["steps"]
-    # The only artifact leaving the runner is the maintenance receipt.
+    # The receipt is uploaded by the C1 run that owns the execution.
     uploads = [step for step in steps if "upload-artifact" in str(step.get("uses", ""))]
     assert len(uploads) == 1
-    assert uploads[0]["with"]["path"] == "maintenance-*.json"
+    assert uploads[0]["with"]["retention-days"] == 90
 
 
 def test_workflow_is_least_privilege_and_serialized(workflow) -> None:
@@ -225,7 +234,9 @@ def test_workflow_is_least_privilege_and_serialized(workflow) -> None:
 def test_workflow_carries_a_run_identity(workflow) -> None:
     steps = _job(workflow)["steps"]
     run_step = next(
-        step for step in steps if step.get("name") == "Run canonical memory maintenance"
+        step
+        for step in steps
+        if step.get("name") == "Run canonical memory maintenance in the release container"
     )
     # Bound as an environment variable, not expanded into the script.
     assert run_step["env"]["RUN_ID"] == "${{ github.run_id }}"
@@ -252,14 +263,14 @@ def test_dispatch_inputs_reach_the_script_only_through_env(workflow) -> None:
     run_step = next(
         step
         for step in _job(workflow)["steps"]
-        if step.get("name") == "Run canonical memory maintenance"
+        if step.get("name") == "Run canonical memory maintenance in the release container"
     )
     env = run_step["env"]
 
     assert env["INPUT_NAMESPACE"] == "${{ inputs.namespace }}"
     assert env["INPUT_APPLY"] == "${{ inputs.apply }}"
     # Referenced as shell variables, so their contents are never parsed as code.
-    assert "${INPUT_NAMESPACE:-}" in run_step["run"]
+    assert "${INPUT_NAMESPACE:-" in run_step["run"]
     assert "${INPUT_APPLY}" in run_step["run"]
 
 
@@ -268,24 +279,23 @@ def test_unattended_run_is_a_dry_run_and_apply_requires_a_backup(workflow) -> No
 
     steps = _job(workflow)["steps"]
     run_step = next(
-        step for step in steps if step.get("name") == "Run canonical memory maintenance"
+        step
+        for step in steps
+        if step.get("name") == "Run canonical memory maintenance in the release container"
     )
     body = run_step["run"]
     env = run_step["env"]
-    assert "--all-granted" in body
     assert "--group-id" not in body
     assert "for ns in" not in body
     assert "refusing to apply without a verified backup id" in body
     assert body.index("refusing to apply without a verified backup id") < body.index(
-        "APPLY='--apply'"
+        "APPLY=true"
     )
-    assert env["L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES"] == "${{ vars.L9_MEMORY_MAINTENANCE_GRANTS }}"
-    assert env["L9_MEMORY_LOCAL_READ_NAMESPACES"] == "${{ vars.L9_MEMORY_MAINTENANCE_GRANTS }}"
-    assert env["L9_MEMORY_MAINTENANCE_NAMESPACES"] == "${{ vars.L9_MEMORY_MAINTENANCE_NAMESPACES }}"
-    assert env["L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES"] != env["L9_MEMORY_MAINTENANCE_NAMESPACES"]
+    assert "L9_MEMORY_MAINTENANCE_GRANTS" in env["GRANTS"]
+    assert "L9_MEMORY_MAINTENANCE_NAMESPACES" in env["NAMESPACE"]
+    assert env["GRANTS"] != env["NAMESPACE"]
     assert workflow[True]["workflow_dispatch"]["inputs"]["apply"]["default"] is False
     assert workflow[True]["workflow_dispatch"]["inputs"]["namespace"]["required"] is False
-
     runbook = (ROOT / "RUNBOOK.md").read_text(encoding="utf-8")
     assert "L9_MEMORY_MAINTENANCE_GRANTS" in runbook
     assert "narrowing override" in runbook

@@ -1,0 +1,13 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: .github/actionlint.yaml
+#   layer: ci
+#   owner: memory-control-plane
+#   status: active
+#   version: 1.0.0
+#   updated: 2026-12-02
+
+self-hosted-runner:
+  labels:
+    - l9-memory
