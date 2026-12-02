@@ -400,3 +400,13 @@ Not in 3.3.0: the released workflow ran the maintain job on `ubuntu-latest`, whi
 ### v3.4.0 scope amendment (GRAPH-ON)
 
 The 2026-12-02 operator release specification amendment makes Graphiti projection and Neo4j graph intelligence a mandatory v3.4.0 release gate: a graph-enabled production carrier, exactly one active Graphiti projection, a continuously supervised outbox worker, a bounded Neo4j reader over a fresh Cursor-owned Neo4j 5.26.31 + GDS 2.13.13 substrate, and a native graph capability census with disposition and proof. M-F governed export is retained, D-MAINT remains the operational dependency, M-H3 is revised to a native-first residual, and the legacy graph is excluded. The amendment is incorporated in `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md` (sections 3–6, 8, 10) and the 3.3.0 handoff.
+
+### v3.4.0 build progress (2026-12-02)
+
+The GRAPH-ON carrier is merged: the image installs the `graph-intelligence` extra and bakes `facts-v9.yaml` at `/etc/l9-memory/projections/`; the guard admits exactly two profiles (legacy graph-off, or manifest with a readable manifest, `NEO4J_URI` and `GRAPHITI_MCP_URL`); `.dockerignore` allow-lists the manifest. In manifest mode the carrier supervises the continuous worker (`l9-memory-worker --interval`, default 5 s) beside the server and stops the container if either exits; graph-off keeps the plain server exec. `/readyz` publishes `projection_runtime` and, when the reader exists, the `graph` block (G34-B/G34-08).
+
+M-F governed export (G34-E, lane L14) ships in the same release: digest-bound as-of bundles over all record states, deletion winning over as-of, consent-bound and quarantined records excluded with counts, a ceiling that refuses rather than truncates, and `CheckpointIntegrity` sealing with optional HMAC (`L9_MEMORY_EXPORT_SIGNING_KEY`). It is reachable as `l9-memory export` and as the `memory.export` MCP tool (25 canonical tools), both converging on `MemoryService.export_bundle`.
+
+G34-C (`docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md`) pins graphiti-core 0.30.2 and MCP server v0.30.2 and classifies all 13 MCP tools with dispositions. G34-E M-H3 (`M_H3_NATIVE_FIRST_ASSESSMENT.md`) closes the native-first review with evidence: no native feature meets the governed proposal requirement; the canonical residual is deferred with an explicit CTO disposition and is not a release gate.
+
+The deployment profile is not yet flipped: its exact delta is recorded in `PROFILE_DELTA_3.4.0_GRAPH_ON.md` and waits on the CTO-forwarded Cursor Neo4j/GDS substrate handoff. The same handoff unblocks G34-02/G34-04/G34-D live qualification, the release receipt, and the single C1 deploy.
