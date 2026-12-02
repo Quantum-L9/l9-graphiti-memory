@@ -44,6 +44,7 @@ GRAPH_ON = {
     "L9_MEMORY_PROJECTION_MANIFEST": str(MANIFEST),
     "L9_MEMORY_GRAPH_BACKEND": "neo4j",
     "L9_MEMORY_GRAPH_NEO4J_URI": "neo4j://neo4j:7687",
+    "L9_MEMORY_GRAPHITI_MCP_URL": "http://graphiti-mcp:8000/mcp",
 }
 
 
@@ -181,6 +182,14 @@ def test_manifest_runtime_requires_readable_manifest(tmp_path: Path) -> None:
     )
     assert result.returncode == 64
     assert "readable file" in result.stderr
+
+
+def test_manifest_runtime_requires_graphiti_mcp_url(tmp_path: Path) -> None:
+    env = dict(GRAPH_ON)
+    del env["L9_MEMORY_GRAPHITI_MCP_URL"]
+    result = _run_carrier(tmp_path, **env)
+    assert result.returncode == 64
+    assert "GRAPHITI_MCP_URL" in result.stderr
 
 
 def test_manifest_runtime_requires_neo4j_uri(tmp_path: Path) -> None:
