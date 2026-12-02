@@ -114,6 +114,11 @@ class HttpMcpTransport:
         self.rate = rate_limiter or RateLimiter()
         self._session_id: str | None = None
         self._session_lock = threading.Lock()
+        # Identity the server reported in its ``initialize`` result, when it
+        # reported one: ``{"name": ..., "version": ...}``. Captured for
+        # qualification evidence (G34-D proves the actual pinned server, not
+        # the client's expectation); never used to select behaviour.
+        self.server_info: dict[str, str] | None = None
 
     def _headers(self) -> dict[str, str]:
         # The MCP Streamable-HTTP transport requires the client to accept
@@ -182,6 +187,31 @@ class HttpMcpTransport:
             # header names ("content-type", "mcp-session-id").
             return response.headers, response.read()
 
+    def _capture_server_info(self, content_type: str, raw: bytes) -> None:
+        """Record the ``serverInfo`` object from an ``initialize`` response.
+
+        Best effort by design: a server that answers ``initialize`` with an
+        empty or non-JSON body has still opened the session, so this must not
+        fail the handshake. Only string ``name``/``version`` fields are kept,
+        so a server cannot inject arbitrary structure into qualification
+        evidence.
+        """
+        try:
+            decoded = self._parse_body(content_type, raw)
+        except (ProjectionError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            return
+        result = decoded.get("result")
+        if not isinstance(result, dict):
+            return
+        info = result.get("serverInfo")
+        if not isinstance(info, dict):
+            return
+        captured = {
+            key: value for key in ("name", "version") if isinstance((value := info.get(key)), str)
+        }
+        if captured:
+            self.server_info = captured
+
     def _ensure_session(self, *, timeout: int | None = None) -> None:
         """Establish an MCP session if one is not already active.
 
@@ -204,7 +234,7 @@ class HttpMcpTransport:
                 },
             }
             try:
-                headers, _ = self._post(init_payload, timeout=timeout)
+                headers, raw = self._post(init_payload, timeout=timeout)
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", errors="replace")[:1_000]
                 raise ProjectionError(
@@ -224,6 +254,7 @@ class HttpMcpTransport:
                     "Graphiti MCP initialize response carried no Mcp-Session-Id header"
                 )
             self._session_id = session_id
+            self._capture_server_info(headers.get("Content-Type", ""), raw)
             # Complete the handshake; the server expects this notification
             # before treating the session as fully initialized.
             try:

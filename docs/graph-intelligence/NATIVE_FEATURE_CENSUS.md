@@ -36,8 +36,9 @@ Each feature is classified along six independent axes:
 - **implemented** — L9's adapter calls it (or implements the equivalent path);
 - **configured** — the graph-on profile binds what the feature needs;
 - **qualified** — proven by the qualification suite (in-process harness
-  today; the live HTTP-server pass is G34-D and runs after the CTO forwards
-  the Cursor substrate handoff);
+  today; the executable live HTTP-server suite is
+  `tests/qualification/test_graphiti_mcp_http_live.py` and runs as G34-D
+  after the CTO forwards the Cursor substrate handoff);
 - **exposed** — reachable by an agent through a governed L9 surface.
 
 ## The pinned MCP server tool inventory and dispositions
@@ -70,8 +71,9 @@ ceiling (`docs/graph-intelligence/USAGE.md`).
 ## Core-level capabilities proven through `add_episode`
 
 The pinned core's episode pipeline is the projection writer's whole
-behaviour, and it is what the qualification suite proves (in-process today,
-live HTTP in G34-D):
+behaviour, and it is what the qualification suite proves (in-process today;
+the same properties over the actual HTTP server are asserted by the G34-D
+suite once the substrate arrives):
 
 - **Entity and fact extraction** — LLM extraction of nodes/edges per episode.
 - **Resolution/deduplication** — node and edge resolution across episodes.
@@ -96,8 +98,10 @@ live HTTP in G34-D):
 
 The in-process harness (`tests/qualification/graphiti_harness.py`) drives the
 real `graphiti_core` 0.30.2 against a real Neo4j 5.26 + GDS 2.13. The pinned
-HTTP server itself is exercised by G34-D once the fresh Neo4j/GDS substrate
-handoff arrives through the CTO: same database identity, effective DeepSeek
-deep/small roles and `text-embedding-3-large` 3072-dimension embeddings, tool
-semantics, restart and provider-failure behaviour. Until that pass runs, the
+HTTP server itself is exercised by the executable G34-D suite
+(`tests/qualification/test_graphiti_mcp_http_live.py`) once the fresh
+Neo4j/GDS substrate handoff arrives through the CTO: same database identity,
+effective DeepSeek deep/small roles and `text-embedding-3-large`
+3072-dimension embeddings, tool semantics, restart and provider-failure
+behaviour. Until that pass runs, the
 `qualified` column above says "in-process", never "live".

@@ -22,7 +22,7 @@ Decision: ADR-091. Suite: `tests/qualification/test_graphiti_live_qualification.
 | Neo4j GDS | 2.13.13 | real |
 | `neo4j` Python driver | 6.3.1 | real |
 | LLM | configured; default DeepSeek `deepseek-v4-pro` (`MODEL_NAME`), small `deepseek-flash` (`SMALL_MODEL_NAME`) | real |
-| Embedder | `text-embedding-3-large`, 3072 dims, read from `config/projections/facts-v8.yaml`; endpoint configured (default OpenAI) | real |
+| Embedder | `text-embedding-3-large`, 3072 dims, read from the active projection manifest (`config/projections/facts-v9.yaml` since 3.4.0); endpoint configured (default OpenAI) | real |
 | Cross-encoder | `OpenAIRerankerClient`; endpoint and model configured (default OpenAI `gpt-5.6-luna`) | real |
 | MCP transport | `GraphitiCoreTransport` (test only) | substituted: calls `graphiti_core` in process using the official tool names, replies and swallowed-failure semantics |
 
@@ -153,14 +153,52 @@ locally; CI fails on that skip. `test_model_port_config.py` needs no network
 and no Neo4j: it builds the clients from two unrelated provider
 configurations with the same code.
 
+## G34-D live HTTP server qualification
+
+`tests/qualification/test_graphiti_mcp_http_live.py` closes the gap between
+the in-process suite above and the deployed seam. It runs `HttpMcpTransport`
+against the actual pinned Graphiti MCP server over Streamable HTTP and proves:
+the `serverInfo` identity captured during `initialize` (with
+`L9_QUAL_GRAPHITI_MCP_VERSION` set to the pinned version, the identity is
+exact); the required tool surface; a canonical write delivered through the
+outbox and **confirmed** in `get_episodes` (a queued acknowledgement alone is
+not ingestion); tenant-group isolation, including a negative fact search for
+another tenant; bounded fact search in the owning group; tool errors surfacing
+as errors; and, when `L9_QUAL_NEO4J_*` is set, that every vector index in the
+actual schema is 3072-dimensional with cosine similarity, matching the
+manifest's `text-embedding-3-large` contract.
+
+Run it on C1 against the Manus-provisioned server and the fresh substrate:
+
+```bash
+L9_QUAL_GRAPHITI_MCP_URL=http://l9-graphiti-mcp:8000 \
+L9_QUAL_GRAPHITI_MCP_TOKEN=... \
+L9_QUAL_GRAPHITI_MCP_VERSION=0.30.2 \
+L9_QUAL_NEO4J_URI=neo4j://... L9_QUAL_NEO4J_USER=... L9_QUAL_NEO4J_PASSWORD=... \
+PYTHONPATH=src pytest tests/qualification/test_graphiti_mcp_http_live.py -q
+```
+
+Process restart and hard provider failure need control of the server process
+and its egress, so they are executed as a C1 procedure rather than inside the
+test: stop the server, confirm the client reports it unavailable and the
+circuit opens (no silent success); restart it, confirm a new session is
+established, the previously confirmed episode is still listed, and a new
+write is delivered; then break the provider path and confirm the episode is
+not falsely confirmed. Record the run's receipt with the release evidence.
+The substrate is synthetic and fresh: the suite writes only unique
+namespace-scoped records and retires each one, so it never touches legacy
+graph data.
+
 ## What this does not qualify
 
 - **Extraction quality at scale.** The fixture corpus is a few short
   episodes; entity resolution and deduplication over a production corpus are
   not measured.
-- **The official MCP server process.** Its tool bodies were read, and the
-  harness reproduces their replies; the HTTP server was not run.
-  `test_graphiti_http_projection_loop.py` covers the wire dialect.
+- **The official MCP server process in this environment.** Its tool bodies
+  were read and the in-process harness reproduces their replies; the actual
+  HTTP server is exercised by the G34-D suite above once the substrate
+  handoff arrives. `test_graphiti_http_projection_loop.py` covers the wire
+  dialect.
 - **Enterprise RBAC.** The least-privilege reader grants in `NEO4J_BINDING.md`
   need Enterprise edition; the local server is Community.
 - **Scale.** Fixture graphs are small. `gds_max_nodes`, the traversal budgets
