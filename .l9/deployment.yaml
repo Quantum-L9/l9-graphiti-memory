@@ -203,6 +203,47 @@ backup:
       docker exec "$c" psql -U postgres -d postgres -tAc
       "select count(*) from information_schema.tables where table_name = 'memory_records'" | grep -qx '[1-9][0-9]*'
   timeout_seconds: 1800
+maintenance:
+  # Nightly canonical-memory maintenance on C1 (D-MAINT, decision D15), run by
+  # l9-deploy's Scheduled Maintenance workflow as an argument vector over SSH
+  # after str.format_map with project and environment (no other braces here).
+  #
+  # It runs inside the release container, which already holds the DSN in its
+  # own environment (rendered from Infisical at deploy time): no credential is
+  # written, passed or printed by this command. The principal is the
+  # nightly-maintenance principal with READ and MAINTAIN only; every other local
+  # grant is forced empty, whatever the rendered runtime.env holds. The
+  # namespaces are operator data, L9_MEMORY_MAINTENANCE_NAMESPACES in the
+  # Infisical environment (comma-separated, concrete names); an unset or empty
+  # value fails the run rather than maintaining nothing.
+  #
+  # Dry run first (decision D26): this release plans and reports but applies
+  # nothing (no --apply). A later release adds --apply only after the first
+  # nights' receipts are reviewed and l9-deploy's backup.yml has run.
+  command:
+    - docker
+    - exec
+    - -e
+    - L9_MEMORY_LOCAL_PRINCIPAL_ID=nightly-maintenance
+    - -e
+    - L9_MEMORY_LOCAL_WRITE_NAMESPACES=
+    - -e
+    - L9_MEMORY_LOCAL_PROMOTE_NAMESPACES=
+    - -e
+    - L9_MEMORY_LOCAL_IS_ADMIN=false
+    - -e
+    - L9_MEMORY_LOCAL_IS_GLOBAL_ADMIN=false
+    - l9-graphiti-memory-app-1
+    - sh
+    - -c
+    - >-
+      set -eu;
+      test -n "$L9_MEMORY_MAINTENANCE_NAMESPACES";
+      export L9_MEMORY_LOCAL_READ_NAMESPACES="$L9_MEMORY_MAINTENANCE_NAMESPACES";
+      export L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES="$L9_MEMORY_MAINTENANCE_NAMESPACES";
+      exec l9-memory maintain --all-granted
+      --reason "scheduled maintenance {project}/{environment}"
+  timeout_seconds: 1800
 secrets:
   authority: infisical
   runtime_mode: deploy_render

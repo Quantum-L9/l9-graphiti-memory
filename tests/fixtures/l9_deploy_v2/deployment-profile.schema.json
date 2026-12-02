@@ -112,6 +112,29 @@
       ],
       "type": "object"
     },
+    "maintenance": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "timeout_seconds": {
+          "maximum": 7200,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command",
+        "timeout_seconds"
+      ],
+      "type": "object"
+    },
     "migrations": {
       "additionalProperties": false,
       "allOf": [
