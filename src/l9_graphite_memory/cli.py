@@ -43,6 +43,7 @@ from l9_graphite_memory.contracts import (
     EvidenceKind,
     EvidenceRef,
     HydrationRequest,
+    HydrationResult,
     MaintenanceOperation,
     MaintenanceRequest,
     MemoryAssertion,
@@ -130,6 +131,28 @@ def _read_selector_kwargs(args: argparse.Namespace) -> dict[str, Any]:
     if args.idempotency_key is not None:
         selectors["idempotency_key"] = args.idempotency_key
     return selectors
+
+
+def _hydrate_extension_kwargs(args: argparse.Namespace) -> dict[str, Any]:
+    """M-G hydrate options given on the command line; absent ones stay unset."""
+
+    extension: dict[str, Any] = {}
+    if args.section:
+        extension["sections"] = tuple(args.section)
+    if args.deadline_ms is not None:
+        extension["deadline_ms"] = args.deadline_ms
+    return extension
+
+
+def _hydrate_exit_code(result: HydrationResult) -> int:
+    """0 served, 1 failed, 2 deferred: a deadline expired and the result names
+    what was not served (M-G). Without ``--deadline-ms`` a result is never deferred."""
+
+    if result.status is OperationStatus.FAILED:
+        return 1
+    if result.status is OperationStatus.DEFERRED:
+        return 2
+    return 0
 
 
 def _add_read_selector_arguments(parser: argparse.ArgumentParser) -> None:
@@ -383,10 +406,11 @@ def cmd_hydrate(args: argparse.Namespace) -> int:
                 max_records=args.max_records,
                 tags=tuple(args.tag),
                 **_read_selector_kwargs(args),
+                **_hydrate_extension_kwargs(args),
             ),
         )
         _print(result)
-        return 0 if result.status.value != "failed" else 1
+        return _hydrate_exit_code(result)
     finally:
         runtime.close()
 
@@ -1324,10 +1348,11 @@ def _remote_hydrate(args: argparse.Namespace, client: RemoteMemoryClient) -> int
             max_records=args.max_records,
             tags=tuple(args.tag),
             **_read_selector_kwargs(args),
+            **_hydrate_extension_kwargs(args),
         )
     )
     _print(result)
-    return 0 if result.status.value != "failed" else 1
+    return _hydrate_exit_code(result)
 
 
 def _remote_get(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
@@ -1593,6 +1618,19 @@ def build_parser() -> argparse.ArgumentParser:
     hydrate.add_argument("--max-records", type=int, default=40)
     hydrate.add_argument("--tag", action="append", default=[])
     _add_read_selector_arguments(hydrate)
+    hydrate.add_argument(
+        "--section",
+        type=_memory_class,
+        action="append",
+        default=[],
+        help="Memory class to return as a section (repeatable); only these are searched",
+    )
+    hydrate.add_argument(
+        "--deadline-ms",
+        type=int,
+        default=None,
+        help="Cooperative deadline; on expiry the result is deferred with what was served",
+    )
 
     get_record = sub.add_parser("get")
     get_record.add_argument("record_id")

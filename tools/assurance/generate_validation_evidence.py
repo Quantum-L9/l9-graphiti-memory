@@ -217,8 +217,12 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # envelope-bound hook principal).
         # Re-pinned 149 -> 150 for MEM-STATE-01 M-C2 (2026-12-01):
         # contracts/listing.py (the memory.list contract and keyset cursor).
-        "150 production files pass",
-        r"PASS: 150 production Python files",
+        # Re-pinned 150 -> 151 when MEM-STATE-01 M-G (2026-12-01, D35)
+        # merged on top: retrieval/deadline.py (the cooperative hydrate
+        # deadline and the per-query store bounds). Both lanes' files are on
+        # the production surface.
+        "151 production files pass",
+        r"PASS: 151 production Python files",
     ),
     CheckSpec(
         "V-012",

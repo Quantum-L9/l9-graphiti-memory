@@ -159,3 +159,9 @@ uses the governed lifecycle transition introduced by the ADR-074 amendment of
 2026-09-04.
 
 No later ADR supersedes this decision as of 2026-09-04.
+
+## Amendment 2026-12-01: every redacted credential blocks, and stored digests carry no secret (D44, D49)
+
+- `QuarantineReviewPolicy.blocker_pii_types` (`quarantine-review/v2`) names every credential type admission redacts: `openai_key`, `bearer`, `credentialed_url`, `github_token`, `github_pat`, `aws_access_key`, `slack_token` and `jwt`. A quarantined record carrying any of them escalates to a person, whatever the reviewer concluded.
+- Admission (`memory-admission/v4`) redacts the userinfo of a URL that carries a user and password, up to the last `@` before the host, as `credentialed_url`. Scheme and host stay readable.
+- `original_digest` is taken over the redacted content, never over the raw input. An unsalted SHA-256 of pre-redaction text that holds a password would let anyone holding the digest guess a weak password offline. No consumer needs a digest of the raw bytes: duplicate detection and the same-digest hint use `normalized_digest`, and receipts and records only carry the value. Records written before this change keep the digest they were written with; nothing re-hashes them.

@@ -633,3 +633,125 @@ def test_a_v2_request_answered_under_v1_is_refused() -> None:
     with pytest.raises(RemoteMemoryError) as caught:
         client.search(MemorySearchRequest(query="x", namespaces=("repo-a",), author="agent-a"))
     assert caught.value.kind is RemoteFailureKind.CONTRACT_MISMATCH
+
+
+# ---------------------------------------------------------------------------
+# M-G hydrate extension
+# ---------------------------------------------------------------------------
+
+
+def _m_g_hydrate_result(status: str = "complete") -> dict[str, Any]:
+    """A server hydrate result carrying every M-G response field."""
+
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from l9_graphite_memory.contracts import (
+        ContextSection,
+        HydrationResult,
+        MemoryClass,
+        RecordAttribution,
+    )
+
+    served, dropped = uuid4(), uuid4()
+    return HydrationResult(
+        status=OperationStatus(status),
+        task="resume",
+        sections=(
+            ContextSection(
+                memory_class=MemoryClass.DECISION,
+                content="kept",
+                record_ids=(served,),
+                tokens_estimated=2,
+                highest_score=0.5,
+                dropped_record_ids=(dropped,),
+                attributions=(
+                    RecordAttribution(
+                        record_id=served,
+                        author="agent-a",
+                        recorded_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+                        effective_trust=0.8,
+                    ),
+                ),
+            ),
+        ),
+        token_budget=1_200,
+        tokens_used=2,
+        search_receipt_id=uuid4(),
+        result_digest="sha256:" + "0" * 64,
+        deadline_ms=250 if status == "deferred" else None,
+    ).model_dump(mode="json")
+
+
+def test_hydrate_sends_sections_and_deadline_only_when_set() -> None:
+    from l9_graphite_memory.contracts import HydrationRequest, MemoryClass
+
+    client = ScriptedClient(iter([*handshake(), result(_m_g_hydrate_result())]))
+    client.hydrate(HydrationRequest(task="resume", namespaces=("repo-a",)))
+    plain = _sent_arguments(client, "memory.hydrate")
+    assert not {"sections", "deadline_ms"} & set(plain)
+
+    client = ScriptedClient(iter([*handshake(), result(_m_g_hydrate_result("deferred"))]))
+    received = client.hydrate(
+        HydrationRequest(
+            task="resume",
+            namespaces=("repo-a",),
+            sections=(MemoryClass.DECISION,),
+            deadline_ms=250,
+        )
+    )
+    arguments = _sent_arguments(client, "memory.hydrate")
+    assert arguments["sections"] == ["decision"]
+    assert arguments["deadline_ms"] == 250
+    assert received.status is OperationStatus.DEFERRED
+    assert received.deadline_ms == 250
+    (section,) = received.sections
+    assert len(section.dropped_record_ids) == 1
+    assert section.attributions[0].author == "agent-a"
+
+
+def test_a_3_1_0_shaped_client_parses_the_m_g_hydrate_result() -> None:
+    """A pinned client whose models predate M-G still parses the new result.
+
+    The models below are the 3.1.0 ``HydrationResult`` / ``ContextSection``
+    shapes, strict as they shipped. M-0's response tolerance drops the fields
+    they do not know (dropped ids, attributions, deadline echo) instead of
+    refusing the receipt. A result without a deadline is never ``deferred``,
+    so the 3.1.0 status enum always parses.
+    """
+
+    from datetime import datetime
+    from uuid import UUID
+
+    from pydantic import BaseModel, ConfigDict
+
+    from l9_graphite_memory.contracts import MemoryClass
+
+    class ContextSection310(BaseModel):
+        model_config = ConfigDict(frozen=True, extra="forbid")
+
+        memory_class: MemoryClass
+        content: str
+        record_ids: tuple[UUID, ...]
+        tokens_estimated: int
+        highest_score: float
+
+    class HydrationResult310(BaseModel):
+        model_config = ConfigDict(frozen=True, extra="forbid")
+
+        receipt_id: UUID
+        status: str
+        task: str
+        sections: tuple[ContextSection310, ...] = ()
+        token_budget: int
+        tokens_used: int
+        search_receipt_id: UUID
+        result_digest: str
+        warnings: tuple[str, ...] = ()
+        created_at: datetime
+
+    payload = _m_g_hydrate_result()
+    parsed = RemoteMemoryClient._typed(HydrationResult310, payload)
+    assert parsed.status == "complete"
+    (section,) = parsed.sections
+    assert [str(item) for item in section.record_ids] == payload["sections"][0]["record_ids"]
