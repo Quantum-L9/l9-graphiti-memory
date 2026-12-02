@@ -252,3 +252,43 @@ supersede and identical-consent duplicates still merge.
 migration changes: the decision reads existing `MemoryRecord` fields and writes
 two new keys into a derived record's free-form `metadata`. No new wiring:
 maintenance still applies every transition through `MemoryService`.
+
+## Amendment 2026-12-01 — One nightly schedule; an override cannot widen grants
+
+**Status:** Records the operator direction from the 2026-12-01 maintenance
+audit. It supersedes using a sealed l9-deploy maintenance profile as a release
+prerequisite. It does not erase decisions D15 or D26, and it does not close
+l9-deploy #96.
+
+**Context.** A maintenance command on the deployment profile would have made
+l9-deploy's unmerged scheduled-maintenance workflow a second schedule, and it
+copied `L9_MEMORY_MAINTENANCE_NAMESPACES` into the principal's read and
+maintain grants, so the override was the grant. This repository still does not
+open an SSH session to C1.
+
+**Decision.**
+
+1. `.github/workflows/nightly-maintenance.yml` is the only maintenance
+   schedule. `.l9/deployment.yaml` declares no maintenance command, and this
+   repository does not vendor a newer deployment-profile schema to admit one.
+2. Concrete grants come from `L9_MEMORY_MAINTENANCE_GRANTS`, mapped to
+   `L9_MEMORY_LOCAL_READ_NAMESPACES` and
+   `L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES`. `l9-memory maintain --all-granted`
+   runs those grants. `L9_MEMORY_MAINTENANCE_NAMESPACES` may only narrow them.
+   A name outside the grants, or zero concrete grants, refuses the run before
+   any namespace is maintained. A failing receipt is still printed.
+3. An unattended firing is a dry run. `--apply` is a manual dispatch that
+   names a verified backup id. The database is not published to make the
+   runner reach it. The workflow's concurrency group stays one group that
+   does not cancel an in-progress run.
+
+**Validation.** `tests/unit/test_maintain_all_granted.py` covers no override,
+a subset, an attempted widening, and zero concrete grants.
+`tests/unit/test_nightly_maintenance_schedule.py` covers the single schedule,
+the separate grant and override, and backup-before-apply.
+`tests/deployment/carrier/test_deployment_profile.py` covers the absent
+profile command and the unchanged schema pin.
+
+**Rollback.** Restore the previous per-namespace workflow loop. Do not put a
+maintenance command back on the deployment profile unless one admitted
+upstream contract is the only schedule.

@@ -11,7 +11,7 @@ updated: 2026-12-01
 
 # Five-actor Memory proof kit (campaign DONE item 4)
 
-The operator runs this kit **after** v3.1.0 is deployed to C1. It is not run
+The operator runs this kit **after** v3.2.0 is deployed to C1 (C1 skips 3.1.0, which refuses hosted hook writes; decision D29: one deploy of the final release). It is not run
 before then: the release hold (D10) is in force. Building the kit ran nothing
 against production.
 
@@ -388,7 +388,7 @@ It prints PASS or FAIL for each of 22 checks: plan, healthz, 5 writes,
 
 | Evidence | Field | Expected |
 |---|---|---|
-| `healthz.json` | `package_version` | `3.1.0` (`--expected-version` overrides) |
+| `healthz.json` | `package_version` | `3.2.0` (`--expected-version` overrides) |
 | | `status` | `complete` |
 | write `result` (WriteReceipt) | `status` | `admitted` (not a dry run: no `dry_run` warning) |
 | | `namespace` | `l9-graphiti-memory` |

@@ -467,3 +467,20 @@ def test_the_release_tag_ref_moves_with_the_package_version(monkeypatch) -> None
 
     monkeypatch.setattr(profile_contract, "PACKAGE_VERSION", "3.1.1")
     assert "only the release tag v3.1.1 may deploy" in violations(_profile())
+
+
+def test_the_profile_does_not_declare_a_second_maintenance_schedule() -> None:
+    """Nightly maintenance stays on nightly-maintenance.yml, not a new deploy contract."""
+
+    import json
+
+    from tests.deployment.carrier import profile_contract
+
+    assert "maintenance" not in _profile()
+    schema = json.loads(
+        (profile_contract.SCHEMAS / "deployment-profile.schema.json").read_text(encoding="utf-8")
+    )
+    assert "maintenance" not in schema.get("properties", {})
+    assert profile_contract.SCHEMA_SOURCE == (
+        "Quantum-L9/l9-deploy@b1bdaac50e22ddda526bd99203f498b6b4afd437"
+    )

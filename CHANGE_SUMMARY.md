@@ -13,12 +13,13 @@ updated: 2026-12-01
 
 ## Release
 
-`3.1.0` is the release candidate on `main` (`pyproject.toml` says `3.1.0`). It is untagged, and its admission receipt `docs/receipts/l9-memory-release-3.1.0.md` is pending: writing and merging that receipt is the operator's decision (ADR-094). The 3.1.0 entry at the end of this file lists what the release carries.
+`3.2.0` is the release candidate on `main` (`pyproject.toml` says `3.2.0`). It is untagged, and its admission receipt is pending: writing and merging that receipt is the operator's decision (ADR-094). The 3.2.0 entry at the end of this file lists what the release carries and its deploy precondition.
 
-`3.0.0` and `3.0.1` are published, each admitted by a receipt under `docs/receipts/`:
+`3.0.0`, `3.0.1` and `3.1.0` are published, each admitted by a receipt under `docs/receipts/`:
 
 - `v3.0.0` (annotated, on `d8b3387`) is a GitHub Release with wheel and sdist, and the container release the hosted C1 service runs. Its public `https://memory.quantumaipartners.com/healthz` reported `package_version` `3.0.0` on 2026-12-01. PyPI has no 3.0.0.
 - `v3.0.1` (annotated, on `96ed99e`) is the PyPI package. It is not deployed.
+- `v3.1.0` (annotated, on `e9ce2ef`) is a GitHub Release (2026-12-01T21:32Z) and the PyPI package, admitted by `docs/receipts/l9-memory-release-3.1.0.md`. It is not deployed: C1 skips it, because it refuses Cursor-Governance's hosted hook writes (fixed in 3.2.0, #226).
 
 Entries below run oldest first.
 
@@ -305,7 +306,59 @@ Decision D13 adds M-0 to the release set. M-0 is pending as #208, which has not 
 - #204 (G4, reader attribution) moves to 3.2.0, inside the MEM-STATE-01 L2 sequence (spec approved by decision D16).
 - XL-06, the group-policy follow-on from Layer 3, and the Layer 2 follow-up audit (retrieval recall benchmark, Neo4j template confinement, concurrent maintenance runs, outbox lease fencing, and live Neo4j and Graphiti witnesses) are out of scope.
 
-## 3.2.0 — unreleased
+## 3.2.0 — MEM-STATE-01 day 1, hosted hook tags, and the configured model stack
 
-- **Graph-qualification model stack as a configured port (#192).** Every model role is repository-variable configuration, so no provider is named in code. The default is DeepSeek: `deepseek-v4-pro` for the deep role and `deepseek-flash` for the small role. ADR-093 is amended (2026-11-30).
-- **Accepted reasoning effort and refreshed corpus projection (#191).** The qualification harness sends an OpenAI small model only a reasoning effort it accepts. The repository corpus projection is refreshed at `Quantum-L9/.github@d0d2927`.
+Candidate on `main`. It is untagged and has no admission receipt yet. This entry is release preparation, not a release admission. It merges last, after the final release content, and the admission receipt is bound to that tree (decision D48 named this pull request as the last preparation step). The deployment profile admits only `refs/tags/v3.2.0`.
+
+**Deploy precondition (decision D31).** Every Python consumer must pin `>=3.1.0` before 3.2.0 is deployed. Cursor-Governance's pin bump (CG-PIN) is the minimum. 3.1.0 carries M-0 (#208): the client tolerates response fields it does not know, and the server refuses tool arguments a tool does not declare. A client older than 3.1.0 fails `CONTRACT_MISMATCH` on any 3.2.0 response that adds a field.
+
+**C1 must deploy 3.2.0 or later.** From 3.1.0, the hook envelope refused every caller tag starting `hook-surface:` before decision D25 judged it. Cursor-Governance's hosted carrier sends `memory.ingest` as the hook principal with its own envelope stamp, so 3.1.0 refuses every hosted hook write. #226 fixes this, so C1 skips 3.1.0. C1 serves 3.0.0 today and gets one deploy of the final release (decision D29).
+
+Versions are unchanged: `MEMORY_SCHEMA_VERSION` stays `2.2.0`, and the control plane stays `memory-control-plane/v1`. No 3.2.0 PR changes either, #215 and #218 included. There is no DDL beyond indexes, and `_SCHEMA_VERSION` is not bumped (EXECUTABLE_SPEC §3).
+
+### MEM-STATE-01 (`docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md`)
+
+- **Postgres search predicate from fixed fragments (#211, X5).** Search builds its statement from an ordered table of literal SQL fragments, one per selector, instead of one literal per selector combination. Behaviour is identical, as the store conformance suite shows. This is the prerequisite for M-C1.
+- **Read selectors `author`, `recorded_after`, `idempotency_key` (#215, M-C1).** Search and hydrate select by writing agent, by transaction time after a point, or by operation key.
+- **Trust capped per door and surface stamped server-side (#210, M-D, decision D14, ADR-044 amendment).** `provenance.source_trust` is capped per door, and a caller may lower it but never raise it. The OAuth surface is stamped as a server-reserved tag. A non-hook caller can no longer forge a `hook-surface:` tag.
+- **Server-side credential redaction and class half-lives (#214, M-D).** Admission redacts GitHub, AWS, Slack and JWT credential shapes as well as OpenAI keys and Bearer values (`ADMISSION_POLICY_VERSION` `memory-admission/v3`). Decisions and constraints decay on their own class half-lives (`RETENTION_POLICY_VERSION` `memory-retention/v3`, ADR-040 amendment).
+- **Governed candidates stored as their real class (#213, M-H1).** A governed-candidate type maps to its `MemoryClass` instead of always `semantic`, and an unknown type is refused with a typed error. The capability manifest lists `session_continuation` and declares its other producer (D20). The hook envelope checks the resolved class (D21).
+- **Same-digest hint on the write receipt (#222, M-H2).** A write whose content already exists in the namespace under another operation gets an advisory `WriteReceipt.warnings` entry. Admission is unchanged (ADR-071).
+- **Reader attribution (#204, G4).** Every get, search and hydrate writes one `l9.memory.access` log line. It names the reader's server-derived `agent_id` and surface, the records served and the receipt id, with no token, subject, client id or credential.
+- **Identity authority from an operator-pinned receipt (#212, G2, ADR-083 amendment).** The identity authority revision comes from `L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON`, the consumer's `l9.projection-receipt/v1`, instead of a package constant. Re-projecting identity no longer needs a memory release.
+- **Nightly maintenance (#218, MAINT-SCHED1, D51).** The only schedule is `.github/workflows/nightly-maintenance.yml`. `maintain --all-granted` uses `L9_MEMORY_MAINTENANCE_GRANTS`. `L9_MEMORY_MAINTENANCE_NAMESPACES` is an optional narrowing override and cannot widen those grants. An unattended run is a dry run; apply names a verified backup id. The deployment profile does not add a second schedule. D15 and D26 remain history.
+
+### Hosted hook writes and clients
+
+- **Hook-surface tags judged by D25 (#226).** A hook principal's own `hook-surface:` tag is judged by decision D25 instead of being refused first by the envelope (see "C1 must deploy 3.2.0 or later" above).
+- **OAuth access-token providers for the headless client (#205, G3).** `RemoteMemoryClient.from_environment` and `l9-memory --remote-url` can use a user-delegated OAuth access token, for Manus shell steps and for Codex or Gemini when their MCP client cannot do OAuth.
+
+### Graph qualification
+
+- **Model stack as a configured port, DeepSeek by default (#192, ADR-093 amendments 2026-11-30 and 2026-12-01).** Models, protocol and effort are repository variables. Defaults are DeepSeek `deepseek-v4-pro` (deep) and `deepseek-flash` (small), the embedder is OpenAI `text-embedding-3-large`/3072, and the reranker is OpenAI `gpt-5.6-luna`. Each role's Actions secret is named statically, and its endpoint must be `https` on that role's allow-listed host, or the run fails before any credential is used (auditor F1, test `tests/qualification/test_graph_qualification_workflow.py`, #229). Live qualification on DeepSeek was green (run 46736834506, 35 passed, none skipped). Moving the reranker and embedder defaults is deferred (GRAPH-ON (b), "Not in 3.2.0").
+- **Accepted reasoning effort and refreshed corpus projection (#191).** The harness sends an OpenAI small model only a reasoning effort it accepts. The repository corpus projection is refreshed at `Quantum-L9/.github@d0d2927`, then by the scheduled projection (#228).
+
+### Release, CI and tests
+
+- **Automated release from a merged admission receipt (#221).** `.github/workflows/release.yml` runs from a merged receipt to the tag, the GitHub Release and verification. `publish.yml` stays the only PyPI publisher, behind the `release` environment approval. There is no deploy step (D29).
+- **Merge-queue readiness (#225).** `ci.yml` runs its PR lane on `merge_group`. No queue, ruleset or branch protection is changed.
+- **Corpus projection PR opened with the `GH_TOKEN` org secret (#220).** The scheduled refresh no longer fails at "Open projection pull request".
+- **Test fixtures carry no secret shapes (#217, ADR-021 amendment 2026-12-01; #227, DOC-2B).** Test sources build credentialed URLs and token shapes at runtime. `tests/unit/test_fixture_secret_shapes.py` enforces this with no allowlist.
+- **Five-actor proof kit (#209).** `docs/campaigns/Memory_Last_Mile_2026-12-01/PROOF_KIT.md` and `tools/assurance/memory_five_actor_proof.py` prove that claude-code, cursor, manus, codex and gemini each write with their own `source_agent_id` and that another actor reads each record.
+
+### Merged
+
+#211 (`197c7ae`), #212 (`365fe06`), #204 (`e3b4b25`), #209 (`ab06ffc`), #213 (`761d78e`), #205 (`e7ce83a`), #214 (`553f87e`), #210 (`3ef44c2`), #221 (`f013382`), #217 (`5bb87a3`), #191 (`f51d6ef`), #222 (`b9e48a5`), #225 (`76cdcf3`), #220 (`818cf49`), #228 (`583fec0`), #226 (`9c86242`), #227 (`7621e86`), #192 (`62a01af`, with #229), #215 (`df0b1bb`).
+
+Pending in 3.2.0: #218 (D-MAINT). This entry's PR merges after it.
+
+### Not in 3.2.0
+
+Work on 3.3.0 is halted and deferred (operator decision DEFER33). Each deferred lane is recorded, with its state and campaign records, in `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/HANDOFF_3.3.0_DEFERRED.md`:
+
+- #219 (lane L7, M-G hydrate sections and per-record attribution).
+- #230 (lane L9, M-C2 `memory.list` keyset enumeration).
+- #231 (lane L8, M-E correction records and superseded-pending ranking).
+- #232 (lane SECRET-PII: credentials blocked at review, credentialed URLs redacted, `memory-admission/v4`; decisions D44, D49). 3.2.0's admission policy stays `memory-admission/v3` (#214).
+- GRAPH-ON (b) and (c): the qualification reranker and embedder defaults, and the Graphiti projection and Neo4j graph backend on by default in the hosted profile. The carrier guard (`Dockerfile:100-107`) refuses both backends, so (c) needs a decision on that protected file.
+- SONAR-CI: the SonarCloud Code Analysis check, which fails on `main` and every pull request ("SonarQube Cloud analysis failed").
