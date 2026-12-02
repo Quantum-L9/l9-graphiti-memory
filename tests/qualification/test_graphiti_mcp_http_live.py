@@ -18,7 +18,10 @@ Neo4j/GDS substrate. It is the executable half of G34-02/G34-04/G34-D.
 It never falls back and never guesses: without ``L9_QUAL_GRAPHITI_MCP_URL``
 the module skips, and a configured but unreachable server fails. Synthetic,
 namespace-isolated records only; every written record is retired at the end
-of its test, so the fresh graph is left empty.
+of its test, so the fresh graph is left empty. The scoped fact checks accept
+an empty list (extraction is not deterministic); the positive check requires
+at least one returned fact to cite the provider episode that carries the
+canonical record under test, so a silent empty answer fails.
 
 Environment:
 - ``L9_QUAL_GRAPHITI_MCP_URL`` (required to run): server base URL; the
@@ -56,7 +59,7 @@ from types import SimpleNamespace
 import pytest
 
 from l9_graphite_memory.adapters import GraphitiProjection, SQLiteRecordStore
-from l9_graphite_memory.adapters.graphiti_projection import episode_name_locator
+from l9_graphite_memory.adapters.graphiti_projection import episode_name, episode_name_locator
 from l9_graphite_memory.config import MemorySettings
 from l9_graphite_memory.contracts import (
     MemoryPrincipal,
@@ -241,6 +244,52 @@ def assert_scoped_facts(
         )
 
 
+def assert_evidence_linked(facts: list[dict], *, episode_uuid: str) -> None:
+    """At least one returned fact must cite the episode that produced the record.
+
+    This is the positive half of the retrieval contract. The scoped check above
+    accepts an empty list because real extraction is not deterministic; this
+    check refuses an empty list and refuses a result whose facts are not tied
+    to the confirmed provider episode for the canonical record under test.
+    """
+
+    assert facts, "graph retrieval returned no facts for a confirmed episode"
+    linked = [
+        fact
+        for fact in facts
+        if episode_uuid in {str(item) for item in fact.get("episodes") or []}
+    ]
+    assert linked, (
+        f"none of {len(facts)} returned facts cite the confirmed episode "
+        f"{episode_uuid}: {facts!r}"
+    )
+
+
+def _episode_uuid_for_record(
+    world, group_id: str, record_id: uuid.UUID
+) -> str:
+    """The one provider episode whose name carries this canonical record id."""
+
+    listing = world.transport.call_tool(
+        "get_episodes", {"group_ids": [group_id], "max_episodes": 100}
+    )
+    assert isinstance(listing, dict) and "error" not in listing, listing
+    episodes = listing.get("episodes")
+    assert isinstance(episodes, list), listing
+    matches = [
+        str(item["uuid"])
+        for item in episodes
+        if isinstance(item, dict)
+        and item.get("uuid")
+        and item.get("name") == episode_name(record_id)
+    ]
+    assert len(matches) == 1, (
+        f"expected exactly one episode named {episode_name(record_id)!r} in "
+        f"{group_id!r}, found {matches!r}"
+    )
+    return matches[0]
+
+
 def _retire_created(world) -> None:
     for tenant, record_id in world.created:
         group_id = graph_group_id(tenant, world.ns)
@@ -340,6 +389,40 @@ def test_fact_search_returns_bounded_canonical_scope(world) -> None:
     # cannot be served without its provider-level support.
     known = _known_episode_uuids(world, group_a)
     assert_scoped_facts(facts, group_id=group_a, known_episodes=known, limit=5)
+    _retire_created(world)
+
+
+def test_graph_retrieval_returns_evidence_linked_facts(world) -> None:
+    """Positive retrieval: a confirmed episode must surface as a linked fact.
+
+    The tenant-isolation and bounded-scope tests above accept an empty fact
+    list because extraction is not deterministic. This test is the positive
+    half: after the episode is confirmed, a scoped fact search must return at
+    least one fact, and that fact must cite the provider episode that carries
+    this canonical record. A silent empty answer, or facts with no link to
+    the confirmed episode, fails rather than skips.
+    """
+
+    marker = f"zephyr-{uuid.uuid4().hex}"
+    record_id = _write(world, "tenant-a", marker)
+    assert _drain(world)["delivered"] >= 1
+    _confirm(world, "tenant-a", record_id)
+    group_a = graph_group_id("tenant-a", world.ns)
+    episode_uuid = _episode_uuid_for_record(world, group_a, record_id)
+    facts: list[dict] = []
+
+    def retrieved() -> bool:
+        result = world.transport.call_tool(
+            "search_memory_facts",
+            {"query": "cobalt ledger", "group_ids": [group_a], "max_facts": 5},
+        )
+        facts[:] = _facts(result)
+        return bool(facts)
+
+    _wait_until(retrieved, description=f"a fact linked to episode {episode_uuid}")
+    known = _known_episode_uuids(world, group_a)
+    assert_scoped_facts(facts, group_id=group_a, known_episodes=known, limit=5)
+    assert_evidence_linked(facts, episode_uuid=episode_uuid)
     _retire_created(world)
 
 
