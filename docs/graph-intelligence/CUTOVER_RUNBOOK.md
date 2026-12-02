@@ -5,8 +5,8 @@ path: docs/graph-intelligence/CUTOVER_RUNBOOK.md
 layer: documentation
 owner: memory-control-plane
 status: active
-version: 2.5.0
-updated: 2026-07-22
+version: 2.6.0
+updated: 2026-12-01
 /L9_META -->
 
 # Graph Intelligence Cutover Runbook (GI-090)
@@ -83,7 +83,7 @@ deployment's secret owner):
 | `GRAPHITI_MCP_TOKEN` | l9-memory → Graphiti MCP server |
 | Graphiti's Neo4j **writer** credential | the Graphiti deployment only |
 | `L9_MEMORY_GRAPH_NEO4J_PASSWORD` (a separate **reader** credential) | l9-memory graph intelligence |
-| `OPENAI_API_KEY` | Graphiti extraction, embeddings and reranking |
+| each model role's credential, named statically in the qualification workflow: `DEEPSEEK_API_KEY` (LLM) and `OPENAI_API_KEY` (embedder, reranker) | Graphiti extraction, embeddings and reranking |
 
 Operator CLI context for every `l9-memory` command below:
 
@@ -115,12 +115,18 @@ Ask the operator for approval, showing the exact change. Then:
    `dbms.security.procedures.unrestricted=gds.*` and
    `dbms.security.procedures.allowlist=gds.*`.
 2. A Graphiti **0.30.2** MCP server bound to that database, with Graphiti's
-   writer credential and its model configuration:
-   - `MODEL_NAME=gpt-5.5`
-   - `SMALL_MODEL_NAME=gpt-5.6-luna`
+   writer credential and the model configuration the latest green `Graph
+   qualification` run recorded in its model-stack receipt: the run's job
+   summary ("Model-stack receipt") and its `graph-qualification-model-stack`
+   artifact (`graph-qualification-model-stack.json`). Save that file to
+   `$EVIDENCE_DIR`. Copy each role from the receipt, not from this page (the roles are configuration;
+   [QUALIFICATION.md](QUALIFICATION.md), "Model port"):
+   - LLM endpoint, wire protocol, `MODEL_NAME` (deep role) and
+     `SMALL_MODEL_NAME` (small role)
    - embedder `text-embedding-3-large` at **3072** dimensions (the projection
-     manifest `config/projections/facts-v8.yaml`)
-   - `OPENAI_API_KEY` from the vault
+     manifest `config/projections/facts-v8.yaml`) and its endpoint
+   - reranker endpoint and model
+   - each role's credential from the vault, by the name the receipt records
 3. Create the graph-intelligence **reader** user:
    - **Enterprise:** use the grants in [NEO4J_BINDING.md](NEO4J_BINDING.md)
      (MATCH plus GDS procedures; no write).

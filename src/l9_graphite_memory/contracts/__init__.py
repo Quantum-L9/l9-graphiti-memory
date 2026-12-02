@@ -104,6 +104,8 @@ from .receipts import (
 )
 from .requests import (
     SEARCH_SELECTOR_CANONICALIZATION,
+    SEARCH_SELECTOR_CANONICALIZATION_V1,
+    SEARCH_SELECTOR_CANONICALIZATION_V2,
     CloseRequest,
     DeletionRequest,
     HydrationRequest,
@@ -128,6 +130,8 @@ __all__ = [
     "MCP_OPERATION_TOOLS",
     "QUARANTINE_REVIEW_POLICY_VERSION",
     "SEARCH_SELECTOR_CANONICALIZATION",
+    "SEARCH_SELECTOR_CANONICALIZATION_V1",
+    "SEARCH_SELECTOR_CANONICALIZATION_V2",
     "AdmissionDecision",
     "ArchiveReceipt",
     "AuthorizationAction",

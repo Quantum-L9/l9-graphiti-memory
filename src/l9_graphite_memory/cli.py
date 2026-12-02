@@ -118,6 +118,28 @@ def _parse_datetime(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
 
 
+def _read_selector_kwargs(args: argparse.Namespace) -> dict[str, Any]:
+    """The M-C1 read selectors given on the command line; absent ones stay unset."""
+
+    selectors: dict[str, Any] = {}
+    if args.author is not None:
+        selectors["author"] = args.author
+    if args.recorded_after is not None:
+        selectors["recorded_after"] = _parse_datetime(args.recorded_after)
+    if args.idempotency_key is not None:
+        selectors["idempotency_key"] = args.idempotency_key
+    return selectors
+
+
+def _add_read_selector_arguments(parser: argparse.ArgumentParser) -> None:
+    """``--author`` (the writing agent's id), ``--recorded-after`` (exclusive)
+    and ``--idempotency-key`` (exact), on ``search`` and ``hydrate``."""
+
+    parser.add_argument("--author", default=None)
+    parser.add_argument("--recorded-after", default=None)
+    parser.add_argument("--idempotency-key", default=None)
+
+
 def _memory_class(value: str) -> MemoryClass:
     try:
         return resolve_memory_class(value)
@@ -302,6 +324,7 @@ def cmd_search(args: argparse.Namespace) -> int:
             limit=args.limit,
             token_budget=args.token_budget,
             tags=tuple(args.tag),
+            **_read_selector_kwargs(args),
         )
         receipt = runtime.service.search(principal, request)
         _print(receipt)
@@ -328,6 +351,7 @@ def cmd_hydrate(args: argparse.Namespace) -> int:
                 token_budget=args.token_budget,
                 max_records=args.max_records,
                 tags=tuple(args.tag),
+                **_read_selector_kwargs(args),
             ),
         )
         _print(result)
@@ -1241,6 +1265,7 @@ def _remote_search(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
             limit=args.limit,
             token_budget=args.token_budget,
             tags=tuple(args.tag),
+            **_read_selector_kwargs(args),
         )
     )
     _print(receipt)
@@ -1260,6 +1285,7 @@ def _remote_hydrate(args: argparse.Namespace, client: RemoteMemoryClient) -> int
             token_budget=args.token_budget,
             max_records=args.max_records,
             tags=tuple(args.tag),
+            **_read_selector_kwargs(args),
         )
     )
     _print(result)
@@ -1503,6 +1529,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--include-archived", action="store_true")
     search.add_argument("--include-workspace", action="store_true")
     search.add_argument("--tag", action="append", default=[])
+    _add_read_selector_arguments(search)
 
     hydrate = sub.add_parser("hydrate")
     hydrate.add_argument("task")
@@ -1514,6 +1541,7 @@ def build_parser() -> argparse.ArgumentParser:
     hydrate.add_argument("--token-budget", type=int, default=1_200)
     hydrate.add_argument("--max-records", type=int, default=40)
     hydrate.add_argument("--tag", action="append", default=[])
+    _add_read_selector_arguments(hydrate)
 
     get_record = sub.add_parser("get")
     get_record.add_argument("record_id")

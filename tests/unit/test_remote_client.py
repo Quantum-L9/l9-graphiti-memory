@@ -15,6 +15,8 @@ import pytest
 
 from l9_graphite_memory.contracts import (
     SEARCH_SELECTOR_CANONICALIZATION,
+    SEARCH_SELECTOR_CANONICALIZATION_V1,
+    SEARCH_SELECTOR_CANONICALIZATION_V2,
     MemorySearchRequest,
     OperationStatus,
     SearchReceipt,
@@ -33,6 +35,7 @@ from l9_graphite_memory.remote_client import (
     RemoteMemoryError,
     normalize_endpoint,
 )
+from tests.secret_fixtures import credentialed_url, placeholder
 
 NOW = 1_800_000_000
 ASSERTION = f"cursor.{NOW + 600}.{'ab' * 16}.{'cd' * 32}"
@@ -76,7 +79,10 @@ def test_endpoint_normalization(url: str, endpoint: str) -> None:
         "http://10.0.0.5:9000",
         "ftp://memory.example",
         "memory.example",
-        "https://user:pass@memory.example",
+        pytest.param(
+            credentialed_url("https", "user", placeholder("userinfo"), "memory.example"),
+            id="userinfo-in-url",
+        ),
         "https://memory.example/mcp?token=abc",
         "https://memory.example/mcp#frag",
         "https://memory.example:99999",
@@ -452,7 +458,8 @@ def _search_receipt(**overrides: Any) -> dict[str, Any]:
         query="x",
         namespaces_authorized=("repo-a",),
         result_digest="sha256:" + "0" * 64,
-        selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION,
+        # A plain request uses only 3.1.0 selectors, so it is answered under v1 (D27).
+        selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION_V1,
     ).model_dump(mode="json")
     receipt.update(overrides)
     return receipt
@@ -467,7 +474,7 @@ def test_a_search_response_with_extra_fields_parses() -> None:
     receipt = _search_receipt(future_top_level={"a": 1})
     receipt["strategies_failed"] = {}
     parsed = _search(receipt)
-    assert parsed.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION
+    assert parsed.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1
     assert parsed.query == "x"
 
 
@@ -479,7 +486,9 @@ def test_a_nested_unknown_field_is_dropped_not_refused() -> None:
     assert bound.transports[0].transport == capabilities["transports"][0]["transport"]
 
 
-@pytest.mark.parametrize("canonicalization", ["memory.search-selectors/v0", None])
+@pytest.mark.parametrize(
+    "canonicalization", ["memory.search-selectors/v0", "memory.search-selectors/v2", None]
+)
 def test_a_search_under_another_canonicalization_is_refused(
     canonicalization: str | None,
 ) -> None:
@@ -521,3 +530,106 @@ def test_requests_stay_strict() -> None:
         MemorySearchRequest.model_validate(
             {"query": "x", "namespaces": ["repo-a"], "unknown_selector": "a"}
         )
+
+
+# -- M-C1 read selectors ----------------------------------------------------
+
+
+def _sent_arguments(client: ScriptedClient, tool: str) -> dict[str, Any]:
+    calls = [
+        message["params"]["arguments"]
+        for message in client.sent
+        if message.get("method") == "tools/call" and message["params"]["name"] == tool
+    ]
+    assert len(calls) == 1, client.sent
+    return calls[0]
+
+
+def test_search_sends_the_m_c1_selectors_it_sets() -> None:
+    from datetime import datetime, timezone
+
+    receipt = _search_receipt(selector_canonicalization=SEARCH_SELECTOR_CANONICALIZATION_V2)
+    client = ScriptedClient(iter([*handshake(), result(receipt)]))
+    client.search(
+        MemorySearchRequest(
+            query="x",
+            namespaces=("repo-a",),
+            author="agent-a",
+            recorded_after=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            idempotency_key="op-1",
+        )
+    )
+    arguments = _sent_arguments(client, "memory.search")
+    assert arguments["author"] == "agent-a"
+    assert arguments["recorded_after"] == "2026-12-01T00:00:00+00:00"
+    assert arguments["idempotency_key"] == "op-1"
+
+
+def test_search_omits_the_m_c1_selectors_it_does_not_set() -> None:
+    """Unset selectors are not sent, so the wire carries only what was asked."""
+
+    client = ScriptedClient(iter([*handshake(), result(_search_receipt())]))
+    client.search(MemorySearchRequest(query="x", namespaces=("repo-a",)))
+    arguments = _sent_arguments(client, "memory.search")
+    assert not {"author", "recorded_after", "idempotency_key"} & set(arguments)
+
+
+def test_hydrate_sends_the_m_c1_selectors_it_sets() -> None:
+    from l9_graphite_memory.contracts import HydrationRequest
+
+    client = ScriptedClient(iter([*handshake(), RuntimeError("stop after sending")]))
+    with pytest.raises(Exception):  # noqa: B017 -- only the sent arguments matter here
+        client.hydrate(
+            HydrationRequest(
+                task="resume", namespaces=("repo-a",), author="agent-a", idempotency_key="op-1"
+            )
+        )
+    arguments = _sent_arguments(client, "memory.hydrate")
+    assert arguments["author"] == "agent-a"
+    assert arguments["idempotency_key"] == "op-1"
+    assert "recorded_after" not in arguments
+
+
+def test_the_server_advertises_its_search_selector_canonicalization() -> None:
+    assert _capabilities()["search_selector_canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION
+
+
+def test_a_3_1_0_shaped_client_connects_to_a_server_advertising_the_canonicalization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 3.1.0 client's capability model has no ``search_selector_canonicalization``
+    and forbids extra fields. M-0's tolerant response parsing must still bind a
+    3.2.0 server's receipt, dropping the field it does not know (D22)."""
+
+    from pydantic import ConfigDict, create_model
+
+    from l9_graphite_memory import remote_client as module
+    from l9_graphite_memory.contracts import ControlPlaneCapabilities
+
+    fields = {
+        name: (info.annotation, info)
+        for name, info in ControlPlaneCapabilities.model_fields.items()
+        if name != "search_selector_canonicalization"
+    }
+    shaped_3_1_0 = create_model(  # type: ignore[call-overload]
+        "ControlPlaneCapabilities",
+        __config__=ConfigDict(frozen=True, extra="forbid"),
+        **fields,
+    )
+    monkeypatch.setattr(module, "ControlPlaneCapabilities", shaped_3_1_0)
+
+    client = ScriptedClient(iter(handshake()))
+    capabilities = client.connect()
+    assert isinstance(capabilities, shaped_3_1_0)
+    assert capabilities.contract_version == _capabilities()["contract_version"]
+    assert not hasattr(capabilities, "search_selector_canonicalization")
+
+
+def test_a_v2_request_answered_under_v1_is_refused() -> None:
+    """A server that answered a selector-bearing search under v1 may have
+    ignored the selector: its hits could be unfiltered, so they are refused."""
+
+    client = ScriptedClient(iter([*handshake(), result(_search_receipt())]))
+    with pytest.raises(RemoteMemoryError) as caught:
+        client.search(MemorySearchRequest(query="x", namespaces=("repo-a",), author="agent-a"))
+    assert caught.value.kind is RemoteFailureKind.CONTRACT_MISMATCH

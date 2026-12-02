@@ -8,7 +8,7 @@ layer: adr
 owner: memory-control-plane
 status: active
 version: 2.5.0
-updated: 2026-07-22
+updated: 2026-12-01
 /L9_META -->
 
 
@@ -326,3 +326,59 @@ it (`400 unsupported_value`; it accepts `none`, `low`, `medium`, `high`,
 default (`L9_QUAL_REASONING_EFFORT`, a repository variable in the workflow),
 which is what `gpt-5.5` already received. The logprobs risk recorded above is
 still open until a run reaches the reranker.
+
+## Amendment 2026-11-30: the model stack is a port; DeepSeek by default
+
+Operator decision (2026-11-30): DeepSeek replaces OpenAI where deep reasoning
+is needed and its flash model where it is not, and models must be
+interchangeable without code change.
+
+- The qualification harness (`tests/qualification/graphiti_harness.py`) names
+  no provider, model, endpoint or credential. Three roles (LLM, embedder,
+  reranker) are each bound from environment / repository variables, and the
+  LLM wire protocol picks the graphiti-core client class as data (`responses`
+  → `OpenAIClient`, `chat_completions` → `OpenAIGenericClient`). The
+  `L9_QUAL_MODEL_ROUTE` table is removed. A missing value fails the run.
+- Workflow defaults: LLM `https://api.deepseek.com`, `responses`,
+  `deepseek-v4-pro` (deep), `deepseek-flash` (small), `DEEPSEEK_API_KEY`.
+  The embedder stays on the manifest's `text-embedding-3-large` / 3072 over
+  OpenAI, since DeepSeek documents no embeddings API. The reranker stays on
+  `gpt-5.6-luna` over OpenAI (see QUALIFICATION.md "Reranker role").
+- "Flash for memory maintenance": the memory service (`src/**`) makes no
+  model call, so maintenance has no call site to move. Flash fills the small
+  role of the qualified Graphiti stack.
+- Supersedes the 2026-11-30 reasoning-effort default: `L9_QUAL_REASONING_EFFORT`
+  is now unset by default (not sent). graphiti-core 0.30.2 sends an effort only
+  to model ids starting `gpt-5`, `o1` or `o3`, so DeepSeek runs its documented
+  default (thinking on, effort `high`).
+- Contract impact: none; qualification configuration only.
+- Rollback: set the repository variables back to the previous values; no code
+  change.
+
+## Amendment 2026-12-01: credentials and hosts are not configuration
+
+Auditor finding F1 on #192. The 2026-11-30 port let a repository variable pick
+which Actions secret each role received (`secrets[vars.L9_QUAL_*_CREDENTIAL]`)
+and point that role at any endpoint, so a variable change could send a model
+key to an arbitrary host. Narrowed, fail-closed:
+
+- Each role's Actions secret is named statically in
+  `.github/workflows/graph-qualification.yml`: LLM `DEEPSEEK_API_KEY`, embedder
+  and reranker `OPENAI_API_KEY`. No expression indexes `secrets[...]`. The
+  `L9_QUAL_*_CREDENTIAL` values are the same literals and are no longer
+  repository variables.
+- Credentials are present only in the "Run real-model qualification" step,
+  not in the job environment.
+- A "Check model endpoints" step runs first and refuses the run unless each
+  role's endpoint is `https` on an exact host allow-listed for that role's
+  secret (LLM `api.deepseek.com`; embedder and reranker `api.openai.com`),
+  with no userinfo, port, query or fragment.
+- Models, protocol, structured output and reasoning effort stay repository
+  variables. Moving a role to another provider is a reviewed edit of the
+  workflow (secret name plus allow-list), not a variable change.
+- Test (stacked child of #192, ADR-0052): `tests/qualification/test_graph_qualification_workflow.py` asserts
+  the static secret names and their scope, and runs the endpoint check from
+  the workflow text against the defaults and every refused shape.
+- Contract impact: none; qualification configuration only.
+- Rollback: revert this amendment's workflow change; no code or data change.
+
