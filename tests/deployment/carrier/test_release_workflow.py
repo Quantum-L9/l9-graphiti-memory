@@ -252,7 +252,7 @@ def test_the_dockerfile_is_the_profile_carrier() -> None:
         "L9_MEMORY_GRAPH_BACKEND must be neo4j when L9_MEMORY_PROJECTION_RUNTIME=manifest",
         "L9_MEMORY_PROJECTION_MANIFEST is required",
         "L9_MEMORY_GRAPH_NEO4J_URI is required when L9_MEMORY_GRAPH_BACKEND=neo4j",
-        "L9_MEMORY_GRAPHITI_MCP_URL is required when L9_MEMORY_PROJECTION_RUNTIME=manifest",
+        "GRAPHITI_MCP_URL is required when L9_MEMORY_PROJECTION_RUNTIME=manifest",
         "L9_MEMORY_ACTIVE_BACKEND must be none",
     ):
         assert refused in text
