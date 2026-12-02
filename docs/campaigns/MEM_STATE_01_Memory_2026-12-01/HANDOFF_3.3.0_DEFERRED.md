@@ -49,171 +49,94 @@ Per EXECUTABLE_SPEC section 3, these lanes were 3.3.0 (M-C2 `list`, M-G, M-E, M-
 
 ## 5. Campaign decision log
 
-Master decisions (named by the operator): **OPAPPROVE1** ("this is the ONLY approval i should ever be asked to make and you must run those release commands not me!"), **C1BATCH1** ("we push to C1 once all releases are finished in github to reduce work"), **F2-PREM0** (= D31), **VEL1**, **SCOPE2**, **DEFER33** (section 1).
+This is the sub-CTO's log for campaign `memory-last-mile-v1` (CTO session `session_013kCcgPh7cvQUdENTkq6isd`, IDs D1–D52), verbatim from its `decisions.json`. Its IDs are **not** the master's: the master CTO's own ledger, with different D1–D6, is section 6.
 
-VEL1 and SCOPE2 are not in the campaign records, and their wording was not available to this lane. Their text is UNKNOWN here; read it from the master CTO record.
+Superseded entries are omitted: D23 and D24 are superseded by D25, and D47 by D49.
 
-The entries below are copied verbatim from the campaign records (`cto_claims.py records --campaign memory-last-mile-v1`), in record order.
+```text
+D1 [2026-12-01T16:39:07Z] Release scope: does v3.1.0 wait for the other owner's #191 and #192? Answer: A — Release 3.1.0 without #191/#192; RELEASE-DOCS lists only what is on main; if #192 merges first, RELEASE-DOCS merges main into its branch. Note: master CTO answer, 2026-12-01
+D2 [2026-12-01T16:55:33Z] IDENTITY-REV revision source. Answer: C — bump constant to d0d29272 for 3.1.0. Note: master CTO 2026-12-01; regression test pinned to canonical receipt projection.source_revision; A is a follow-on campaign
+D3 [2026-12-01T16:55:41Z] HOOK-TOKEN fix. Answer: ii — no amendment; lazy token + per-session-close batching. Note: no disk cache; zero token requests on empty Stop; test counts token requests across multi-turn session; no read:logs/read:stats grant
+D4C [2026-12-01T16:55:50Z] codex/gemini agent_registry assigned_groups. Answer: A — codex -> cursor-governance,l9-graphiti-memory,l9-node-template; gemini unchanged. Note: local signed-agent door only; codex scope for DONE 4 = codex-cli only; codex-cloud recorded limitation
+D5 [2026-12-01T16:55:58Z] claude.ai connector naming. Answer: A — operator names connector exactly L9-Memory; CLI+web tool forms derived from docs; live names confirmed at proof
+D7 [2026-12-01T17:20:18Z] HOOK-TOKEN batching vs ADR-0055. Answer: 1 — bounded flush (close / 15 min / 20 records) + dated ADR-0055 amendment
+D8 [2026-12-01T17:20:29Z] GitGuardian 42520881 on #201 (public cursor-native id). Answer: A — operator dismisses false positive in dashboard; no repo change
+D6 [2026-12-01T17:35:19Z] Merge authority for campaign PRs. Answer: A — granted for PRs green on required checks and proven, bottom-up via stack_safe_merge --head-sha, never --admin/force. Note: later PRs need CTO-STATUS ready-to-merge then a named DIRECTIVE
+D4 [2026-12-01T17:35:28Z] Delete remote branches l3/adp-3, l3/ses, fix/lapsed-lease-clears-presence, docs/memory-layers-1-3-handoff; drop L2-m b885546. Answer: B — no deletions
+D9 [2026-12-01T17:35:36Z] Production identity bundle. Answer: A — apply exact reported dry-run diff after #1281 merges (+G9 if missing, +G10 after 3.1.0 with --keep-extra); re-run dry-run before each apply; stop on diff change
+D10 [2026-12-01T17:35:45Z] Release hold and critical path. Answer: A — no tag/publish/release/deploy until RELEASE GO naming tag+commit; v3.1.0 set = mem-c2 batch + #201 + RELEASE-DOCS; G3/G4 move to 3.1.1; identity bundle applied before the production deploy
+D11 [2026-12-01T17:46:26Z] RELEASE-DOCS overlap vs #192 on CHANGE_SUMMARY.md. Answer: A — waive overlap for RELEASE-DOCS against #192 only
+D12 [2026-12-01T17:48:18Z] Memory pin bump vs identity regeneration ordering. Answer: A — CG-PIN is one atomic PR after the 3.1.0 release: pin bump + #1270's two generated identity files; #1270 closed as superseded; CG-CURSOR stacks on CG-PIN
+D13 [2026-12-01T18:09:12Z] Where M-0 ships. Answer: A — fold M-0 into 3.1.0 before the tag. Note: operator "Yes to Q1-Q3 as recommended, GO"
+D14 [2026-12-01T18:09:21Z] Trust semantics (M-A). Answer: A — per-door cap, caller may lower never raise: operator CLI and maintenance 1.0, signed agent 0.8, OAuth agent 0.8, hook 0.6 (ADR-044 amendment)
+D15 [2026-12-01T18:09:30Z] D-MAINT owner and form. Answer: A — a maintenance job on C1 inside l9-runtime, owned by the l9-deploy owner; protected deploy files (rule 93) diff to master before any merge; never ssh to C1, never run 10X_Deploy_Script.sh
+D16 [2026-12-01T18:09:40Z] MEM-STATE-01 build GO. Answer: A — GO per l9-graphiti-memory#206 EXECUTABLE_SPEC.md (head d1ab7a1); 9 coding agents + 1 read-only auditor; spec §3 store rules binding (index-only DDL, no _SCHEMA_VERSION/MEMORY_SCHEMA_VERSION bump, never bump CONTROL_PLANE_CONTRACT_VERSION)
+D17 [2026-12-01T18:27:31Z] #208 unknown-argument guard vs memory.get {namespace} in test_write_agent_mcp.py:131. Answer: A — delete the stray undeclared argument; assertions unchanged
+D18 [2026-12-01T18:38:23Z] #208 V-001 undeclared removal of an M-0-inverted test. Answer: A — one declared-removal entry
+D19 [2026-12-01T18:38:33Z] L6 stdio agent door tests need the pinned identity receipt env. Answer: A — one autouse fixture in tests/conftest.py; refusal tests still delete the env
+D20 [2026-12-01T18:39:32Z] MH1-1 session_continuation vs cross-repo producer check. Answer: A — manifest declares other_producer_classes {session_continuation: cursor-governance/ops/memory/session_contracts.py}; verifier fails closed otherwise
+D21 [2026-12-01T18:48:17Z] MH1 hook envelope vs mapped class. Answer: A — hook_principal resolves the mapped class, checks the envelope against it, refuses unknown types
+D22 [2026-12-01T19:17:26Z] #208 capability field breaks pre-M-0 clients at connect(). Answer: a — hold the capability field until 3.2.0 (no response-model field before M-0 is released)
+D25 [2026-12-01T19:37:57Z] Final 3.2.0 reserved-tag shape (#210). Answer: A — surface:/hook-surface: equal to server stamp deduplicated; mismatch or no server value rewritten to claimed-<prefix><s> with warning; caller claimed-* refused; actor: refused; agent: accepted. Supersedes D24 (and D23)
+D26 [2026-12-01T20:25:35Z] D-MAINT gate. Answer: A — release-sealed waiver bound to the running release plan digest, no-input workflow, first release dry-run, backup before first apply, 90-day artifacts; lm-2 opens l9-deploy PR + memory PR; master merges
+D27 [2026-12-01T20:40:47Z] #215-F1 v2 canonicalization vs 3.1.0 clients. Answer: C — server reports the canonicalization the request used (v1-only selectors -> v1 receipt/digest; author/recorded_after/idempotency_key -> v2); tests incl pinned e9ce2ef client; no 3.1.1
+D28 [2026-12-01T20:40:58Z] Operator approval scope (OPAPPROVE1). Answer: A — the only operator ask is a GitHub environment approval (release, production); every other question to the master CTO; Sonar diagnosis via Actions job logs; graph backends via deployment profile, no Dockerfile change. Operator verbatim: "this is the ONLY approval i should ever be asked to make and you must run those release commands not me!"
+D29 [2026-12-01T20:42:15Z] C1 deploy cadence (C1BATCH1). Answer: A — releases ship to GitHub+PyPI only; one C1 deploy of the final release after the last publish; C1 proof + /healthz after it; no lane dispatches release-dispatch.yml. Operator verbatim: "we push to C1 once all releases are finished in github to reduce work"
+D30 [2026-12-01T20:58:26Z] Merge-cycle process. Answer: A — required CI green on live head is the proof; auditor in parallel from PR open; pure merge-of-main heads need no re-audit; ready-to-merge sent immediately; MQ-READY adds merge_group triggers, queue not enabled
+D31 [2026-12-01T21:01:46Z] F2-PREM0. Answer: A — ship the capability field in 3.2.0; precondition of the single C1 deploy = every Python consumer pins >=3.1.0 (CG-PIN at minimum), recorded in the 3.2.0 receipt and RUNBOOK; pre-M-0 guard becomes "unsupported against >=3.2.0" with declared removal
+D32 [2026-12-01T21:34:42Z] 3.2.0 membership. Answer: A — merged set + #215 + D25-HOOK + #220 + #192 + D-MAINT #218 (dry-run); GRAPH-ON (c) to 3.3.0; SONAR-CI/DOC-2B non-gating
+D33 [2026-12-01T22:01:09Z] l9-deploy#95 gitleaks on f9e0927 history. Answer: A — replacement PR (#96), clean history, no allowlist
+D34 [2026-12-01T22:31:40Z] #215 overlap with stacked child #219. Answer: A — waiver extended to #219
+D35 [2026-12-01T22:31:50Z] #219 V-011 pin. Answer: A — widen L7 to generate_validation_evidence.py and re-pin; compatibility floor 3.1.0
+D36 [2026-12-01T22:32:42Z] l9-deploy #96 overlap with dependabot #42. Answer: A — scoped waiver; do not close #42
+D37 [2026-12-01T22:32:52Z] L9 list stacking. Answer: A — stack on #215
+D38 [2026-12-01T22:33:02Z] L8 routing. Answer: A — stack on #219 (linear chain #215 -> #219 -> L8)
+D39 [2026-12-01T22:43:34Z] #215 overlap with #227. Answer: A — waiver scoped to suite_declared_removals.json
+D40 [2026-12-01T22:54:05Z] #215 overlap with its stacked children. Answer: A — standing waiver covering descendants of #215
+D41 [2026-12-01T22:54:15Z] #231 F1 as-of selector missing. Answer: A — implement as_of, request-driven canonicalization v3, no response field
+D42 [2026-12-01T22:54:26Z] l9-deploy #97 AGENTS.md rewritten in place. Answer: A — restore lines, append dated supersession
+D43 [2026-12-01T22:54:38Z] l9-deploy #96 enrolment fails open. Answer: A — page all runs; fail or report a dropped pair
+D44 [2026-12-01T22:54:49Z] New credential types into review blocker_pii_types. Answer: A — 3.3.0 lane SECRET-PII (#232)
+D45 [2026-12-01T23:04:12Z] L8 extends L2's selector guard test for as_of. Answer: A — on the L8 branch; extend only, keep v1/v2 assertions
+D46 [2026-12-01T23:13:19Z] Recurring overlap gate between campaign lanes. Answer: A — campaign-wide waiver among open memory-last-mile-v1 PRs; later merger merges main and resolves; supersedes per-pair D34/D37/D39/D40 scope
+D48 [2026-12-01T23:22:04Z] 3.2.0 version bump + change summary. Answer: A — REL-320-PREP (#233) merges last; its merge is the admitted source
+D49 [2026-12-01T23:30:46Z] #232 CodeQL weak-sensitive-data-hashing on original_digest. Answer: A — real: digest over redacted content; stop if a contract needs pre-redaction bytes. Supersedes D47 (rename/dismiss)
+D50 [2026-12-01T23:56:13Z] SONAR-CI. Answer: A — add sonar.qualitygate.wait in a small PR (now deferred by DEFER33)
+D51 [2026-12-01T23:57:46Z] D-MAINT namespace list secret. Answer: A — designed out: all-granted default, list as narrowing override, zero grants fails named (master CTO-ANSWER; OPAPPROVE1)
+D52 [2026-12-01T23:59:13Z] DEFER33 handoff doc lane. Answer: A — lm-14 writes HANDOFF_3.3.0_DEFERRED.md; merges before #233
+Master decisions also in force: VEL1 (operator: "seems like there's still wasted duplication and inefficient linear workflows when concurrency can be implemented"), SCOPE2 (ask the master for its text if you need it verbatim; do not invent it), DEFER33 (2026-12-02, verbatim: "Halt work on 3.3. Defer. Add to handoff in GitHub with campaign records").
+```
 
-- **D1** [2026-12-01T16:39:07Z] Release scope: does v3.1.0 wait for the other owner's #191 (src resources group_registry/repository_corpus) and #192 (stacked on #191; edits CHANGE_SUMMARY.md, the RELEASE-DOCS lane file)?
-  - Answer: A — Release 3.1.0 without #191/#192; RELEASE-DOCS lists only what is on main; if #192 merges first, RELEASE-DOCS merges main into its branch
-  - Note: master CTO answer, 2026-12-01
-- **D2** [2026-12-01T16:55:33Z] IDENTITY-REV revision source
-  - Answer: C — bump constant to d0d29272 for 3.1.0
-  - Note: master CTO 2026-12-01; regression test pinned to canonical receipt projection.source_revision; A is a follow-on campaign
-- **D3** [2026-12-01T16:55:41Z] HOOK-TOKEN fix
-  - Answer: ii — no amendment; lazy token + per-session-close batching
-  - Note: master CTO 2026-12-01; no disk cache; zero token requests on empty Stop; test counts token requests across multi-turn session; no read:logs/read:stats grant
-- **D4C** [2026-12-01T16:55:50Z] codex/gemini agent_registry assigned_groups
-  - Answer: A — codex -> cursor-governance,l9-graphiti-memory,l9-node-template; gemini unchanged
-  - Note: master CTO 2026-12-01; local signed-agent door only; codex scope for DONE 4 = codex-cli only; codex-cloud recorded limitation
-- **D5** [2026-12-01T16:55:58Z] claude.ai connector naming
-  - Answer: A — operator names connector exactly L9-Memory; lm-5 derives CLI+web tool forms from docs; live names confirmed at proof
-  - Note: master CTO 2026-12-01
-- **D7** [2026-12-01T17:20:18Z] HOOK-TOKEN batching vs ADR-0055
-  - Answer: 1 — bounded flush (close / 15 min / 20 records) + dated ADR-0055 amendment
-  - Note: master CTO 2026-12-01; test token counts under three triggers + reclaimed-container case
-- **D8** [2026-12-01T17:20:29Z] GitGuardian 42520881 on #201 (public cursor-native id)
-  - Answer: A — operator dismisses false positive in dashboard; no repo change
-  - Note: master CTO 2026-12-01; does not block #201
-- **D6** [2026-12-01T17:35:19Z] Merge authority for campaign PRs
-  - Answer: A — granted for PRs green on required checks and proven in the integration receipt, bottom-up via cto_train/stack_safe_merge --head-sha, never --admin/force
-  - Note: operator via master CTO 2026-12-01; mem-c2 heads named; condition: 0 PG skips + cto_integrate check passes for exact heads; later PRs need CTO-STATUS ready-to-merge then named DIRECTIVE; never merge #1270/#1271
-- **D4** [2026-12-01T17:35:28Z] Delete remote branches l3/adp-3, l3/ses, fix/lapsed-lease-clears-presence, docs/memory-layers-1-3-handoff; drop L2-m b885546
-  - Answer: B — no deletions
-  - Note: operator via master CTO 2026-12-01
-- **D9** [2026-12-01T17:35:36Z] Production identity bundle
-  - Answer: A — apply exact reported dry-run diff after #1281 merges (+G9 if missing, +G10 after 3.1.0 with --keep-extra); re-run dry-run before each apply; stop on diff change
-  - Note: operator via master CTO 2026-12-01; no separate redeploy; C1 loads ACTORS_JSON with the v3.1.0 deploy
-- **D10** [2026-12-01T17:35:45Z] Release hold and critical path
-  - Answer: A — no tag/publish/release/deploy until RELEASE GO naming tag+commit; v3.1.0 set = mem-c2 batch + #201 + RELEASE-DOCS; G3/G4 move to 3.1.1; identity bundle applied before the production deploy
-  - Note: operator via master CTO 2026-12-01 (release hold is operator's; critical path is master decision)
-- **D11** [2026-12-01T17:46:26Z] RELEASE-DOCS overlap gate vs other-owner #192 on CHANGE_SUMMARY.md
-  - Answer: A — waive overlap for lane RELEASE-DOCS against #192 only (PR_OVERLAP=ignore), per D1-A: the PRs land independently; whichever lands second merges main and resolves
-  - Note: CTO decision under D1-A (master answer 2026-12-01); scoped to PR #192 and CHANGE_SUMMARY.md only
-- **D12** [2026-12-01T17:48:18Z] Memory pin bump vs identity regeneration ordering
-  - Answer: A — CG-PIN is one atomic PR after the 3.1.0 release: pin bump + #1270's two generated identity files (unchanged from 35f4bc38 or byte-identical regeneration at .github d0d29272); #1270 closed as superseded; CG-CURSOR stacks on CG-PIN
-  - Note: master CTO directive 2026-12-01, agreed with session_013kCcgLQDJ5e32dDYgTPMLB; acceptance: Exact-head memory lifecycle proof green on CG-PIN head with the 3.1.0 release wheel
-- **D13** [2026-12-01T18:09:12Z] Q1 Where M-0 ships
-  - Answer: A — fold M-0 into 3.1.0 before the tag: S-size, one file plus a guard, saves a whole release-and-pin cycle
-  - Note: operator 2026-12-01 via master CTO ("Yes to Q1-Q3 as recommended, GO"); L1 on the 3.1.0 critical path; L1 does not wait for #205 (hunks disjoint; #205 merges main after); 3.1.0 = merged batch + #201 + M-0 + RELEASE-DOCS (RELEASE-DOCS lists M-0)
-- **D14** [2026-12-01T18:09:21Z] Q2 Trust semantics (pack M-A)
-  - Answer: A — per-door cap, caller may lower but never raise: operator CLI and maintenance 1.0, signed agent 0.8, OAuth agent 0.8, hook 0.6 (ADR-044 amendment)
-  - Note: operator 2026-12-01 via master CTO ("Yes to Q1-Q3 as recommended, GO"); lane L4 starts now (spec §4 M-D)
-- **D15** [2026-12-01T18:09:30Z] Q3 D-MAINT owner and form
-  - Answer: A — a maintenance job on C1 inside l9-runtime, owned by the l9-deploy owner, operator-approved
-  - Note: operator 2026-12-01 via master CTO ("Yes to Q1-Q3 as recommended, GO"); l9-deploy attached push for this lane only after ownership/claims check (different owner = CTO-QUESTION); design + exact diff against l9-deploy contracts first; protected deploy files (rule 93): diff to master before any merge; rollout via l9-deploy governed path with operator environment approval; never ssh to C1, never run 10X_Deploy_Script.sh
-- **D16** [2026-12-01T18:09:40Z] MEM-STATE-01 build GO
-  - Answer: A — GO for the build per l9-graphiti-memory#206 EXECUTABLE_SPEC.md (head d1ab7a1); pool cap 9 coding agents + 1 read-only auditor; start L1, L3, L4, L5, L6, D-MAINT design; L2 after L1; L7-L9 after L2; spec §3 store rules binding (index-only DDL, no _SCHEMA_VERSION/MEMORY_SCHEMA_VERSION bump, never bump CONTROL_PLANE_CONTRACT_VERSION)
-  - Note: operator 2026-12-01 via master CTO ("Yes to Q1-Q3 as recommended, GO"); RELEASE HOLD unchanged; merges via ready-to-merge to master; last-mile lanes keep priority on the 3.1.0 path
-- **D17** [2026-12-01T18:27:31Z] L1-M0 #208: the unknown-argument guard refuses memory.get {namespace} at tests/unit/test_write_agent_mcp.py:131 (file in L4 paths)
-  - Answer: A — delete the stray undeclared argument in that one call; assertions unchanged
-  - Note: CTO decision under the master rule 'M-0 first in every lane-conflict decision'; one hunk only; L4 merges main after #208
-- **D18** [2026-12-01T18:38:23Z] L1-M0 #208: V-001 refuses the undeclared removal of test_remote_client::test_a_server_outside_the_contract_is_refused[overrides4], inverted by M-0
-  - Answer: A — add one declared-removal entry in tools/assurance/suite_declared_removals.json
-  - Note: CTO decision under X1/D13; one entry only
-- **D19** [2026-12-01T18:38:33Z] L6: stdio agent door tests fail without the pinned identity receipt env (14 tests in 3 files outside the lane)
-  - Answer: A — one autouse fixture in tests/conftest.py; refusal tests still delete the env
-  - Note: CTO decision; avoids test_write_agent_mcp.py, owned by L1/L4
-- **D20** [2026-12-01T18:39:32Z] MH1-1: session_continuation in the manifest vs the cross-repo producer check
-  - Answer: A — manifest declares other_producer_classes {session_continuation: cursor-governance/ops/memory/session_contracts.py}; verifier exempts exactly that set, fails closed otherwise
-  - Note: master CTO 2026-12-01; tests both directions; interface-change NOTICE sent to sibling CTO
-- **D21** [2026-12-01T18:48:17Z] MH1: hook envelope checks ingest_governed_candidate as fixed semantic; MH1 stores the mapped class (authorization widening)
-  - Answer: A — hook_principal resolves the mapped class, checks the envelope against it, refuses unknown types; lane gains hook_principal.py + new test cases
-  - Note: CTO decision: fail-closed narrowing required by MH1; test_hook_principal.py shared with L4 #210, MH1 merges after
-- **D22** [2026-12-01T19:17:26Z] #208 adds search_selector_canonicalization to ControlPlaneCapabilities; pre-M-0 clients (CG pinned 3.0.1) reject it at connect() once 3.1.0 deploys
-  - Answer: a — hold the capability field until 3.2.0 (after M-0 released)
-  - Note: CTO decision determined by spec X1/section 3 (no response-model field before M-0 released); auditor lm-15 reproduced the connect() failure
-- **D23** [2026-12-01T19:36:14Z] #210-F1: #210 refuses caller hook-surface: tags; pinned CG stamps them on the hosted carrier (hook principal) and the relay (OAuth agent)
-  - Answer: BA — hook principal accepts only equal-to-envelope stamp; non-hook doors neutralise to relayed-hook-surface:<s> with warning; surface:/actor: refused; CG drops client stamp before CG-PIN 3.2.0
-  - Note: master CTO 2026-12-01; tests per case; ADR-044 amendment; relay write_agent added to 3.2.0 caller matrix
-- **D24** [2026-12-01T19:37:22Z] D23 revised: CG agent_write also sends caller surface: on every model write
-  - Answer: A — reserved prefixes surface:/hook-surface:/actor: on all doors: equal-to-server-stamp deduplicated; any other value rewritten to declared-<prefix><value> with warning, never refused; refusal deferred until CG pins a release without them
-  - Note: master CTO directive 2026-12-01; tests prefix x door x equal/different; ADR-044 amendment; agent_write payload with surface: in 3.2.0 matrix
-  - Supersedes: D23
-- **D25** [2026-12-01T19:37:57Z] Final 3.2.0 reserved-tag shape (#210)
-  - Answer: A — surface:/hook-surface: equal to server stamp deduplicated; mismatch or no server value rewritten to claimed-<prefix><s> with warning; caller claimed-* refused; actor: refused; agent: accepted; refusal of caller surface:/hook-surface: in a later release
-  - Note: master CTO authoritative directive 19:38Z 2026-12-01 (D23-SURFACE answer); tag-shape decisions to the sibling come from the master only
-  - Supersedes: D24
-- **D26** [2026-12-01T20:25:35Z] D-MAINT gate: may scheduled maintenance run with no approval per run; who opens the l9-deploy PR
-  - Answer: A — release-sealed waiver bound to the running release plan digest, no-input workflow, first release dry-run, backup before first apply, 90-day artifacts; lm-2 opens l9-deploy PR (push attach, lane only) + memory PR; master merges
-  - Note: operator 2026-12-01 via master; one-operator org, no two-review process; GitHub rule blocks reported verbatim, not designed around; ADR-0008 amendment in the l9-deploy PR
-- **D27** [2026-12-01T20:40:47Z] #215-F1: v2 canonicalization bump vs 3.1.0 clients' equality check
-  - Answer: C — server reports the canonicalization the request used (v1-only selectors -> v1 receipt/digest; author/recorded_after/idempotency_key -> v2); tests incl pinned e9ce2ef client
-  - Note: master CTO 2026-12-01; no 3.1.1, no consumer-pin prerequisite
-- **D28** [2026-12-01T20:40:58Z] Operator approval scope (OPAPPROVE1)
-  - Answer: A — the only operator ask is a GitHub environment approval (release, production); every other question to the master CTO; Sonar diagnosis via Actions job logs; graph backends via deployment profile, no Dockerfile change
-  - Note: operator verbatim via master: 'this is the ONLY approval i should ever be asked to make and you must run those release commands not me!'
-- **D29** [2026-12-01T20:42:15Z] C1 deploy cadence (C1BATCH1)
-  - Answer: A — releases 3.1.0..3.4.0 ship to GitHub+PyPI only; one C1 deploy of the final release after the last publish; C1 proof + /healthz after it; C1-facing lanes validated in CI and ride that deploy; no lane dispatches release-dispatch.yml
-  - Note: operator verbatim via master: 'we push to C1 once all releases are finished in github to reduce work'
-- **D30** [2026-12-01T20:58:26Z] Merge-cycle process (cycle-time cut)
-  - Answer: A — required CI green on live head and 0 behind main is the proof (local integration only to diagnose red CI or prove a stack combination); auditor runs in parallel from PR open; pure merge-of-main heads need no re-audit; ready-to-merge sent immediately; agents get the auditor checklist up front; lane MQ-READY adds merge_group triggers (MERGE method), queue not enabled
-  - Note: master CTO directive 2026-12-01 (median 72 min open-to-merge vs 10-14 min CI)
-- **D31** [2026-12-01T21:01:46Z] F2-PREM0: capability field breaks pre-M-0 (3.0.x) clients at connect
-  - Answer: A — ship in 3.2.0; precondition of the single C1 deploy = every Python consumer pins >=3.1.0 (CG-PIN at minimum), recorded in the 3.2.0 receipt and RUNBOOK; pre-M-0 guard test becomes 'unsupported against >=3.2.0' with declared removal
-  - Note: master CTO 2026-12-01; master enforces CG-PIN>=3.1.0 as a hard pre-deploy check
-- **D32** [2026-12-01T21:34:42Z] 3.2.0 membership
-  - Answer: A — merged set + L2 #215 + D25-HOOK + CORPUS #220 + #192 + D-MAINT #218 (dry-run); GRAPH-ON (c) to 3.3.0 if not merged by then; SONAR-CI/DOC-2B non-gating; l9-deploy #95 must merge before the final C1 deploy, not gating the package
-  - Note: master CTO 2026-12-01; receipt prepared when #215, D25-HOOK, #220, #192, #218 are merged
-- **D33** [2026-12-01T22:01:09Z] l9-deploy#95 F3: gitleaks red because the history holds f9e0927 (fake DSN fixture). Replacement PR with clean history, or a recorded gitleaks exception?
-  - Answer: A — replacement PR, clean history, no allowlist
-  - Note: Campaign constraint forbids gitleaks allowlist changes; no force-push. actionlint.yaml is kept (runner labels).
-- **D34** [2026-12-01T22:31:40Z] #215 publish blocked by overlap with its stacked child #219: extend PR_OVERLAP waiver to #219?
-  - Answer: A — extend the waiver to #219 (stacked child; conflict by construction)
-  - Note: Merge main 9c86242 first; waiver scoped to #219 only; lm-1 merges the parent after
-- **D35** [2026-12-01T22:31:50Z] #219 V-011 pin 149->150: widen L7 to generate_validation_evidence.py, or fold deadline.py into budget.py? Compatibility floor 3.1.0 or 3.0.1?
-  - Answer: A — widen and re-pin; floor 3.1.0
-  - Note: Consistent with D31; no design distortion to satisfy a pin
-- **D36** [2026-12-01T22:32:42Z] l9-deploy #96 overlap with dependabot #42
-  - Answer: A — scoped PR_OVERLAP waiver for #42
-  - Note: independent version pin; do not close the owner's dependabot PR
-- **D37** [2026-12-01T22:32:52Z] L9 list stacking authorization
-  - Answer: A — stack on #215; sibling-overlap waiver scoped to #219
-  - Note: no wait-for-merge
-- **D38** [2026-12-01T22:33:02Z] L8 routing vs #219 overlap
-  - Answer: A — stack on #219 (linear chain #215->#219->L8)
-  - Note: same hydrate surfaces; resolve once by the author
-- **D39** [2026-12-01T22:43:34Z] #215 overlap with #227 on suite_declared_removals.json
-  - Answer: A — waiver scoped to that file vs #227
-  - Note: independent appended entries; union resolution verified; no wait
-- **D40** [2026-12-01T22:54:05Z] #215 overlap with its own stacked children (keeps recurring)
-  - Answer: A — standing waiver covering all descendants of #215
-  - Note: children merge the parent after push; non-descendants still stop
-- **D41** [2026-12-01T22:54:15Z] #231 F1 as-of selector missing
-  - Answer: A — implement as_of, request-driven canonicalization v3
-  - Note: spec 4 M-E X13; D27 model; no response field
-- **D42** [2026-12-01T22:54:26Z] l9-deploy #97 AGENTS.md rewritten in place
-  - Answer: A — restore lines, append dated supersession
-  - Note: rule 00-global append-only; no invented marker
-- **D43** [2026-12-01T22:54:38Z] l9-deploy #96 F1 enrolment fails open
-  - Answer: A — page all runs; fail or report a dropped pair
-  - Note: ADR: nobody has to switch it on; failure must not pass unseen
-- **D44** [2026-12-01T22:54:49Z] add new credential types to review blocker_pii_types
-  - Answer: A — yes, 3.3.0 lane SECRET-PII on lm-10
-  - Note: hardening consistent with DOC-2B guard
-- **D45** [2026-12-01T23:04:12Z] L8 edits L2's tests/unit/test_search_request_identity.py to extend the selector guard for as_of
-  - Answer: A — approve on the L8 branch; extend only, keep v1/v2 assertions
-  - Note: downstream extension; no weakening
-- **D46** [2026-12-01T23:13:19Z] Overlap gate repeatedly blocks campaign lanes against each other (#219/#230/#231/#218/#232/#215)
-  - Answer: A — campaign-wide waiver among open memory-last-mile-v1 PRs; later merger merges main and resolves
-  - Note: supersedes per-pair D34/D37/D39/D40 scope; any PR outside the campaign still stops
-- **D47** [2026-12-01T23:21:14Z] #232 CodeQL flags a test helper (keyed digest)
-  - Answer: A — rewrite the helper; no dismissal
-  - Note: never dismiss a security finding to get green; product-code hits escalate
-- **D48** [2026-12-01T23:22:04Z] 3.2.0 version bump + change summary: who and when
-  - Answer: A — REL-320-PREP lane on lm-12, merges last; its merge is the admitted source
-  - Note: mirrors #206/#207 for 3.1.0; receipt names the prep merge commit
-- **D49** [2026-12-01T23:30:46Z] #232 CodeQL py/weak-sensitive-data-hashing on original_digest over content with credentials
-  - Answer: A — real: digest over redacted content; stop if a contract needs pre-redaction bytes
-  - Note: revises D47; unsalted sha256 of password-bearing content is guessable offline
-  - Supersedes: D47
-- **D50** [2026-12-01T23:56:13Z] SONAR-CI: surface the SonarCloud failure cause
-  - Answer: A — add sonar.qualitygate.wait to the scan step in a new small PR
-  - Note: cause readable in the Actions log over REST; Sonar is not required
-- **D51** [2026-12-01T23:57:46Z] D-MAINT namespace list needs a prod Infisical secret
-  - Answer: A — design out: all-granted default, list as narrowing override, zero grants fails named
-  - Note: master CTO-ANSWER; OPAPPROVE1 forbids operator ask
-- **D52** [2026-12-01T23:59:13Z] DEFER33 handoff doc lane
-  - Answer: A — lm-14 writes HANDOFF_3.3.0_DEFERRED.md; merges before #233
-  - Note: master directive DEFER33
+## 6. Master CTO decision ledger (memory-last-mile-v1, session_013kCcgPfPw3xp9K6NJXpS62)
+
+These IDs (D1–D6, Q1–Q3, GO1 and the rest) belong to the master CTO and differ from the campaign log in section 5. The master rulings already in the campaign log are cited there rather than repeated here: D27 (#215-F1 (c)), D31 (F2-PREM0 A), #220 ((b) GH_TOKEN), D32 (3.2.0 membership), and D51 (the all-granted maintenance default).
+
+- D1 [2026-12-01T16:13:02Z] Model for the l9-graphiti-memory sub-CTO and its coding-agent pool -> (not operator-answered; CTO choice, recommended option: claude-opus-5-5)
+- D2 [2026-12-01T16:13:03Z] Release identity: 3.1.0 was bumped in #145 but never tagged; every L1-3 fix (#148-#193) landed after it -> (not operator-answered; CTO choice: tag v3.1.0 at the final campaign head on main)
+- D3 [2026-12-01T16:13:04Z] redis-py 5.x reconnect under the Lua CAS lease path is untested -> (not operator-answered; CTO choice: raise the floor to redis>=6,<7 and record it in CHANGE_SUMMARY)
+- D4 [2026-12-01T17:32:35Z] Housekeeping in this campaign -> Same, but keep all remote branches
+- D5 [2026-12-01T16:13:05Z] Scope of the deferred follow-ons -> (not operator-answered; CTO choice: XL-06 per-group Redis ACLs and the Layer 2 follow-up audit stay out; each becomes its own later campaign)
+- D6 [2026-12-01T17:32:34Z] Merge authority -> Master CTO may direct merges of campaign PRs that are green and proven, bottom-up via stack_safe_merge
+- Q1 [2026-12-01T18:08:28Z] Where M-0 ships -> Fold M-0 into 3.1.0 before the tag
+- Q2 [2026-12-01T18:08:30Z] Trust semantics (M-A) -> Per-door cap; caller may lower, never raise: operator CLI and maintenance 1.0, signed agent 0.8, OAuth agent 0.8, hook 0.6 (ADR-044 amendment)
+- Q3 [2026-12-01T18:08:31Z] D-MAINT: nightly maintenance reaching the hosted store -> Maintenance job on C1 inside l9-runtime via l9-deploy, operator-approved
+- GO1 [2026-12-01T18:08:32Z] GO for the MEM-STATE-01 memory build (9 coding agents + 1 auditor) -> GO
+- POOL1 [2026-12-01T18:15:37Z] Pool and CTO structure -> Two CTOs under the master, each with 10 concurrent agents (9 coding + 1 auditor); idle agents reassigned or archived and replaced
+- MQ1 [2026-12-01T18:31:58Z] Cursor-Governance merge queue merge method -> MERGE (merge commits)
+- MQ2 [2026-12-01T18:32:00Z] Delete the orphan queue ref gh-readonly-queue/main/pr-1140-6106fece… -> Delete
+- MQ3 [2026-12-01T18:32:02Z] Law carve-out: stack_safe_merge --queue/--run is the sole sanctioned enqueue -> Approve
+- LAW1 [2026-12-01T19:42:35Z] Approve CANONICAL_LAW §8.15 Bounded hook-token issuance (#1287), with item 5's conditional loss bound -> Approve
+- REL1 [2026-12-01T20:14:02Z] RELEASE GO for 3.1.0 at e9ce2ef4d278d90f2693b43e02a0cc929d24c510; master merges the admission receipt -> Yes
+- G191 [2026-12-01T20:14:04Z] Adopt #191/#192 into the campaign -> Yes
+- PROJ1 [2026-12-01T20:14:06Z] Fix graph projection and enable it by default on the hosted service -> Yes (deferred to 3.3.0, then halted by DEFER33)
+- QUALM [2026-12-01T20:14:09Z] Graph qualification uses DeepSeek via the org Actions secret -> Yes
+- DMAINT1 [2026-12-01T20:24:30Z] D-MAINT approvals and review path -> No per-run approval (release-sealed waiver, first release dry); no two-review process; master merges; 90-day artifact retention
+- OPAPPROVE1 [2026-12-01 ~20:38Z] Which release steps may the master CTO run without the operator? -> "this is the ONLY approval i should ever be asked to make and you must run those release commands not me!"
+- C1BATCH1 [2026-12-01T20:41:49Z] When is C1 upgraded? -> "release approved — we push to C1 once all releases are finished in github to reduce work"
+- LOCKFILE1 [2026-12-01T20:44:58Z] GitHub Actions workflow lockfiles -> "queue it as a lane in l9-ci-core / i won't turn on "Require lockfile" was just curious - it stays off"
+- LOCKFILE2 [2026-12-01T20:54:09Z] Is CI-LOCKFILE active campaign work? -> "i said LOCKFILE stays out of scope"
+- VEL1 [2026-12-01T21:05:28Z] Velocity changes -> "let your cto do the fixes for 1-2 / send 3 to the other master cto ..." (1–2 landed as Cursor-Governance #1315; 3 = the other master's S12-LAW lane)
+- SCOPE2 [2026-12-01T23:29:31Z] Master CTO scope -> "Archive all idle https://github.com/Quantum-L9/Cursor-Governance agents and wind down the active ones. Let other master cto pick up where the work leaves the campaign off I want you only on the memory lane" (handed to session_013kCcgMLqRNCpcxNhu45DGi)
+- DEFER33 [2026-12-01T23:57:48Z] 3.3.0 work? -> "Halt work on 3.3. Defer. Add to handoff in GitHub with campaign records"
+
+Note on C1BATCH1 + DEFER33: with 3.3.0 deferred, 3.2.0 is the final release of this campaign. The single C1 deploy is 3.2.0, after CG-PIN #1331 merges.
