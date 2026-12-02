@@ -141,3 +141,23 @@ These IDs (D1–D6, Q1–Q3, GO1 and the rest) belong to the master CTO and diff
 - DEFER33 [2026-12-01T23:57:48Z] 3.3.0 work? -> "Halt work on 3.3. Defer. Add to handoff in GitHub with campaign records"
 
 Note on C1BATCH1 + DEFER33: with 3.3.0 deferred, 3.2.0 is the final release of this campaign. The single C1 deploy is 3.2.0, after CG-PIN #1331 merges.
+
+## 7. D-MAINT execution status (2026-12-02, after 3.3.0)
+
+Operator direction on 2026-12-02 superseded the earlier cross-repository dispatch design: the nightly job runs directly on a runner on C1 (`use a runner on C1 instead of github runner`). The operator also directed: do not run the nightly workflow manually, and leave Quantum-L9/Cursor-Governance alone (`l9-graphiti-memory only`).
+
+Delivered:
+- l9-deploy #98 (merged 2026-12-02T17:47:50Z): generic `.github/workflows/secondary-runner.yml` that installs and registers a C1 self-hosted runner for a named repository, at `/opt/actions-runner-<name>`, runner 2.338.2, with caller-supplied labels.
+- memory #244 (merged 2026-12-02T17:51:00Z): `nightly-maintenance.yml` v2.4.0 runs on `[self-hosted, l9-memory]` and executes `l9-memory maintain --all-granted` inside `l9-graphiti-memory-app-1` (no host DSN; the container carries it).
+- Runner `c1` is online on this repository with label `l9-memory` (`/opt/actions-runner-l9-memory`); it is repository-scoped, so it serves no other repository.
+- memory #245 (merged 2026-12-02T18:03:09Z): the gate step calls `python3`; C1 has no `python` on PATH.
+- l9-deploy #99 (merged 2026-12-02T18:03:04Z): `secondary-runner.yml` accepts uppercase repository names.
+- memory #236 (merged 2026-12-02T18:06:10Z): the 3.2.0 live proof kit, now on main ahead of the C1 deploy.
+
+Dry-run evidence:
+- Run 46934832395 (17:51Z): failed at the gate, exit 127, `python: command not found`.
+- Run 46935490418 (18:03Z): the gate passed and the job reached the release container, then failed with `l9-memory: error: unrecognized arguments: --all-granted`. `--all-granted` exists in v3.2.0 and v3.3.0; the container on C1 still runs an image older than v3.2.0. Full D-MAINT verification therefore requires the C1 deploy of 3.3.0, which the campaign gates on CG-PIN #1331 — outside this repository and left untouched per operator instruction.
+
+Both admin merges (#245, #99) were made during the GitHub Actions major outage of 2026-12-02T~17:52Z, after local verification: 20 gate tests passed; l9-deploy workflow tests 44 passed, actionlint clean, workflow policy validation passed.
+
+Next after the C1 deploy: run the nightly dry run once against the 3.3.0 container (operator instruction permitting), confirm the `maintenance-receipt` artifact and 90-day retention, then run the proof kit and close the campaign.
