@@ -13,13 +13,13 @@ updated: 2026-12-01
 
 ## Release
 
-`3.2.0` is the release candidate on `main` (`pyproject.toml` says `3.2.0`). It is untagged, and its admission receipt is pending: writing and merging that receipt is the operator's decision (ADR-094). The 3.2.0 entry at the end of this file lists what the release carries and its deploy precondition.
-
-`3.0.0`, `3.0.1` and `3.1.0` are published, each admitted by a receipt under `docs/receipts/`:
+`3.3.0` is the release candidate on `main` (`pyproject.toml` says `3.3.0`). It is untagged, and its admission receipt is pending: writing and merging that receipt is the operator's decision (ADR-094). The 3.3.0 entry at the end of this file lists what the release carries and its deploy precondition.
+`3.0.0`, `3.0.1`, `3.1.0` and `3.2.0` are published, each admitted by a receipt under `docs/receipts/`:
 
 - `v3.0.0` (annotated, on `d8b3387`) is a GitHub Release with wheel and sdist, and the container release the hosted C1 service runs. Its public `https://memory.quantumaipartners.com/healthz` reported `package_version` `3.0.0` on 2026-12-01. PyPI has no 3.0.0.
 - `v3.0.1` (annotated, on `96ed99e`) is the PyPI package. It is not deployed.
 - `v3.1.0` (annotated, on `e9ce2ef`) is a GitHub Release (2026-12-01T21:32Z) and the PyPI package, admitted by `docs/receipts/l9-memory-release-3.1.0.md`. It is not deployed: C1 skips it, because it refuses Cursor-Governance's hosted hook writes (fixed in 3.2.0, #226).
+- `v3.2.0` (annotated, on `989fd69`) is a GitHub Release (2026-12-02) and the PyPI package, admitted by `docs/receipts/l9-memory-release-3.2.0.md`. It is not deployed.
 
 Entries below run oldest first.
 
@@ -362,3 +362,31 @@ Work on 3.3.0 is halted and deferred (operator decision DEFER33). Each deferred 
 - #232 (lane SECRET-PII: credentials blocked at review, credentialed URLs redacted, `memory-admission/v4`; decisions D44, D49). 3.2.0's admission policy stays `memory-admission/v3` (#214).
 - GRAPH-ON (b) and (c): the qualification reranker and embedder defaults, and the Graphiti projection and Neo4j graph backend on by default in the hosted profile. The carrier guard (`Dockerfile:100-107`) refuses both backends, so (c) needs a decision on that protected file.
 - SONAR-CI: the SonarCloud Code Analysis check, which fails on `main` and every pull request ("SonarQube Cloud analysis failed").
+
+## 3.3.0 — MEM-STATE-01 day-1 remainder: enumeration, hydrate sections, corrections, and review credentials
+
+Candidate on `main`. It is untagged and has no admission receipt yet. This entry is release preparation, not a release admission. It merges last, after the final release content, and the admission receipt is bound to that tree. The deployment profile admits only `refs/tags/v3.3.0`.
+
+**Deploy precondition (decision D31).** Every Python consumer pins `>=3.1.0` before the final release is deployed. Cursor-Governance's pin bump (CG-PIN, Quantum-L9/Cursor-Governance#1331) is the minimum. C1 serves 3.0.0 today and gets one deploy of the final release (decision D29); it must deploy 3.2.0 or later, because 3.1.0 refuses every hosted hook write (fixed in #226).
+
+Versions: `MEMORY_SCHEMA_VERSION` stays `2.2.0`, and the control plane stays `memory-control-plane/v1`. `ADMISSION_POLICY_VERSION` moves to `memory-admission/v4` (#232, D44). The only DDL is an index: the `references` GIN index (#231), and `_SCHEMA_VERSION` is not bumped (EXECUTABLE_SPEC §3).
+
+### MEM-STATE-01 (`docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md`)
+
+- **`memory.list` keyset enumeration (#230, M-C2).** A separate read operation walks one or more namespaces by a `(recorded_at, record_id)` keyset cursor, with the M-C1 selectors (`author`, `recorded_after`, `idempotency_key`) and tag filters, and no query or ranking; `search` still needs a query and drops zero-relevance records (spec correction X4). MCP schema/handler, CLI and remote client carry it, and the capability manifest lists it. Tests: `tests/conformance/test_store_list_page.py`, `tests/security/test_list_isolation.py`, `tests/unit/test_list_parity.py`.
+- **Hydrate sections, deadline, and dropped-record attribution (#219, M-G).** `HydrationRequest.sections` restricts the search to the chosen memory classes and returns each as a section, even when empty. `deadline_ms` (1..120000) bounds the whole hydrate with one cooperative deadline: Postgres `SET LOCAL statement_timeout`, a SQLite progress handler, planner stage boundaries and per-record allocator checks. Only when the request carried a deadline can an exhausted one return a typed `OperationStatus.DEFERRED` instead of an empty success (option A, CTO answer; L9-UNKNOWN-001). Each section carries per-record attribution: author (`provenance.source_agent_id`), `recorded_at`, and the ranking trust factor as `effective_trust`. A class whose matching records were all dropped appears with its `dropped_record_ids` and an explicit warning. The CLI carries `--section`/`--deadline-ms` (exit 2 = deferred); the remote client sends the new arguments only when set (M-0).
+- **Correction records and the current view (#231, M-E, R3 = AUTHORITY).** A write that carries `corrects:<record_id>` and names the target in `references` is checked at admission in `services/corrections.py`: the tag must be a canonical id, the id must be listed in `references`, and the target must be in the same tenant and namespace, checked only after authorization allows the write (F12). It needs only WRITE and retires nothing (ADR-007 unchanged, F06). Reverse lookup `RecordStore.list_referencing_records` on all three stores; Postgres uses `@> ANY(jsonb[])` on a new GIN index (`idx_records_references`). A hit named by an active correction gets one `matched_by` entry `superseded-pending:<correction id>` per correction and is stably ranked above what it corrects; scores are unchanged, and no response field is added (D22), so a 3.0.1 client parses the marks. Hydrate names each served superseded-pending record in warnings, which `result_digest` does not cover. `MemoryService.current_view` returns the newest active record for a `decision:<id>` or `constraint:<id>` key that no active correction names, as an ordinary authorized, logged search. Retirement stays with maintenance.
+- **Credentials block at quarantine review; credentialed URLs redacted (#232, D44, D49).** Every credential type admission redacts now blocks an automated release of a quarantined record: a record carrying one goes to a person instead of an automated verdict. Credentialed URLs are redacted during normalization, so the content digest carries no secret.
+
+### Release, CI and tests
+
+- **SonarCloud quality-gate wait (#234, D50).** The scan step waits for the background Compute Engine task (`-Dsonar.qualitygate.wait=true`, timeout 300 s), so a processing failure reaches the job log and the job fails instead of a cancelled check reporting it after the fact. The scan is not disabled and no required status changes. This is a diagnostic: while SonarCloud processing fails, `validate` reports it.
+
+### Merged
+
+#219 (`47b70a7`), #232 (`357361a`), #231 (`cb02d67`), #230 (`e879240`).
+
+### Not in 3.3.0
+
+- GRAPH-ON (c): the Graphiti projection and Neo4j graph backend on by default in the hosted profile. It stays design-only in this release: the carrier guard (`Dockerfile:100-107`) refuses both backends, and changing that protected file needs an operator ruling.
+- 3.4.0: M-F export and M-H3 (D-MAINT). `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md` §3 places them in 3.4.0.

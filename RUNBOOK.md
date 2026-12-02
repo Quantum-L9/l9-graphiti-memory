@@ -176,15 +176,18 @@ public `https://memory.quantumaipartners.com/healthz` reported
 `package_version` `3.0.0`, `schema_version` `2.2.0`, contract
 `memory-control-plane/v1` and a healthy `postgres` store on 2026-12-01. The
 deployed release is the `v3.0.0` container (`docs/receipts/l9-memory-release-3.0.0.md`).
-`3.0.1` and `3.1.0` are published and not deployed: `3.1.0` has its tag, its
-GitHub Release and its PyPI package (2026-12-01,
-`docs/receipts/l9-memory-release-3.1.0.md`). C1 does not deploy `3.1.0`,
+`3.0.1`, `3.1.0` and `3.2.0` are published and not deployed: `3.1.0` has its
+tag, its GitHub Release and its PyPI package (2026-12-01,
+`docs/receipts/l9-memory-release-3.1.0.md`), and `3.2.0` has its tag, its
+GitHub Release and its PyPI package (2026-12-02,
+`docs/receipts/l9-memory-release-3.2.0.md`). C1 does not deploy `3.1.0`,
 because it refuses Cursor-Governance's hosted hook writes (fixed in #226).
-`3.2.0` is the candidate on `main`: untagged, with its admission receipt
-pending. The deployment profile admits only `refs/tags/v3.2.0`
+`3.3.0` is the candidate on `main`: untagged, with its admission receipt
+pending. The deployment profile admits only `refs/tags/v3.3.0`
 (`.l9/deployment.yaml`). Before it is deployed, every Python consumer pins
-`>=3.1.0`, Cursor-Governance's pin first (decision D31; `CHANGE_SUMMARY.md`
-3.2.0). C1 gets one deploy of the final release (decision D29).
+`>=3.1.0`, Cursor-Governance's pin first (decision D31; CG-PIN,
+Quantum-L9/Cursor-Governance#1331). C1 gets one deploy of the final release
+(decision D29).
 
 The hosted door is Auth0 OAuth only (ADR-100, 2026-10-27). Signed-agent HMAC
 and static bearer are not hosted doors and are not fallbacks, and Memory stdio
