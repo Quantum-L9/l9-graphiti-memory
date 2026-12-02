@@ -319,7 +319,7 @@ Versions are unchanged: `MEMORY_SCHEMA_VERSION` stays `2.2.0`, and the control p
 ### MEM-STATE-01 (`docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md`)
 
 - **Postgres search predicate from fixed fragments (#211, X5).** Search builds its statement from an ordered table of literal SQL fragments, one per selector, instead of one literal per selector combination. Behaviour is identical, as the store conformance suite shows. This is the prerequisite for M-C1.
-- **Read selectors `author`, `recorded_after`, `idempotency_key` (#215, M-C1).** Pending. Search and hydrate select by writing agent, by transaction time after a point, or by operation key. This entry is updated when #215 merges.
+- **Read selectors `author`, `recorded_after`, `idempotency_key` (#215, M-C1).** Search and hydrate select by writing agent, by transaction time after a point, or by operation key.
 - **Trust capped per door and surface stamped server-side (#210, M-D, decision D14, ADR-044 amendment).** `provenance.source_trust` is capped per door, and a caller may lower it but never raise it. The OAuth surface is stamped as a server-reserved tag. A non-hook caller can no longer forge a `hook-surface:` tag.
 - **Server-side credential redaction and class half-lives (#214, M-D).** Admission redacts GitHub, AWS, Slack and JWT credential shapes as well as OpenAI keys and Bearer values (`ADMISSION_POLICY_VERSION` `memory-admission/v3`). Decisions and constraints decay on their own class half-lives (`RETENTION_POLICY_VERSION` `memory-retention/v3`, ADR-040 amendment).
 - **Governed candidates stored as their real class (#213, M-H1).** A governed-candidate type maps to its `MemoryClass` instead of always `semantic`, and an unknown type is refused with a typed error. The capability manifest lists `session_continuation` and declares its other producer (D20). The hook envelope checks the resolved class (D21).
@@ -348,9 +348,9 @@ Versions are unchanged: `MEMORY_SCHEMA_VERSION` stays `2.2.0`, and the control p
 
 ### Merged
 
-#211 (`197c7ae`), #212 (`365fe06`), #204 (`e3b4b25`), #209 (`ab06ffc`), #213 (`761d78e`), #205 (`e7ce83a`), #214 (`553f87e`), #210 (`3ef44c2`), #221 (`f013382`), #217 (`5bb87a3`), #191 (`f51d6ef`), #222 (`b9e48a5`), #225 (`76cdcf3`), #220 (`818cf49`), #228 (`583fec0`), #226 (`9c86242`), #227 (`7621e86`), #192 (`62a01af`, with #229).
+#211 (`197c7ae`), #212 (`365fe06`), #204 (`e3b4b25`), #209 (`ab06ffc`), #213 (`761d78e`), #205 (`e7ce83a`), #214 (`553f87e`), #210 (`3ef44c2`), #221 (`f013382`), #217 (`5bb87a3`), #191 (`f51d6ef`), #222 (`b9e48a5`), #225 (`76cdcf3`), #220 (`818cf49`), #228 (`583fec0`), #226 (`9c86242`), #227 (`7621e86`), #192 (`62a01af`, with #229), #215 (`df0b1bb`).
 
-Pending in 3.2.0: #215 (M-C1) and #218 (D-MAINT). This entry's PR merges after both.
+Pending in 3.2.0: #218 (D-MAINT). This entry's PR merges after it.
 
 ### Not in 3.2.0
 
