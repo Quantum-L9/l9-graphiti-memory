@@ -65,6 +65,7 @@ from l9_graphite_memory.contracts.class_vocabulary import (
     known_class_spellings,
     resolve_memory_class,
 )
+from l9_graphite_memory.contracts.listing import LIST_DEFAULT_LIMIT, MemoryListRequest
 from l9_graphite_memory.curation import EvidenceBoundProviderReviewer, load_review_provider
 from l9_graphite_memory.curation.procedural import (
     PatternProceduralSynthesizer,
@@ -353,6 +354,36 @@ def cmd_search(args: argparse.Namespace) -> int:
         receipt = runtime.service.search(principal, request)
         _print(receipt)
         return 0 if receipt.status.value != "failed" else 1
+    finally:
+        runtime.close()
+
+
+def _list_request(args: argparse.Namespace, namespaces: tuple[str, ...]) -> MemoryListRequest:
+    return MemoryListRequest(
+        namespaces=namespaces,
+        memory_classes=tuple(args.memory_class),
+        tags=tuple(args.tag),
+        include_superseded=args.include_superseded,
+        include_archived=args.include_archived,
+        include_quarantined=args.include_quarantined,
+        limit=args.limit,
+        cursor=args.cursor,
+        **_read_selector_kwargs(args),
+    )
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    """One page of ``memory.list`` (M-C2): enumeration, no query, no ranking."""
+
+    runtime = _runtime(args)
+    try:
+        resolution, principal = _context(runtime, args)
+        if not resolution.group_id:
+            raise L9MemoryError(resolution.error or "namespace is unresolved")
+        namespaces = tuple(args.namespace) if args.namespace else (resolution.group_id,)
+        receipt = runtime.service.list_page(principal, _list_request(args, namespaces))
+        _print(receipt)
+        return 0
     finally:
         runtime.close()
 
@@ -1298,6 +1329,13 @@ def _remote_search(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
     return 0 if receipt.status.value != "failed" else 1
 
 
+def _remote_list(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
+    settings = _remote_settings(args)
+    namespaces = tuple(args.namespace) or (_remote_namespace(args, settings),)
+    _print(client.list_page(_list_request(args, namespaces)))
+    return 0
+
+
 def _remote_hydrate(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
     settings = _remote_settings(args)
     namespaces = tuple(args.namespace) or (_remote_namespace(args, settings),)
@@ -1457,6 +1495,7 @@ REMOTE_COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "capabilities": _remote_capabilities,
     "hydrate": _remote_hydrate,
     "search": _remote_search,
+    "list": _remote_list,
     "get": _remote_get,
     "write": _remote_write,
     "ingest-governed-candidate": _remote_ingest_governed_candidate,
@@ -1559,6 +1598,18 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--include-workspace", action="store_true")
     search.add_argument("--tag", action="append", default=[])
     _add_read_selector_arguments(search)
+
+    listing = sub.add_parser("list")
+    listing.add_argument("--group-id", default=None)
+    listing.add_argument("--namespace", action="append", default=[])
+    listing.add_argument("--memory-class", type=_memory_class, action="append", default=[])
+    listing.add_argument("--tag", action="append", default=[])
+    listing.add_argument("--include-superseded", action="store_true")
+    listing.add_argument("--include-archived", action="store_true")
+    listing.add_argument("--include-quarantined", action="store_true")
+    listing.add_argument("--limit", type=int, default=LIST_DEFAULT_LIMIT)
+    listing.add_argument("--cursor", default=None)
+    _add_read_selector_arguments(listing)
 
     hydrate = sub.add_parser("hydrate")
     hydrate.add_argument("task")
@@ -1850,6 +1901,7 @@ def main(argv: list[str] | None = None) -> int:
         "resolve": cmd_resolve,
         "write": cmd_write,
         "search": cmd_search,
+        "list": cmd_list,
         "hydrate": cmd_hydrate,
         "get": cmd_get,
         "stats": cmd_stats,

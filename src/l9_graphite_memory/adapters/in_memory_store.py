@@ -44,6 +44,13 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceSelectorRecord,
     source_selectors_for_record,
 )
+from l9_graphite_memory.contracts.listing import (
+    NO_LIST_SELECTORS,
+    ListPosition,
+    ListSelectors,
+    RecordPage,
+    list_order_key,
+)
 from l9_graphite_memory.errors import (
     IdempotencyConflict,
     PhaseLockSnapshotConflict,
@@ -411,6 +418,30 @@ class InMemoryRecordStore:
         ]
         ordered = sorted(records, key=lambda item: item.temporal.recorded_at, reverse=True)
         return ordered if limit is None else ordered[:limit]
+
+    def list_record_page(
+        self,
+        tenant_id: str,
+        namespaces: tuple[str, ...],
+        *,
+        states: tuple[MemoryState, ...],
+        selectors: ListSelectors = NO_LIST_SELECTORS,
+        after: ListPosition | None = None,
+        limit: int,
+    ) -> RecordPage:
+        namespace_set = set(namespaces)
+        state_set = set(states)
+        matches = [
+            record
+            for record in self.records.values()
+            if record.tenant_id == tenant_id
+            and record.namespace in namespace_set
+            and record.state in state_set
+            and selectors.admits(record)
+            and (after is None or after.precedes(record))
+        ]
+        ordered = sorted(matches, key=list_order_key)
+        return RecordPage(records=tuple(ordered[:limit]), has_more=len(ordered) > limit)
 
     def _check_transition(self, event: MemoryStatusEvent) -> MemoryRecord:
         record = self.records.get(event.record_id)

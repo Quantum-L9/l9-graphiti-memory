@@ -59,6 +59,11 @@ from l9_graphite_memory.contracts.identity import (
     hosted_coordinates_from_oauth,
     oauth_grant_claims_operator,
 )
+from l9_graphite_memory.contracts.listing import (
+    LIST_DEFAULT_LIMIT,
+    LIST_MAX_LIMIT,
+    MemoryListRequest,
+)
 from l9_graphite_memory.curation.procedural import (
     PatternProceduralSynthesizer,
     ProceduralSynthesisWorker,
@@ -348,6 +353,35 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "name": "memory.list",
+        "description": (
+            "Enumerate records of authorized namespaces in ascending (recorded_at, record_id) "
+            "order, a page at a time: no query and no ranking. Pass next_cursor back unchanged "
+            "for the next page."
+        ),
+        "inputSchema": _object_schema(
+            {
+                "namespaces": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "memory_classes": {"type": "array", "items": {"type": "string"}},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "author": {"type": "string", "minLength": 1, "maxLength": 200},
+                "recorded_after": {"type": "string", "format": "date-time"},
+                "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 300},
+                "include_superseded": {"type": "boolean", "default": False},
+                "include_archived": {"type": "boolean", "default": False},
+                "include_quarantined": {"type": "boolean", "default": False},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": LIST_MAX_LIMIT,
+                    "default": LIST_DEFAULT_LIMIT,
+                },
+                "cursor": {"type": "string"},
+            },
+            ["namespaces"],
+        ),
+    },
+    {
         "name": "memory.hydrate",
         "description": "Build a bounded, class-aware context bundle for a task.",
         "inputSchema": _object_schema(
@@ -575,6 +609,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
 _READ_ONLY_HANDLERS = frozenset(
     {
         "_search",
+        "_list",
         "_hydrate",
         "_get",
         "_conflicts",
@@ -594,6 +629,7 @@ _CANONICAL_HANDLER_METHODS: dict[str, str] = {
     WRITE_AGENT_TOOL: "_write_agent",
     "memory.write_governed": "_write_governed",
     "memory.search": "_search",
+    "memory.list": "_list",
     "memory.hydrate": "_hydrate",
     "memory.get": "_get",
     "memory.conflicts": "_conflicts",
@@ -1180,6 +1216,22 @@ class MCPToolApplication:
             **_read_selectors(args),
         )
         return self.service.search(principal, request)
+
+    def _list(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
+        request = MemoryListRequest(
+            namespaces=tuple(str(value) for value in args["namespaces"]),
+            memory_classes=tuple(
+                MemoryClass(str(value)) for value in args.get("memory_classes", [])
+            ),
+            tags=tuple(str(value) for value in args.get("tags", [])),
+            include_superseded=bool(args.get("include_superseded", False)),
+            include_archived=bool(args.get("include_archived", False)),
+            include_quarantined=bool(args.get("include_quarantined", False)),
+            limit=int(args.get("limit", LIST_DEFAULT_LIMIT)),
+            cursor=None if args.get("cursor") is None else str(args["cursor"]),
+            **_read_selectors(args),
+        )
+        return self.service.list_page(principal, request)
 
     def _hydrate(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
         return self.service.hydrate(

@@ -50,6 +50,13 @@ from .evidence import (
     SpreadsheetSourceLocator,
 )
 from .identity import MemoryPrincipal
+from .listing import (
+    LIST_CANONICALIZATION,
+    ListPosition,
+    MemoryListReceipt,
+    MemoryListRequest,
+    encode_list_cursor,
+)
 from .maintenance import (
     ALL_MAINTENANCE_OPERATIONS,
     MaintenanceAction,
@@ -129,6 +136,7 @@ __all__ = [
     "CLI_OPERATION_COMMANDS",
     "LEGACY_PROVIDER_TYPE",
     "LIFECYCLE_OPERATIONS",
+    "LIST_CANONICALIZATION",
     "MCP_OPERATION_TOOLS",
     "QUARANTINE_REVIEW_POLICY_VERSION",
     "SEARCH_SELECTOR_CANONICALIZATION",
@@ -168,6 +176,7 @@ __all__ = [
     "LifecycleTransition",
     "LifecycleTransitionReceipt",
     "LineSourceLocator",
+    "ListPosition",
     "MaintenanceAction",
     "MaintenanceOperation",
     "MaintenanceRequest",
@@ -175,6 +184,8 @@ __all__ = [
     "MaintenanceStatus",
     "MemoryAssertion",
     "MemoryClass",
+    "MemoryListReceipt",
+    "MemoryListRequest",
     "MemoryPrincipal",
     "MemoryRecord",
     "MemorySearchRequest",
@@ -221,6 +232,7 @@ __all__ = [
     "WriteStatus",
     "build_capabilities",
     "coerce_utc",
+    "encode_list_cursor",
     "require_utc",
     "utc_now",
 ]

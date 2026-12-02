@@ -215,13 +215,16 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # expansion of the @l9-repositories grant token).
         # Re-pinned 148 -> 149 for ADR-108: authz/hook_principal.py (the
         # envelope-bound hook principal).
-        # Re-pinned 149 -> 150 for MEM-STATE-01 M-G (2026-12-01, D35):
+        # Re-pinned 149 -> 150 for MEM-STATE-01 M-C2 (2026-12-01):
+        # contracts/listing.py (the memory.list contract and keyset cursor).
+        # Re-pinned 150 -> 151 for MEM-STATE-01 M-G (2026-12-01, D35):
         # retrieval/deadline.py (the cooperative hydrate deadline and the
         # per-query store bounds).
-        # Re-pinned 150 -> 151 for MEM-STATE-01 M-E (2026-12-01, D41):
+        # Re-pinned 151 -> 152 for MEM-STATE-01 M-E (2026-12-01, D41):
         # services/corrections.py (correction admission and read-side ranking).
-        "151 production files pass",
-        r"PASS: 151 production Python files",
+        # All three lanes' files are on the production surface.
+        "152 production files pass",
+        r"PASS: 152 production Python files",
     ),
     CheckSpec(
         "V-012",
@@ -310,8 +313,10 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # canonical tool inventory.
         # Re-pinned 33 -> 44 for ADR-090: ten memory.graph.<operation> tools
         # plus memory.graph.capabilities join the canonical inventory.
-        "44 tools and required surfaces load",
-        r"44 tools loaded",
+        # Re-pinned 44 -> 45 for MEM-STATE-01 M-C2 (2026-12-01): memory.list
+        # joins the canonical inventory.
+        "45 tools and required surfaces load",
+        r"45 tools loaded",
     ),
     CheckSpec(
         "V-021",

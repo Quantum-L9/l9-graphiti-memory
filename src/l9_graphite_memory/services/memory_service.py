@@ -52,7 +52,10 @@ from l9_graphite_memory.contracts import (
     LegacyProjectionReleaseReceipt,
     LifecycleTransition,
     LifecycleTransitionReceipt,
+    ListPosition,
     MemoryClass,
+    MemoryListReceipt,
+    MemoryListRequest,
     MemoryPrincipal,
     MemoryRecord,
     MemorySearchRequest,
@@ -75,6 +78,7 @@ from l9_graphite_memory.contracts import (
     TemporalCoordinates,
     WriteReceipt,
     WriteStatus,
+    encode_list_cursor,
 )
 from l9_graphite_memory.contracts.generated_data import (
     RevalidationRequirement,
@@ -2549,3 +2553,48 @@ class MemoryService:
 
     def stats(self) -> dict[str, object]:
         return self.store.stats()
+
+    def list_page(
+        self, principal: MemoryPrincipal, request: MemoryListRequest
+    ) -> MemoryListReceipt:
+        """One page of ``memory.list`` (M-C2): an enumeration, not a search.
+
+        Every namespace needs a read grant. Quarantined records are visible to
+        an administrator only, as for ``get``; deleted records are never
+        listed. The page is confined to the principal's own tenant by the
+        store's predicate.
+        """
+
+        namespaces = tuple(dict.fromkeys(request.namespaces))
+        for namespace in namespaces:
+            self.namespace_policy.require(principal, AuthorizationAction.READ, namespace)
+        if request.include_quarantined and not principal.is_admin:
+            raise AuthorizationError("quarantined records require administrator authority")
+        states = request.states()
+        page = self.store.list_record_page(
+            principal.tenant_id,
+            namespaces,
+            states=states,
+            selectors=request.selectors(),
+            after=request.position(),
+            limit=request.limit,
+        )
+        next_cursor = (
+            encode_list_cursor(
+                ListPosition.of(page.records[-1]), filter_digest=request.filter_digest()
+            )
+            if page.has_more and page.records
+            else None
+        )
+        return MemoryListReceipt(
+            namespaces_authorized=namespaces,
+            states=states,
+            memory_classes=request.memory_classes,
+            tags=request.tags,
+            author=request.author,
+            recorded_after=request.recorded_after,
+            idempotency_key=request.idempotency_key,
+            limit=request.limit,
+            records=page.records,
+            next_cursor=next_cursor,
+        )

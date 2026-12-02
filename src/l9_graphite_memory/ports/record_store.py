@@ -43,6 +43,12 @@ from l9_graphite_memory.contracts.generated_data import (
     SourceInvalidationEvent,
     SourceSelectorRecord,
 )
+from l9_graphite_memory.contracts.listing import (
+    NO_LIST_SELECTORS,
+    ListPosition,
+    ListSelectors,
+    RecordPage,
+)
 
 from .phase_lock import PhaseLockPrecondition
 from .service_capability import ServiceWriteCapability
@@ -257,6 +263,27 @@ class RecordStore(Protocol):
         digest is computed over the complete active set, so the service must be
         able to read the same set the store re-verifies in-transaction; a
         bounded listing there would make the two digests disagree (ADR-079).
+        """
+
+    def list_record_page(
+        self,
+        tenant_id: str,
+        namespaces: tuple[str, ...],
+        *,
+        states: tuple[MemoryState, ...],
+        selectors: ListSelectors = NO_LIST_SELECTORS,
+        after: ListPosition | None = None,
+        limit: int,
+    ) -> RecordPage:
+        """One page of ``memory.list``, in ascending ``(recorded_at, record_id)`` order.
+
+        Every filter is part of the store's own predicate: tenant, namespaces,
+        lifecycle states, and every selector in ``selectors``, each matched as
+        :meth:`ListSelectors.admits` defines it. ``after`` is exclusive: the page starts at the first
+        record strictly after that position, with ties on ``recorded_at``
+        broken by ``record_id`` as canonical lowercase text, so all stores
+        return the same pages. ``has_more`` is proven by reading one row past
+        ``limit``.
         """
 
     def transition_state(
