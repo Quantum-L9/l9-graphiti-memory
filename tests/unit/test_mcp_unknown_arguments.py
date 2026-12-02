@@ -43,9 +43,11 @@ class _RecordingService(MemoryService):
     def __init__(self) -> None:
         super().__init__(InMemoryRecordStore(), NullProjection())
         self.searches = 0
+        self.last_request: Any = None
 
     def search(self, *args: Any, **kwargs: Any) -> Any:
         self.searches += 1
+        self.last_request = args[1] if len(args) > 1 else kwargs.get("request")
         return super().search(*args, **kwargs)
 
 
@@ -62,10 +64,10 @@ def test_an_unknown_search_selector_is_refused_not_ignored() -> None:
         tools.call(
             PRINCIPAL,
             "memory.search",
-            {"query": "x", "namespaces": ["repo"], "author": "someone-else"},
+            {"query": "x", "namespaces": ["repo"], "future_selector": "someone-else"},
         )
     assert isinstance(caught.value, ValueError)
-    assert "author" in str(caught.value)
+    assert "future_selector" in str(caught.value)
     assert "invalid memory.search arguments" in str(caught.value)
     assert service.searches == 0
 
@@ -76,6 +78,30 @@ def test_a_declared_selector_still_searches() -> None:
     receipt = tools.call(PRINCIPAL, "memory.search", {"query": "x", "namespaces": ["repo"]})
     assert receipt.query == "x"
     assert service.searches == 1
+
+
+def test_the_m_c1_selectors_are_declared_and_reach_the_search() -> None:
+    """``author``, ``recorded_after`` and ``idempotency_key`` are declared on
+    memory.search (M-C1), so the guard admits them and the service sees them."""
+
+    service = _RecordingService()
+    tools = MCPToolApplication(service)
+    tools.call(
+        PRINCIPAL,
+        "memory.search",
+        {
+            "query": "x",
+            "namespaces": ["repo"],
+            "author": "agent-a",
+            "recorded_after": "2026-12-01T00:00:00Z",
+            "idempotency_key": "op-1",
+        },
+    )
+    assert service.searches == 1
+    request = service.last_request
+    assert request.author == "agent-a"
+    assert request.recorded_after.isoformat() == "2026-12-01T00:00:00+00:00"
+    assert request.idempotency_key == "op-1"
 
 
 def test_an_unknown_write_argument_writes_nothing() -> None:
@@ -109,7 +135,7 @@ def test_the_server_reports_it_as_a_typed_invalid_request() -> None:
             "method": "tools/call",
             "params": {
                 "name": "memory.search",
-                "arguments": {"query": "x", "namespaces": ["repo"], "author": "a"},
+                "arguments": {"query": "x", "namespaces": ["repo"], "future_selector": "a"},
             },
         },
         PRINCIPAL,
@@ -120,5 +146,5 @@ def test_the_server_reports_it_as_a_typed_invalid_request() -> None:
     body = json.loads(result["content"][0]["text"])
     assert body["error"] == "UnknownToolArgumentsError"
     assert body["failure"] == "invalid_request"
-    assert "author" in body["message"]
+    assert "future_selector" in body["message"]
     assert service.searches == 0

@@ -556,6 +556,8 @@ with `du -h`.
 
 Run on C1 as `root`. Stop at the first check that fails.
 
+- [ ] **Precondition for the C1 deploy:** every Python consumer of the memory client pins l9-graphite-memory ≥3.1.0 (Cursor-Governance CG-PIN at minimum). From 3.2.0 a pre-M-0 (3.0.x) client refuses the capability receipt (D31).
+
 1. **[not run on C1]** Docker answers:
 
    ```bash

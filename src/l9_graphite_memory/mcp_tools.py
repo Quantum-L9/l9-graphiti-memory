@@ -337,6 +337,10 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                     "default": 20,
                 },
                 "tags": {"type": "array", "items": {"type": "string"}},
+                # M-C1 read selectors (canonicalization v2).
+                "author": {"type": "string", "minLength": 1, "maxLength": 200},
+                "recorded_after": {"type": "string", "format": "date-time"},
+                "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 300},
             },
             ["query", "namespaces"],
         ),
@@ -364,6 +368,10 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                     "default": 40,
                 },
                 "tags": {"type": "array", "items": {"type": "string"}},
+                # M-C1 read selectors (canonicalization v2).
+                "author": {"type": "string", "minLength": 1, "maxLength": 200},
+                "recorded_after": {"type": "string", "format": "date-time"},
+                "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 300},
             },
             ["task", "namespaces"],
         ),
@@ -950,6 +958,19 @@ _LOCAL_DISTILL_AUTH_METHODS = frozenset(
 )
 
 
+def _read_selectors(args: dict[str, Any]) -> dict[str, Any]:
+    """The M-C1 read selectors in ``args``, typed; absent ones stay unset."""
+
+    selectors: dict[str, Any] = {}
+    if args.get("author") is not None:
+        selectors["author"] = str(args["author"])
+    if args.get("recorded_after") is not None:
+        selectors["recorded_after"] = _dt(args["recorded_after"])
+    if args.get("idempotency_key") is not None:
+        selectors["idempotency_key"] = str(args["idempotency_key"])
+    return selectors
+
+
 class MCPToolApplication:
     """Convert tool payloads to typed requests and call MemoryService."""
 
@@ -1148,6 +1169,7 @@ class MCPToolApplication:
             min_confidence=float(args.get("min_confidence", 0.0)),
             limit=int(args.get("limit", 20)),
             tags=tuple(str(value) for value in args.get("tags", [])),
+            **_read_selectors(args),
         )
         return self.service.search(principal, request)
 
@@ -1165,6 +1187,7 @@ class MCPToolApplication:
                 token_budget=int(args.get("token_budget", 1_200)),
                 max_records=int(args.get("max_records", 40)),
                 tags=tuple(str(value) for value in args.get("tags", [])),
+                **_read_selectors(args),
             ),
         )
 
