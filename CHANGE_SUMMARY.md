@@ -5,8 +5,8 @@ path: CHANGE_SUMMARY.md
 layer: repository
 owner: memory-control-plane
 status: active
-version: 2.3.0
-updated: 2026-12-01
+version: 2.4.0
+updated: 2026-12-02
 /L9_META -->
 
 # Change Summary
@@ -387,3 +387,11 @@ Versions: `MEMORY_SCHEMA_VERSION` stays `2.2.0`, and the control plane stays `me
 - SONAR-CI (#234, D50). The diagnostic pull request adds `-Dsonar.qualitygate.wait=true` so a failed SonarCloud Compute Engine task reaches the job log. The diagnostic succeeded at what it was built to show: the CE task fails server-side (`CE Task finished abnormally with status: FAILED`) on every attempt, so the wait turns a silently cancelled check into a red `validate` job. The wait is not merged until SonarCloud processes this project again; merging it now would make every pull request's `validate` red for a server-side cause.
 - GRAPH-ON (c): the Graphiti projection and Neo4j graph backend on by default in the hosted profile. It stays design-only in this release: the carrier guard (`Dockerfile:100-107`) refuses both backends, and changing that protected file needs an operator ruling.
 - 3.4.0: M-F export and M-H3 (D-MAINT). `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md` §3 places them in 3.4.0.
+
+## Unreleased — maintenance executes on C1 through l9-deploy (D-MAINT)
+
+Not in 3.3.0: the released workflow ran the maintain job on `ubuntu-latest`, which cannot reach the canonical store (no published port; the name resolves only on C1's `l9-runtime`). The fix is a workflow-and-documentation change with no package code, so it needs no new tag to take effect; it is recorded here for the next release (3.4.0).
+
+- `.github/workflows/nightly-maintenance.yml` remains the single schedule (MAINT-SCHED1) and the 02:00 America/New_York gate. It now dispatches `Quantum-L9/l9-deploy`'s `memory-maintenance.yml` with the tenant, concrete grants, narrowing override, apply flag, backup id, and reason, then watches the run with `--exit-status`. The memory repository holds no database credential; the organization secret `GH_TOKEN` (deployment broker token) dispatches.
+- The l9-deploy workflow runs on C1's self-hosted deployment runner and executes `l9-memory maintain --all-granted` inside the release container `l9-graphiti-memory-app-1` (`docker exec`), which carries the store DSN. It uploads the maintenance receipt as an artifact with 90-day retention (DMAINT1: first run is a release-sealed dry run; the master merges).
+- ADR-075 gains the 2026-12-02 amendment; RUNBOOK "Nightly scheduled run" documents the dispatcher and the `GH_TOKEN` setting. Tests: `tests/unit/test_nightly_maintenance_schedule.py`.

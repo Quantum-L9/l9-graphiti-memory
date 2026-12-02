@@ -7,8 +7,8 @@ path: docs/adr/ADR-075-scheduled-canonical-memory-maintenance.md
 layer: adr
 owner: memory-control-plane
 status: active
-version: 2.3.0
-updated: 2026-11-22
+version: 2.4.0
+updated: 2026-12-02
 /L9_META -->
 
 
@@ -292,3 +292,46 @@ profile command and the unchanged schema pin.
 **Rollback.** Restore the previous per-namespace workflow loop. Do not put a
 maintenance command back on the deployment profile unless one admitted
 upstream contract is the only schedule.
+
+## Amendment 2026-12-02 — The command runs on C1 through l9-deploy (D-MAINT)
+
+**Status:** Records the master decision Q3 (D-MAINT) for the released
+maintenance workflow. It completes decision 3 of the 2026-12-01 amendment:
+the database stays unpublished, and the command now executes where it can
+reach the store.
+
+**Context.** The 3.2.0 and 3.3.0 workflows declared `runs-on: ubuntu-latest`
+for the maintain job. The canonical store publishes no host port and its
+container name resolves only on C1's `l9-runtime` network (decision 3 above,
+EXECUTABLE_SPEC X2), so a GitHub-hosted runner could never reach it: the
+schedule could not do the work it was released to do.
+
+**Decision.**
+
+1. `.github/workflows/nightly-maintenance.yml` remains the only schedule
+   (MAINT-SCHED1) and the only gate (02:00 America/New_York). It no longer
+   runs `l9-memory maintain` itself. It dispatches
+   `Quantum-L9/l9-deploy`'s `memory-maintenance.yml` with the tenant, the
+   concrete grants, the optional narrowing override, the apply flag, the
+   backup id, and a reason, and it waits for that run's result.
+2. The l9-deploy workflow runs on C1's self-hosted deployment runner inside
+   the release container `l9-graphiti-memory-app-1` (`docker exec`), which
+   carries the store DSN on `l9-runtime`. The memory repository holds no
+   database credential. Dispatch uses the organization secret `GH_TOKEN`
+   (deployment broker token), the same secret `release-container.yml` uses.
+3. DMAINT1: the first l9-deploy run is a dry run, sealed by this release; it
+   needs no per-run approval and no two-review process. The master merges the
+   l9-deploy change. The maintenance receipt is uploaded as an artifact with
+   90-day retention.
+4. A failing receipt still fails both runs: the l9-deploy job exits non-zero
+   and the dispatching nightly run watches it with `--exit-status`.
+
+**Validation.** `tests/unit/test_nightly_maintenance_schedule.py` covers the
+dispatch step, the absent database credential, the absent upload in this
+repository, the single schedule, the grants/override separation, and
+backup-before-apply. l9-deploy's `tests/workflows/test_workflows.py` covers
+its new workflow's runner labels, approval gate, and pinned actions.
+
+**Rollback.** Remove the dispatch and watch steps and restore the previous
+in-repo maintain command only on a runner that can reach the store. Do not
+publish the database port to make a hosted runner work.

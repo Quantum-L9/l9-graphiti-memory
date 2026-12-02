@@ -5,8 +5,8 @@ path: RUNBOOK.md
 layer: repository
 owner: memory-control-plane
 status: active
-version: 2.3.0
-updated: 2026-12-01
+version: 2.4.0
+updated: 2026-12-02
 /L9_META -->
 
 # Runbook
@@ -1038,21 +1038,17 @@ Consolidation is additive: it writes a derived record citing its sources and mar
 
 GitHub evaluates cron in UTC only, so the workflow fires at both 06:00 and 07:00 UTC (02:00 EDT and 02:00 EST) and `tools/ci/nightly_maintenance_gate.py` admits exactly one. On the spring-forward date, when 02:00 local does not exist, the gate admits the 03:00 firing so the day is not skipped.
 
-The runner is a caller, not a replica. It reaches the shared canonical store over the network (ADR-072) and never creates, caches, uploads, downloads, or commits a database file.
-
+The runner is a caller, not a replica. It does not run the command itself: the canonical store publishes no host port and its name resolves only on C1's `l9-runtime` network (ADR-075, amendment 2026-12-01 decision 3), so a GitHub-hosted runner cannot reach it. The workflow dispatches `Quantum-L9/l9-deploy`'s `memory-maintenance.yml`, which runs `l9-memory maintain` inside the release container `l9-graphiti-memory-app-1` on C1. The container carries the store DSN; this repository holds no database credential, and the run never creates, caches, uploads, downloads, or commits a database file.
 Configure before enabling:
-
 | Setting | Kind | Purpose |
 |---|---|---|
-| `L9_MEMORY_POSTGRES_DSN` | environment secret | shared canonical store; TLS required when reached over a network (on-host C1 container excepted, see "Hosted Memory on C1") |
+| `GH_TOKEN` | organization secret | deployment broker token; dispatches `Quantum-L9/l9-deploy` `memory-maintenance.yml` and watches its run. The same secret `release-container.yml` already uses. |
 | `L9_MEMORY_TENANT_ID` | environment variable | tenant the run operates in |
 | `L9_MEMORY_MAINTENANCE_GRANTS` | environment variable | comma-separated concrete namespaces the nightly principal may read and maintain. This is the grant. A wildcard is not concrete and is not run. |
 | `L9_MEMORY_MAINTENANCE_NAMESPACES` | environment variable | optional narrowing override. Every name must already be a concrete grant. A name that is not granted fails the run before any namespace is maintained. Blank means every concrete grant. |
 | `L9_MEMORY_MAINTENANCE_BACKUP_ID` | environment variable | id of a verified backup. A manual apply without this, or the dispatch `backup_id`, is refused. |
-
-Scope the credential to the `memory-maintenance` GitHub environment. The workflow grants the run `MAINTAIN` and the read that maintenance needs — it sets no write, promote, or administrator namespaces, and the database role it connects as should be similarly restricted. The override is not copied into the grant.
-
-The only schedule is this workflow. It calls `l9-memory maintain --all-granted`. It does not publish the database, and the deployment profile does not add a second maintenance command. An unattended firing is a dry run. `workflow_dispatch` applies only when `apply` is checked and a verified backup id is present. A dispatch `namespace` is the same narrowing override for that run only.
+Scope the settings to the `memory-maintenance` GitHub environment. The workflow grants the run `MAINTAIN` and the read that maintenance needs — it sets no write, promote, or administrator namespaces, and the database role the container connects as should be similarly restricted. The override is not copied into the grant.
+The only schedule is this workflow. It dispatches `l9-memory maintain --all-granted` into the release container through l9-deploy (D-MAINT). It does not publish the database, and the deployment profile does not add a second maintenance command. An unattended firing is a dry run. `workflow_dispatch` applies only when `apply` is checked and a verified backup id is present. A dispatch `namespace` is the same narrowing override for that run only. The l9-deploy run uploads the maintenance receipt as an artifact with 90-day retention.
 
 ## Rebuilding a projection
 
