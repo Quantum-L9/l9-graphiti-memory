@@ -70,6 +70,10 @@
 		{
 			"node_id": "tests/unit/test_nightly_maintenance_schedule.py::test_scheduled_runs_apply_and_manual_runs_default_to_dry_run",
 			"reason": "Renamed by the MAINT-SCHED1 maintenance simplification (C1 maintenance brief; decision D15 revised): the unattended nightly run is now a dry run, grants are the principal's concrete namespaces, and apply requires a verified backup id. Replacement asserting the new contract: tests/unit/test_nightly_maintenance_schedule.py::test_unattended_run_is_a_dry_run_and_apply_requires_a_backup (one schedule, --all-granted over concrete grants, a dispatch namespace is a narrowing override, and no --apply without a backup id)."
+		},
+		{
+			"node_id": "tests/deployment/carrier/test_deployment_profile.py::test_the_maintenance_command_runs_as_the_maintain_only_principal",
+			"reason": "Behaviour removed by the MAINT-SCHED1 maintenance simplification (C1 maintenance brief; decisions D15 and D26 stay in the campaign log as history): the deployment profile no longer declares a maintenance command at all, because the only maintenance schedule is .github/workflows/nightly-maintenance.yml and this repository does not SSH to C1. Replacement asserting the new contract: tests/deployment/carrier/test_deployment_profile.py::test_the_profile_does_not_declare_a_second_maintenance_schedule (the profile and the l9-deploy v2 schema have no 'maintenance' property)."
 		}
 	]
 }
