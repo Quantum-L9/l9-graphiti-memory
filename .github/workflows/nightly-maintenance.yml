@@ -23,14 +23,18 @@ on:
   workflow_dispatch:
     inputs:
       namespace:
-        description: Namespace to maintain
-        required: true
+        description: Optional comma-separated narrowing override. Empty uses every concrete MAINTAIN grant.
+        required: false
         type: string
       apply:
-        description: Apply the plan (unchecked runs a dry run)
+        description: Apply the plan. Refused unless a verified backup id is also given.
         required: false
         default: false
         type: boolean
+      backup_id:
+        description: Verified backup id. Required when apply is checked.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -96,10 +100,13 @@ jobs:
           L9_MEMORY_PROJECTION_BACKEND: none
           L9_MEMORY_LOCAL_PRINCIPAL_ID: nightly-maintenance
           L9_MEMORY_LOCAL_TENANT_ID: ${{ vars.L9_MEMORY_TENANT_ID }}
-          L9_MEMORY_LOCAL_READ_NAMESPACES: ${{ vars.L9_MEMORY_MAINTENANCE_NAMESPACES }}
-          # Least privilege: MAINTAIN only. No write, promote, archive, or
+          # Grants are the principal's concrete namespaces, not the override.
+          # Least privilege: READ and MAINTAIN only. No write, promote, or
           # administrator grant is issued to the scheduled principal.
-          L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES: ${{ vars.L9_MEMORY_MAINTENANCE_NAMESPACES }}
+          L9_MEMORY_LOCAL_READ_NAMESPACES: ${{ vars.L9_MEMORY_MAINTENANCE_GRANTS }}
+          L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES: ${{ vars.L9_MEMORY_MAINTENANCE_GRANTS }}
+          L9_MEMORY_MAINTENANCE_NAMESPACES: ${{ vars.L9_MEMORY_MAINTENANCE_NAMESPACES }}
+          L9_MEMORY_MAINTENANCE_BACKUP_ID: ${{ vars.L9_MEMORY_MAINTENANCE_BACKUP_ID }}
           L9_MEMORY_JSON_LOGS: 'true'
           # Every expression below is bound to an environment variable rather
           # than interpolated into the script. workflow_dispatch inputs are
@@ -107,32 +114,31 @@ jobs:
           # run block would let it be read as shell (githubactions:S7630).
           INPUT_NAMESPACE: ${{ inputs.namespace }}
           INPUT_APPLY: ${{ inputs.apply }}
+          INPUT_BACKUP_ID: ${{ inputs.backup_id }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
-          CONFIGURED_NAMESPACES: ${{ vars.L9_MEMORY_MAINTENANCE_NAMESPACES }}
         run: |
           set -euo pipefail
-          NAMESPACE="${INPUT_NAMESPACE:-}"
-          if [ -z "$NAMESPACE" ]; then
-            NAMESPACE="${CONFIGURED_NAMESPACES:-}"
+          # A dispatch namespace narrows this run only. It never becomes a grant.
+          if [ -n "${INPUT_NAMESPACE:-}" ]; then
+            export L9_MEMORY_MAINTENANCE_NAMESPACES="${INPUT_NAMESPACE}"
           fi
-          if [ -z "$NAMESPACE" ]; then
-            echo "no maintenance namespace configured" >&2
-            exit 1
+          APPLY=''
+          REASON="nightly maintenance run ${RUN_ID}"
+          if [ "${EVENT_NAME}" = 'workflow_dispatch' ] && [ "${INPUT_APPLY}" = 'true' ]; then
+            BACKUP="${INPUT_BACKUP_ID:-${L9_MEMORY_MAINTENANCE_BACKUP_ID:-}}"
+            if [ -z "$BACKUP" ]; then
+              echo "refusing to apply without a verified backup id" >&2
+              exit 1
+            fi
+            APPLY='--apply'
+            REASON="nightly maintenance run ${RUN_ID} backup ${BACKUP}"
           fi
-          APPLY='--apply'
-          if [ "${EVENT_NAME}" = 'workflow_dispatch' ] \
-             && [ "${INPUT_APPLY}" != 'true' ]; then
-            APPLY=''
-          fi
-          for ns in $(echo "$NAMESPACE" | tr ',' ' '); do
-            echo "== maintaining $ns =="
-            l9-memory maintain \
-              --group-id "$ns" \
-              --reason "nightly maintenance run ${RUN_ID}" \
-              $APPLY \
-              | tee "maintenance-$ns.json"
-          done
+          l9-memory maintain \
+            --all-granted \
+            --reason "$REASON" \
+            $APPLY \
+            | tee maintenance-all-granted.json
 
       - name: Upload maintenance receipts
         if: always() && steps.gate.outputs.should_run == 'true'
