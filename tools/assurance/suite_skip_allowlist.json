@@ -67,6 +67,13 @@
 			"justification": "The validate job does not build the carrier image (#101). release-container.yml builds it, runs tests/deployment/carrier in full, and fails the release if any carrier test skips."
 		},
 		{
+			"id": "SKIP-010",
+			"kind": "skip",
+			"pattern": "G34-D live HTTP qualification needs L9_QUAL_GRAPHITI_MCP_URL",
+			"profiles": ["ci", "local"],
+			"justification": "The G34-D live HTTP suite needs the Manus-provisioned Graphiti MCP server and the fresh Neo4j/GDS substrate; the validate job has neither. It runs on C1 against that server and its receipt is release evidence."
+		},
+		{
 			"id": "SKIP-101",
 			"kind": "skip",
 			"pattern": "L9_MEMORY_TEST_POSTGRES_DSN is not set; .*",
