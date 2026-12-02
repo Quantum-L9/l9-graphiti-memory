@@ -47,12 +47,16 @@ Graphiti MCP server, or it would contradict the environment it documents.
 `L9_MEMORY_GRAPH_REQUIRED` stays unset (`false`). A Neo4j outage must not take
 canonical PostgreSQL memory offline; instead `/readyz` publishes the `graph`
 block (`enabled`, `healthy`, `required`, `ready`) whenever the reader exists,
-and `readiness.full_capability` distinguishes degraded from full graph-ready
-(G34-08). The release proof must show the graph block healthy on the live
-deploy; the health gate itself remains `/readyz` 200 on the canonical store.
-The manifest target keeps `required: false` for the same reason: the app must
-start before the MCP server is reachable, and the projection component reports
-its own state.
+and the release proof must show that block healthy on the live deploy
+(G34-08). `readiness.full_capability` is **not** the graph indicator: it is
+true only when all five families are selected and healthy (ADR-097), and this
+release intentionally leaves active memory and awareness disabled, so it stays
+false even when Graphiti and Neo4j work perfectly. Graph acceptance is
+evidenced by the `graph` block, outbox lag/dead-letter and worker status, and
+successful governed graph operations; `/readyz` HTTP 200 alone establishes
+only canonical-store health. The manifest target keeps `required: false` for
+the same reason: the app must start before the MCP server is reachable, and
+the projection component reports its own state.
 
 ## The worker and the l9-deploy schema
 

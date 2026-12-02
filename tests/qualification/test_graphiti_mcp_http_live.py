@@ -24,8 +24,14 @@ Environment:
 - ``L9_QUAL_GRAPHITI_MCP_URL`` (required to run): server base URL; the
   transport appends ``/mcp`` unless already present.
 - ``L9_QUAL_GRAPHITI_MCP_TOKEN`` (optional): bearer token for the server.
-- ``L9_QUAL_GRAPHITI_MCP_VERSION`` (optional): expected ``serverInfo.version``
-  from the MCP handshake; set it to the pinned identity being qualified.
+- ``L9_QUAL_MCP_SDK_VERSION`` (default ``1.27.2``): expected
+  ``serverInfo.version`` from the MCP handshake. The pinned Graphiti server
+  constructs ``FastMCP('Graphiti Agent Memory')`` without a version, so the
+  SDK reports the installed ``mcp`` package version (``1.27.2`` in the
+  pinned ``mcp_server/uv.lock``), not the Graphiti core version. The Graphiti
+  core identity (``0.30.2``) is proven separately from the image: its digest
+  and ``/app/mcp/.graphiti-core-version`` file are recorded in the
+  qualification receipt; the handshake cannot and must not assert it.
 - ``L9_QUAL_INGEST_TIMEOUT_SECONDS`` (default 180): how long a queued episode
   may take to appear in ``get_episodes`` before the test fails. A queued ack
   is not confirmed ingestion (G34-04).
@@ -42,7 +48,6 @@ session-expiry re-handshake is covered by the unit wire tests.
 """
 from __future__ import annotations
 
-import json
 import os
 import time
 import uuid
@@ -65,6 +70,12 @@ from l9_graphite_memory.services.outbox_worker import OutboxWorker
 from l9_graphite_memory.transport import HttpMcpTransport
 
 _MCP_URL = os.environ.get("L9_QUAL_GRAPHITI_MCP_URL", "").strip()
+
+#: The pinned server names its FastMCP instance exactly this, and the pinned
+#: lockfile resolves ``mcp`` 1.27.2. A successor is a reviewed environment
+#: change, never a silent default.
+_MCP_SERVER_NAME = "Graphiti Agent Memory"
+_MCP_SDK_VERSION = (os.environ.get("L9_QUAL_MCP_SDK_VERSION") or "1.27.2").strip()
 
 pytestmark = [
     pytest.mark.skipif(
@@ -182,6 +193,54 @@ def _confirm(world, tenant: str, record_id: uuid.UUID) -> None:
     _wait_until(listed, description=f"episode for record {record_id} to be confirmed")
 
 
+def _facts(result: object) -> list[dict]:
+    """The ``facts`` list of a FactSearchResponse, refusing any other shape."""
+
+    assert isinstance(result, dict), result
+    assert "error" not in result, result
+    facts = result.get("facts")
+    assert isinstance(facts, list), result
+    return facts
+
+
+def _known_episode_uuids(world, group_id: str) -> set[str]:
+    listing = world.transport.call_tool(
+        "get_episodes", {"group_ids": [group_id], "max_episodes": 100}
+    )
+    assert isinstance(listing, dict) and "error" not in listing, listing
+    episodes = listing.get("episodes")
+    assert isinstance(episodes, list), listing
+    return {
+        str(item["uuid"])
+        for item in episodes
+        if isinstance(item, dict) and item.get("uuid")
+    }
+
+
+def assert_scoped_facts(
+    facts: list[dict], *, group_id: str, known_episodes: set[str], limit: int
+) -> None:
+    """Every returned fact must stay inside the requested scope and cite support.
+
+    An empty list is valid (real extraction is not deterministic). The
+    counterexample this rejects is a search that answers with facts from
+    another group, exceeds ``max_facts``, or drops the episode that produced
+    the fact.
+    """
+
+    assert len(facts) <= limit, f"{len(facts)} facts exceed max_facts={limit}"
+    for fact in facts:
+        assert fact.get("group_id") == group_id, fact
+        assert isinstance(fact.get("uuid"), str) and fact["uuid"], fact
+        assert fact.get("source_node_uuid"), fact
+        assert fact.get("target_node_uuid"), fact
+        supporting = fact.get("episodes") or []
+        assert supporting, f"fact has no episode support: {fact!r}"
+        assert set(map(str, supporting)) <= known_episodes, (
+            f"fact cites episodes outside the requested group: {fact!r}"
+        )
+
+
 def _retire_created(world) -> None:
     for tenant, record_id in world.created:
         group_id = graph_group_id(tenant, world.ns)
@@ -203,13 +262,12 @@ def test_actual_server_identity_and_pinned_tool_surface(world) -> None:
         "the actual Graphiti MCP server did not report serverInfo in initialize; "
         "the pinned identity cannot be proven"
     )
-    assert world.transport.server_info.get("name"), world.transport.server_info
-    expected_version = os.environ.get("L9_QUAL_GRAPHITI_MCP_VERSION", "").strip()
-    if expected_version:
-        assert world.transport.server_info.get("version") == expected_version, (
-            f"server reported {world.transport.server_info!r}, "
-            f"expected version {expected_version!r}"
-        )
+    assert world.transport.server_info.get("name") == _MCP_SERVER_NAME, world.transport.server_info
+    assert world.transport.server_info.get("version") == _MCP_SDK_VERSION, (
+        f"server reported {world.transport.server_info!r}; the pinned FastMCP "
+        f"instance reports the MCP SDK version {_MCP_SDK_VERSION!r}, while "
+        "Graphiti core identity is proven from the image, not the handshake"
+    )
     missing = _REQUIRED_TOOLS - tools
     assert not missing, f"server is missing required tools {sorted(missing)}; saw {sorted(tools)}"
 
@@ -255,10 +313,12 @@ def test_tenant_groups_do_not_cross_on_the_actual_server(world) -> None:
         "search_memory_facts",
         {"query": "cobalt ledger", "group_ids": [group_b], "max_facts": 10},
     )
-    # An empty tenant group cannot yield facts; the marker makes any leak
-    # visible without depending on the server's exact response schema.
-    assert marker not in json.dumps(result), (
-        f"tenant-b fact search returned tenant-a content: {result!r}"
+    # Tenant-b has no episode in this namespace, so the only valid answer is
+    # an empty fact list. A marker-absence check would accept facts from any
+    # other wrong scope that happened not to repeat this marker.
+    facts = _facts(result)
+    assert facts == [], (
+        f"tenant-b fact search returned {len(facts)} facts from another scope: {facts!r}"
     )
     _retire_created(world)
 
@@ -273,10 +333,13 @@ def test_fact_search_returns_bounded_canonical_scope(world) -> None:
         "search_memory_facts",
         {"query": "cobalt ledger", "group_ids": [group_a], "max_facts": 5},
     )
-    # Real extraction is not deterministic; the proof is that the call is
-    # accepted with a bounded limit and answers within the tenant's group,
-    # never that a particular fact was extracted.
-    assert result is not None
+    facts = _facts(result)
+    # Real extraction is not deterministic, so an empty result is valid. Every
+    # returned fact, however, must stay inside the requested tenant group, be
+    # bounded by max_facts, and cite the episode that produced it: a fact
+    # cannot be served without its provider-level support.
+    known = _known_episode_uuids(world, group_a)
+    assert_scoped_facts(facts, group_id=group_a, known_episodes=known, limit=5)
     _retire_created(world)
 
 

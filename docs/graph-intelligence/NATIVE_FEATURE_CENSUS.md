@@ -68,21 +68,30 @@ betweenness), community (Louvain/Leiden), structural embedding and structural
 similarity; `graph.link_prediction` stays inside its explicit flag and alpha
 ceiling (`docs/graph-intelligence/USAGE.md`).
 
-## Core-level capabilities proven through `add_episode`
+## Core-level capabilities the pinned core implements
 
-The pinned core's episode pipeline is the projection writer's whole
-behaviour, and it is what the qualification suite proves (in-process today;
-the same properties over the actual HTTP server are asserted by the G34-D
-suite once the substrate arrives):
+The pinned core implements these behaviours in its episode pipeline. They are
+core-supported, not all qualification-asserted: resolution quality, temporal
+invalidation and retry idempotency depend on LLM extraction and the
+provider's asynchronous queue, so the suites assert properties (scoping,
+support, lifecycle), never exact outcomes.
 
-- **Entity and fact extraction** — LLM extraction of nodes/edges per episode.
-- **Resolution/deduplication** — node and edge resolution across episodes.
-- **Temporal invalidation** — bi-temporal edge validity; Graphiti's temporal
-  facts are derived knowledge, never canonical correction or retirement.
-- **Evidence-linked hybrid retrieval** — `search_nodes`/`search_memory_facts`
-  hits bound to canonical record ids through the backend.
-- **Episode identity and idempotency** — `episode_name`/locator lookups make
-  delivery retries idempotent before `add_memory` is called.
+- **Entity and fact extraction** — asserted: the in-process suite checks that
+  extraction produces entities and edges scoped to one group.
+- **Resolution/deduplication** — core-supported, not asserted by
+  qualification; quality is not measured, and ADR-091's name-locator identity
+  deliberately does not depend on the provider's resolution outcome.
+- **Temporal invalidation** — core-supported; Graphiti's bi-temporal edges are
+  derived knowledge. Canonical correction and retirement stay L9's authority
+  and are asserted by the canonical lifecycle suites, never by this behaviour.
+- **Evidence-linked hybrid retrieval** — asserted: the in-process suite binds
+  fact/entity hits to canonical records; the G34-D suite asserts group
+  identity and episode support on the actual HTTP server.
+- **Episode identity and idempotency** — asserted at the L9 seam: the
+  projection resolves a canonical episode name before writing, so a client
+  retry targets the same episode (unit tests). Live qualification confirms
+  the episode listing; it does not simulate a provider failure to prove
+  duplicate suppression.
 
 ## What is deliberately not enabled
 

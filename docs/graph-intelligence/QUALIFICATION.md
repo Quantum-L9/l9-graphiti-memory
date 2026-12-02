@@ -158,22 +158,31 @@ configurations with the same code.
 `tests/qualification/test_graphiti_mcp_http_live.py` closes the gap between
 the in-process suite above and the deployed seam. It runs `HttpMcpTransport`
 against the actual pinned Graphiti MCP server over Streamable HTTP and proves:
-the `serverInfo` identity captured during `initialize` (with
-`L9_QUAL_GRAPHITI_MCP_VERSION` set to the pinned version, the identity is
-exact); the required tool surface; a canonical write delivered through the
-outbox and **confirmed** in `get_episodes` (a queued acknowledgement alone is
-not ingestion); tenant-group isolation, including a negative fact search for
-another tenant; bounded fact search in the owning group; tool errors surfacing
-as errors; and, when `L9_QUAL_NEO4J_*` is set, that every vector index in the
-actual schema is 3072-dimensional with cosine similarity, matching the
-manifest's `text-embedding-3-large` contract.
+the MCP handshake identity (`serverInfo.name` is the pinned
+`Graphiti Agent Memory`; `serverInfo.version` is the MCP SDK version, `1.27.2`
+in the pinned `mcp_server/uv.lock`, because the server constructs FastMCP
+without a version — the handshake does **not** report graphiti-core); the
+required tool surface; a canonical write delivered through the outbox and
+**confirmed** in `get_episodes` (a queued acknowledgement alone is not
+ingestion); tenant-group isolation, where a tenant with no episode in the
+namespace must return an empty fact list; bounded fact search in the owning
+group, where every returned fact must carry the requested `group_id`, non-empty
+endpoints and episode support drawn from that group's confirmed episodes; tool
+errors surfacing as errors; and, when `L9_QUAL_NEO4J_*` is set, that every
+vector index in the actual schema is 3072-dimensional with cosine similarity,
+matching the manifest's `text-embedding-3-large` contract.
+
+The graphiti-core identity (`0.30.2`) is proven separately, because no MCP tool
+exposes it: record the server image digest and the content of
+`/app/mcp/.graphiti-core-version` (written by the pinned Dockerfile) in the
+qualification receipt, next to the handshake identity above.
 
 Run it on C1 against the Manus-provisioned server and the fresh substrate:
 
 ```bash
 L9_QUAL_GRAPHITI_MCP_URL=http://l9-graphiti-mcp:8000 \
 L9_QUAL_GRAPHITI_MCP_TOKEN=... \
-L9_QUAL_GRAPHITI_MCP_VERSION=0.30.2 \
+L9_QUAL_MCP_SDK_VERSION=1.27.2 \
 L9_QUAL_NEO4J_URI=neo4j://... L9_QUAL_NEO4J_USER=... L9_QUAL_NEO4J_PASSWORD=... \
 PYTHONPATH=src pytest tests/qualification/test_graphiti_mcp_http_live.py -q
 ```
@@ -188,6 +197,15 @@ not falsely confirmed. Record the run's receipt with the release evidence.
 The substrate is synthetic and fresh: the suite writes only unique
 namespace-scoped records and retires each one, so it never touches legacy
 graph data.
+
+The suite uses a SQLite canonical store and drives `OutboxWorker.run_once()`
+itself, for determinism. That is provider-integration coverage, not proof of
+the production composition. The C1 acceptance must additionally exercise the
+real carrier: a canonical write in PostgreSQL, the compiled manifest, the
+supervised continuous worker in the release container, a confirmed Graphiti
+episode, and governed graph retrieval, followed by the restart, failure,
+isolation, lifecycle and GDS checks. A receipt from that composition, not
+this suite alone, is the G34-04/G34-08 evidence.
 
 ## What this does not qualify
 

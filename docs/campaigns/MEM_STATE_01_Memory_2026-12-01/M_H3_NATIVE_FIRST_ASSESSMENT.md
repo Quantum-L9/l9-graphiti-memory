@@ -1,8 +1,8 @@
 # M-H3 native-first assessment (v3.4.0 G34-E, L15)
 
-Status: assessment complete; residual disposition recorded below. No code change
-in this release. Owner: Manus. Decision point: CTO if the residual is ever
-promoted to implementation.
+Status: assessment complete; the proposed residual disposition is recorded
+below and **awaits a CTO decision**. No code change in this release. Owner:
+Manus. Decision point: CTO.
 
 ## The original obligation
 
@@ -56,20 +56,25 @@ canonical-side proposal path, and it remains missing:
 
 ## Residual disposition
 
-The residual is **deferred with an explicit CTO disposition, not silently
-dropped**: implement the content-free maintenance proposal path (synthesis
-worker call inside `MaintenanceService.run`, after D-MAINT, behind an ADR-075
-amendment, with the existing provider port and deterministic maintenance
-authority) only when an actual operator use-case requires it and an approved
-provider credential/egress exists. It is **not a v3.4.0 release gate** because
-the amendment revises M-H3 to this residual and X16 keeps it unhosted; it must
-not block graph activation, and D-MAINT remains the operational dependency for
+The residual is **pending a CTO disposition; it is not silently dropped, and
+this assessment is not that disposition**. No decision ID authorizing the
+deferral exists in the campaign ledger, so none is claimed. The proposed
+disposition, for the CTO to accept or reject, is to implement the content-free
+maintenance proposal path (synthesis worker call inside
+`MaintenanceService.run`, after D-MAINT, behind an ADR-075 amendment, with the
+existing provider port and deterministic maintenance authority) only when an
+actual operator use-case requires it and an approved provider
+credential/egress exists. It is **not a v3.4.0 release gate** because the
+amendment revises M-H3 to this residual and X16 keeps it unhosted; it must not
+block graph activation, and D-MAINT remains the operational dependency for
 deterministic retirement. If the CTO later promotes it, the work reuses the
 existing port and worker, adds no new scheduler, and never lets an LLM mutate
 canonical state automatically.
 
 ## Release consequence
 
-v3.4.0 ships with M-H3 closed as "assessed, residual disposition recorded".
-G34-10's M-H3 obligation is satisfied by this document plus the D-MAINT status
-in the handoff; nothing in the GRAPH-ON gate depends on it.
+v3.4.0 ships with M-H3 assessed and the residual disposition **pending CTO
+sign-off**, recorded as such in the handoff. G34-10's M-H3 obligation is the
+documented actual status plus this pending disposition; nothing in the
+GRAPH-ON gate depends on it. The campaign close-out must cite the CTO's
+decision, not this document.

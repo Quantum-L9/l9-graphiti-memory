@@ -122,8 +122,11 @@ case "${L9_MEMORY_PROJECTION_RUNTIME:-legacy}" in
       || refuse "L9_MEMORY_PROJECTION_MANIFEST must be a readable file"
     [ -n "${L9_MEMORY_GRAPH_NEO4J_URI:-}" ] \
       || refuse "L9_MEMORY_GRAPH_NEO4J_URI is required when L9_MEMORY_GRAPH_BACKEND=neo4j"
-    [ -n "${L9_MEMORY_GRAPHITI_MCP_URL:-}" ] \
-      || refuse "L9_MEMORY_GRAPHITI_MCP_URL is required when L9_MEMORY_PROJECTION_RUNTIME=manifest" ;;
+    # The established configuration name (config/loader.py maps
+    # GRAPHITI_MCP_URL to settings.graphiti_mcp_url); a prefixed variant here
+    # would refuse the exact environment the loader accepts.
+    [ -n "${GRAPHITI_MCP_URL:-}" ] \
+      || refuse "GRAPHITI_MCP_URL is required when L9_MEMORY_PROJECTION_RUNTIME=manifest" ;;
   *)
     refuse "L9_MEMORY_PROJECTION_RUNTIME must be legacy or manifest" ;;
 esac

@@ -12,11 +12,13 @@ configurations (graph-off rollback and manifest+Neo4j graph-on), packages one
 active Graphiti target with no Zep shadow, and supervises the continuous
 projection worker beside the server in the same container (v3.4.0 amendment)."""
 from __future__ import annotations
+
 import os
 import subprocess
 import time
 from pathlib import Path
 
+from l9_graphite_memory.config import load_settings
 from l9_graphite_memory.projections import (
     TargetMode,
     compile_projection,
@@ -44,7 +46,10 @@ GRAPH_ON = {
     "L9_MEMORY_PROJECTION_MANIFEST": str(MANIFEST),
     "L9_MEMORY_GRAPH_BACKEND": "neo4j",
     "L9_MEMORY_GRAPH_NEO4J_URI": "neo4j://neo4j:7687",
-    "L9_MEMORY_GRAPHITI_MCP_URL": "http://graphiti-mcp:8000/mcp",
+    # The established configuration name: config/loader.py maps exactly this
+    # key to settings.graphiti_mcp_url. The carrier guard must admit it, or the
+    # profile's environment would pass the loader and still refuse to start.
+    "GRAPHITI_MCP_URL": "http://graphiti-mcp:8000/mcp",
 }
 
 
@@ -86,6 +91,7 @@ def _run_carrier(
         capture_output=True,
         text=True,
         timeout=timeout,
+        check=False,
     )
 
 
@@ -186,10 +192,46 @@ def test_manifest_runtime_requires_readable_manifest(tmp_path: Path) -> None:
 
 def test_manifest_runtime_requires_graphiti_mcp_url(tmp_path: Path) -> None:
     env = dict(GRAPH_ON)
-    del env["L9_MEMORY_GRAPHITI_MCP_URL"]
+    del env["GRAPHITI_MCP_URL"]
     result = _run_carrier(tmp_path, **env)
     assert result.returncode == 64
     assert "GRAPHITI_MCP_URL" in result.stderr
+
+
+def test_the_graph_on_environment_means_the_same_thing_to_carrier_and_loader(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The guard and the application settings loader must accept one environment.
+
+    A prefixed variable that only the guard read would let every carrier test
+    pass against stubs while the real server refuses to start. This runs the
+    same graph-on environment through both: the carrier admits it (it reaches
+    the supervisor rather than exiting 64) and ``load_settings`` resolves every
+    field the manifest runtime needs from those exact keys.
+    """
+    profile_env = dict(BASE_ENV)
+    profile_env.update(GRAPH_ON)
+    result = _run_carrier(
+        tmp_path,
+        server="exec sleep 30",
+        worker="exit 7",
+        timeout=15,
+        # The base environment is already applied by _run_carrier; passing it
+        # here would overwrite the PATH that holds the server/worker stubs.
+        **GRAPH_ON,
+    )
+    assert result.returncode != 64, result.stderr
+    assert "projection worker exited" in result.stderr
+
+    for key, value in profile_env.items():
+        if key.startswith(("L9_MEMORY_", "GRAPHITI_")):
+            monkeypatch.setenv(key, value)
+    settings = load_settings()
+    assert settings.projection_runtime == "manifest"
+    assert str(settings.projection_manifest) == str(MANIFEST)
+    assert settings.graph_intelligence_backend == "neo4j"
+    assert settings.graph_neo4j_uri == "neo4j://neo4j:7687"
+    assert settings.graphiti_mcp_url == "http://graphiti-mcp:8000/mcp"
 
 
 def test_manifest_runtime_requires_neo4j_uri(tmp_path: Path) -> None:
