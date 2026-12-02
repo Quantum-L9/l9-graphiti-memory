@@ -7,12 +7,14 @@
 #   status: active
 #   version: 3.4.0
 #   updated: 2026-12-02
-"""G34-A: the graph-enabled production carrier admits exactly two projection
-configurations (graph-off rollback and manifest+Neo4j graph-on) and packages
-one active Graphiti target with no Zep shadow (v3.4.0 amendment)."""
+"""G34-A/B: the graph-enabled production carrier admits exactly two projection
+configurations (graph-off rollback and manifest+Neo4j graph-on), packages one
+active Graphiti target with no Zep shadow, and supervises the continuous
+projection worker beside the server in the same container (v3.4.0 amendment)."""
 from __future__ import annotations
 import os
 import subprocess
+import time
 from pathlib import Path
 
 from l9_graphite_memory.projections import (
@@ -37,6 +39,13 @@ BASE_ENV = {
     "L9_MEMORY_ACTIVE_BACKEND": "none",
 }
 
+GRAPH_ON = {
+    "L9_MEMORY_PROJECTION_RUNTIME": "manifest",
+    "L9_MEMORY_PROJECTION_MANIFEST": str(MANIFEST),
+    "L9_MEMORY_GRAPH_BACKEND": "neo4j",
+    "L9_MEMORY_GRAPH_NEO4J_URI": "neo4j://neo4j:7687",
+}
+
 
 def _carrier_script(tmp_path: Path) -> Path:
     text = DOCKERFILE.read_text(encoding="utf-8")
@@ -48,20 +57,34 @@ def _carrier_script(tmp_path: Path) -> Path:
     return path
 
 
-def _run_carrier(tmp_path: Path, **overrides: str) -> subprocess.CompletedProcess[str]:
+def _run_carrier(
+    tmp_path: Path,
+    *,
+    server: str = "exit 0",
+    worker: str = "exit 0",
+    timeout: float = 20,
+    **overrides: str,
+) -> subprocess.CompletedProcess[str]:
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    server = bindir / "l9-memory-server"
-    server.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    server.chmod(0o755)
+    marker = tmp_path / "calls"
+    for name, body in (("l9-memory-server", server), ("l9-memory-worker", worker)):
+        stub = bindir / name
+        stub.write_text(
+            "#!/bin/sh\necho \"" + name + "\" >> \"$MARKER\"\n" + body + "\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
     env = dict(BASE_ENV)
     env["PATH"] = f"{bindir}:{env['PATH']}"
+    env["MARKER"] = str(marker)
     env.update(overrides)
     return subprocess.run(
         ["/bin/sh", str(_carrier_script(tmp_path))],
         env=env,
         capture_output=True,
         text=True,
+        timeout=timeout,
     )
 
 
@@ -78,24 +101,62 @@ def test_facts_v9_has_one_active_graphiti_target_and_no_zep() -> None:
     assert all(t.provider_type != ProviderType.ZEP for t in compiled.targets)
 
 
-def test_graph_off_carrier_starts(tmp_path: Path) -> None:
+def test_graph_off_carrier_starts_the_server_only(tmp_path: Path) -> None:
     result = _run_carrier(
         tmp_path,
         L9_MEMORY_PROJECTION_RUNTIME="legacy",
         L9_MEMORY_GRAPH_BACKEND="none",
     )
     assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text(encoding="utf-8").split() == ["l9-memory-server"]
 
 
-def test_graph_on_carrier_starts_with_manifest_and_neo4j(tmp_path: Path) -> None:
+def test_graph_on_carrier_runs_worker_beside_the_server(tmp_path: Path) -> None:
+    # A live graph-on carrier runs the projection worker beside the server in
+    # the same container. The stub server exits at once, so the supervisor must
+    # report the server exit, stop the still-running worker and exit non-zero
+    # so the restart policy acts; both processes must have been launched.
     result = _run_carrier(
         tmp_path,
-        L9_MEMORY_PROJECTION_RUNTIME="manifest",
-        L9_MEMORY_PROJECTION_MANIFEST=str(MANIFEST),
-        L9_MEMORY_GRAPH_BACKEND="neo4j",
-        L9_MEMORY_GRAPH_NEO4J_URI="neo4j://neo4j:7687",
+        server="exit 0",
+        worker="exec sleep 30",
+        **GRAPH_ON,
     )
-    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").split()
+    assert sorted(calls) == ["l9-memory-server", "l9-memory-worker"]
+    assert result.returncode == 1
+    assert "server exited; stopping the projection worker" in result.stderr
+
+
+def test_worker_exit_stops_the_server_and_the_carrier(tmp_path: Path) -> None:
+    # A worker that dies under a healthy server would strand outbox duties, so
+    # the supervisor must stop the server and exit rather than keep serving.
+    started = time.monotonic()
+    result = _run_carrier(
+        tmp_path,
+        server="exec sleep 30",
+        worker="exit 7",
+        timeout=15,
+        **GRAPH_ON,
+    )
+    elapsed = time.monotonic() - started
+    assert result.returncode == 1
+    assert "projection worker exited; stopping the server" in result.stderr
+    assert elapsed < 10
+
+
+def test_graph_on_worker_holds_the_same_graph_binding(tmp_path: Path) -> None:
+    # Same container, same environment: the worker sees the exact binding the
+    # server does, never a second configuration.
+    result = _run_carrier(
+        tmp_path,
+        server="exec sleep 30",
+        worker='echo "$L9_MEMORY_GRAPH_NEO4J_URI" >> "$MARKER"; exit 1',
+        timeout=15,
+        **GRAPH_ON,
+    )
+    assert result.returncode == 1
+    assert "neo4j://neo4j:7687" in (tmp_path / "calls").read_text(encoding="utf-8")
 
 
 def test_manifest_runtime_requires_neo4j_backend(tmp_path: Path) -> None:

@@ -871,7 +871,10 @@ def create_http_app(runtime: MemoryRuntime) -> Any:
         readiness = await runtime.readiness()
         health = await await_health(runtime.service.health)
         content = public_readiness(
-            health, readiness, graph_present=runtime.graph_service is not None
+            health,
+            readiness,
+            graph_present=runtime.graph_service is not None,
+            projection_runtime=runtime.settings.projection_runtime,
         )
         return JSONResponse(status_code=200 if readiness.ready else 503, content=content)
 

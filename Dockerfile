@@ -134,6 +134,35 @@ case "${L9_MEMORY_HTTP_AUTH_MODE:-}" in
   *)
     refuse "L9_MEMORY_HTTP_AUTH_MODE must be oauth, the hosted door (ADR-100, ADR-102)" ;;
 esac
+# Graph-on: the projection worker runs beside the server inside this one
+# release container, because l9-deploy renders a single service and the worker
+# must hold the exact same store, manifest and graph binding as the server;
+# sharing the container environment is that guarantee. It is a continuous loop
+# on the existing outbox lease protocol, not a one-shot invocation. The
+# supervisor stops the container when either process exits, so the compose
+# restart policy restarts both together: a worker that died silently under a
+# healthy server would strand delivery and erasure obligations.
+# Graph-off keeps the plain server exec: there is nothing to deliver.
+if [ "${L9_MEMORY_GRAPH_BACKEND:-none}" = "neo4j" ]; then
+  l9-memory-worker --interval "${L9_MEMORY_WORKER_INTERVAL_SECONDS:-5}" &
+  worker=$!
+  l9-memory-server --transport http --host 0.0.0.0 --port 8200 "$@" &
+  server=$!
+  stop() { kill -TERM "$server" "$worker" 2>/dev/null || true; }
+  trap 'stop' TERM INT
+  while kill -0 "$server" 2>/dev/null && kill -0 "$worker" 2>/dev/null; do
+    sleep 1 &
+    wait $! || true
+  done
+  if ! kill -0 "$server" 2>/dev/null; then
+    echo "l9-memory-carrier: server exited; stopping the projection worker" >&2
+  else
+    echo "l9-memory-carrier: projection worker exited; stopping the server" >&2
+  fi
+  stop
+  wait || true
+  exit 1
+fi
 exec l9-memory-server --transport http --host 0.0.0.0 --port 8200 "$@"
 EOF
 

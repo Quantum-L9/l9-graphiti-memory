@@ -5,8 +5,8 @@
 #   layer: package
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.0
-#   updated: 2026-11-14
+#   version: 3.4.0
+#   updated: 2026-12-02
 
 """The bodies of the unauthenticated ``/healthz`` and ``/readyz`` probes.
 
@@ -99,11 +99,24 @@ def public_health(report: HealthReport) -> dict[str, Any]:
 
 
 def public_readiness(
-    health: HealthReport, readiness: ReadinessReport, *, graph_present: bool
+    health: HealthReport,
+    readiness: ReadinessReport,
+    *,
+    graph_present: bool,
+    projection_runtime: str,
 ) -> dict[str, Any]:
-    """The public ``/readyz`` body: the public health body plus readiness."""
+    """The public ``/readyz`` body: the public health body plus readiness.
+
+    ``projection_runtime`` is the admitted runtime mode (``legacy`` or
+    ``manifest``), a stable enum, so a graph-on carrier and a graph-off
+    rollback carrier are distinguishable from the probe alone (G34-B); any
+    other value is dropped rather than published.
+    """
 
     body = public_health(health)
+    runtime = _name(projection_runtime)
+    if runtime is not None:
+        body["projection_runtime"] = runtime
     if graph_present:
         graph = readiness.family("graph")
         body["graph"] = {
