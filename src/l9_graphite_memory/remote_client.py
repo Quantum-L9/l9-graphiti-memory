@@ -72,6 +72,7 @@ from l9_graphite_memory.contracts.capabilities import (
     ControlPlaneCapabilities,
 )
 from l9_graphite_memory.contracts.generated_data import MemoryCandidateIngestionResult
+from l9_graphite_memory.export_bundle import ExportBundle, ExportRequest
 from l9_graphite_memory.contracts.listing import (
     LIST_CANONICALIZATION,
     MemoryListReceipt,
@@ -137,6 +138,7 @@ REMOTE_OPERATION_TOOLS: dict[str, str] = {
 #: checks the bound receipt first and refuses locally when it is not offered.
 REMOTE_OPTIONAL_OPERATION_TOOLS: dict[str, str] = {
     "list": MCP_OPERATION_TOOLS["list"],
+    "export": MCP_OPERATION_TOOLS["export"],
 }
 
 #: Capability-receipt fields the client binds to. Each must be present in the
@@ -1210,6 +1212,31 @@ class RemoteMemoryClient:
                 f"{receipt.list_canonicalization!r}; this client sends {LIST_CANONICALIZATION!r}",
             )
         return receipt
+
+    def export_bundle(self, request: ExportRequest) -> ExportBundle:
+        """A sealed as-of export, if the server offers ``memory.export`` (M-F).
+
+        Like ``list``, ``export`` is optional: a server that predates it is
+        refused locally, before anything is sent, as an unsupported operation.
+        """
+
+        capabilities = self.connect()
+        tool_name = REMOTE_OPTIONAL_OPERATION_TOOLS["export"]
+        mcp = next((t for t in capabilities.transports if t.transport == "mcp"), None)
+        if mcp is None or mcp.operations.get("export") != tool_name:
+            raise RemoteMemoryError(
+                RemoteFailureKind.UNSUPPORTED_REMOTELY,
+                f"the remote memory server does not offer {tool_name}; it predates M-F",
+            )
+        arguments: dict[str, Any] = {
+            "namespaces": list(request.namespaces),
+            "memory_classes": [item.value for item in request.memory_classes],
+            "tags": list(request.tags),
+            "max_records": request.max_records,
+        }
+        if request.as_of is not None:
+            arguments["as_of"] = request.as_of.isoformat()
+        return self._typed(ExportBundle, self._tool_payload(tool_name, arguments))
 
     def get(self, record_id: UUID) -> MemoryRecord | None:
         payload = self.call("get", {"record_id": str(record_id)})

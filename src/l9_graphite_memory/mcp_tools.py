@@ -69,6 +69,12 @@ from l9_graphite_memory.curation.procedural import (
     ProceduralSynthesisWorker,
 )
 from l9_graphite_memory.errors import AuthorizationError
+from l9_graphite_memory.export_bundle import (
+    DEFAULT_MAX_RECORDS,
+    MAX_RECORDS_CEILING,
+    ExportRequest,
+    export_signing_key_from_env,
+)
 from l9_graphite_memory.extraction import SourceDistiller
 from l9_graphite_memory.graph.contracts import GraphIntelligenceRequest, GraphOperation
 from l9_graphite_memory.graph.service import GraphIntelligenceService, graph_service_for
@@ -382,6 +388,30 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "name": "memory.export",
+        "description": (
+            "Export a sealed, as-of selection of authorized records as a digest-bound "
+            "bundle (ADR-053). Quarantined, rejected, deletion-pending, deleted and "
+            "consent-bound records are excluded and counted; verify the bundle with "
+            "its checkpoint digest before relying on it."
+        ),
+        "inputSchema": _object_schema(
+            {
+                "namespaces": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "as_of": {"type": "string", "format": "date-time"},
+                "memory_classes": {"type": "array", "items": {"type": "string"}},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "max_records": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_RECORDS_CEILING,
+                    "default": DEFAULT_MAX_RECORDS,
+                },
+            },
+            ["namespaces"],
+        ),
+    },
+    {
         "name": "memory.hydrate",
         "description": "Build a bounded, class-aware context bundle for a task.",
         "inputSchema": _object_schema(
@@ -630,6 +660,7 @@ _CANONICAL_HANDLER_METHODS: dict[str, str] = {
     "memory.write_governed": "_write_governed",
     "memory.search": "_search",
     "memory.list": "_list",
+    "memory.export": "_export",
     "memory.hydrate": "_hydrate",
     "memory.get": "_get",
     "memory.conflicts": "_conflicts",
@@ -1232,6 +1263,20 @@ class MCPToolApplication:
             **_read_selectors(args),
         )
         return self.service.list_page(principal, request)
+
+    def _export(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
+        request = ExportRequest(
+            namespaces=tuple(str(value) for value in args["namespaces"]),
+            as_of=None if args.get("as_of") is None else _dt(args["as_of"]),
+            memory_classes=tuple(
+                MemoryClass(str(value)) for value in args.get("memory_classes", [])
+            ),
+            tags=tuple(str(value) for value in args.get("tags", [])),
+            max_records=int(args.get("max_records", DEFAULT_MAX_RECORDS)),
+        )
+        return self.service.export_bundle(
+            principal, request, signing_key=export_signing_key_from_env()
+        )
 
     def _hydrate(self, principal: MemoryPrincipal, args: dict[str, Any]) -> Any:
         return self.service.hydrate(

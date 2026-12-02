@@ -102,6 +102,7 @@ from l9_graphite_memory.curation import (
     RetentionEngine,
     RetentionPolicy,
 )
+from l9_graphite_memory.export_bundle import ExportBundle, ExportRequest, build_export_bundle
 from l9_graphite_memory.errors import (
     AdmissionError,
     AuthorizationError,
@@ -2553,6 +2554,30 @@ class MemoryService:
 
     def stats(self) -> dict[str, object]:
         return self.store.stats()
+
+    def export_bundle(
+        self,
+        principal: MemoryPrincipal,
+        request: ExportRequest,
+        *,
+        signing_key: bytes | None = None,
+    ) -> ExportBundle:
+        """A sealed, as-of selection of the caller's authorized records (M-F).
+
+        A read: the store walk is confined to the principal's tenant and every
+        namespace needs a READ grant, exactly as ``list_page``. The bundle is
+        sealed here, with the service clock, so the CLI and the MCP door share
+        one implementation.
+        """
+
+        return build_export_bundle(
+            self.store,
+            self.namespace_policy,
+            principal,
+            request,
+            clock=self.clock,
+            signing_key=signing_key,
+        )
 
     def list_page(
         self, principal: MemoryPrincipal, request: MemoryListRequest
