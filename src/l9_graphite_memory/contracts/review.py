@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .enums import QuarantineVerdict
 from .temporal import coerce_utc, utc_now
 
-QUARANTINE_REVIEW_POLICY_VERSION = "quarantine-review/v1"
+QUARANTINE_REVIEW_POLICY_VERSION = "quarantine-review/v2"
 
 
 class QuarantineReviewPolicy(BaseModel):
@@ -48,7 +48,19 @@ class QuarantineReviewPolicy(BaseModel):
     release_min_confidence: float = Field(default=0.8, ge=0.0, le=1.0)
     #: PII types (as named by admission normalization) that mean the record
     #: carried a credential. Those are escalated whatever the verdict says.
-    blocker_pii_types: tuple[str, ...] = ("openai_key", "bearer")
+    #: v2 (D44) adds the credential types admission redacts since MEM-STATE-01
+    #: M-D: GitHub classic and fine-grained tokens, AWS access key ids, Slack
+    #: tokens and JWT-shaped tokens, and URLs carrying a user and password.
+    blocker_pii_types: tuple[str, ...] = (
+        "openai_key",
+        "bearer",
+        "credentialed_url",
+        "github_token",
+        "github_pat",
+        "aws_access_key",
+        "slack_token",
+        "jwt",
+    )
     #: Safety signals that mean an exfiltration attempt; same treatment.
     blocker_safety_signals: tuple[str, ...] = ("credential_exfiltration",)
     #: Upper bound on reviews one maintenance run may perform.
