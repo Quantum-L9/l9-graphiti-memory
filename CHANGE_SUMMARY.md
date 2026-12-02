@@ -335,7 +335,7 @@ Versions are unchanged: `MEMORY_SCHEMA_VERSION` stays `2.2.0`, and the control p
 
 ### Graph qualification
 
-- **Model stack as a configured port, DeepSeek by default (#192, ADR-093 amendments 2026-11-30 and 2026-12-01).** Models, protocol and effort are repository variables. Defaults are DeepSeek `deepseek-v4-pro` (deep) and `deepseek-flash` (small), the embedder is OpenAI `text-embedding-3-large`/3072, and the reranker is OpenAI `gpt-5.6-luna`. Each role's Actions secret is named statically, and its endpoint must be `https` on that role's allow-listed host, or the run fails before any credential is used (auditor F1, test `tests/qualification/test_graph_qualification_workflow.py`, #229). Live qualification on DeepSeek was green (run 46736834506, 35 passed, none skipped). The reranker and embedder defaults are open for a decision (GRAPH-ON (b)).
+- **Model stack as a configured port, DeepSeek by default (#192, ADR-093 amendments 2026-11-30 and 2026-12-01).** Models, protocol and effort are repository variables. Defaults are DeepSeek `deepseek-v4-pro` (deep) and `deepseek-flash` (small), the embedder is OpenAI `text-embedding-3-large`/3072, and the reranker is OpenAI `gpt-5.6-luna`. Each role's Actions secret is named statically, and its endpoint must be `https` on that role's allow-listed host, or the run fails before any credential is used (auditor F1, test `tests/qualification/test_graph_qualification_workflow.py`, #229). Live qualification on DeepSeek was green (run 46736834506, 35 passed, none skipped). Moving the reranker and embedder defaults is deferred (GRAPH-ON (b), "Not in 3.2.0").
 - **Accepted reasoning effort and refreshed corpus projection (#191).** The harness sends an OpenAI small model only a reasoning effort it accepts. The repository corpus projection is refreshed at `Quantum-L9/.github@d0d2927`, then by the scheduled projection (#228).
 
 ### Release, CI and tests
@@ -354,6 +354,11 @@ Pending in 3.2.0: #215 (M-C1) and #218 (D-MAINT). This entry's PR merges after b
 
 ### Not in 3.2.0
 
-- #232 (credentials blocked at review, credentialed URLs redacted, `memory-admission/v4`; decisions D44, D49) is 3.3.0. 3.2.0's admission policy stays `memory-admission/v3` (#214).
-- #219 (M-G hydrate sections and attribution), #230 (M-C2 `memory.list`) and #231 (M-E corrections) are 3.3.0.
-- GRAPH-ON (c), the Graphiti projection and Neo4j graph backend on by default in the hosted profile, is 3.3.0. The carrier guard (`Dockerfile:100-107`) refuses both backends, so it needs a decision on that protected file.
+Work on 3.3.0 is halted and deferred (operator decision DEFER33). Each deferred lane is recorded, with its state and campaign records, in `docs/campaigns/MEM_STATE_01_Memory_2026-12-01/HANDOFF_3.3.0_DEFERRED.md`:
+
+- #219 (lane L7, M-G hydrate sections and per-record attribution).
+- #230 (lane L9, M-C2 `memory.list` keyset enumeration).
+- #231 (lane L8, M-E correction records and superseded-pending ranking).
+- #232 (lane SECRET-PII: credentials blocked at review, credentialed URLs redacted, `memory-admission/v4`; decisions D44, D49). 3.2.0's admission policy stays `memory-admission/v3` (#214).
+- GRAPH-ON (b) and (c): the qualification reranker and embedder defaults, and the Graphiti projection and Neo4j graph backend on by default in the hosted profile. The carrier guard (`Dockerfile:100-107`) refuses both backends, so (c) needs a decision on that protected file.
+- SONAR-CI: the SonarCloud Code Analysis check, which fails on `main` and every pull request ("SonarQube Cloud analysis failed").
