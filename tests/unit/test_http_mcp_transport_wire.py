@@ -129,6 +129,67 @@ def test_initialize_then_tools_list_reuses_session_id() -> None:
     assert calls[2]["headers"].get("Mcp-session-id") == "abc123"
 
 
+def test_initialize_result_captures_the_server_identity() -> None:
+    transport = HttpMcpTransport(url="https://graphiti.example")
+    responses = [
+        _FakeResponse(
+            _headers("application/json", session_id="abc123"),
+            _json_body(
+                {
+                    "jsonrpc": "2.0",
+                    "id": "l9-memory-init",
+                    "result": {
+                        "protocolVersion": "2025-06-18",
+                        "serverInfo": {
+                            "name": "graphiti-mcp",
+                            "version": "0.30.2",
+                            "title": "not captured",
+                        },
+                    },
+                }
+            ),
+        ),
+        _FakeResponse(_headers("application/json", session_id="abc123"), _json_body({})),
+        _FakeResponse(
+            _headers("text/event-stream", session_id="abc123"),
+            _sse_body({"jsonrpc": "2.0", "result": {"tools": []}}),
+        ),
+    ]
+
+    def fake_urlopen(request, timeout=None, context=None):
+        return responses.pop(0)
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        assert transport.list_tools() == []
+
+    # Only string name/version survive; qualification evidence cannot carry
+    # arbitrary server-provided structure.
+    assert transport.server_info == {"name": "graphiti-mcp", "version": "0.30.2"}
+
+
+def test_initialize_without_server_info_still_opens_the_session() -> None:
+    transport = HttpMcpTransport(url="https://graphiti.example")
+    responses = [
+        _FakeResponse(
+            _headers("application/json", session_id="abc123"),
+            _json_body({"jsonrpc": "2.0", "id": "l9-memory-init", "result": {}}),
+        ),
+        _FakeResponse(_headers("application/json", session_id="abc123"), _json_body({})),
+        _FakeResponse(
+            _headers("text/event-stream", session_id="abc123"),
+            _sse_body({"jsonrpc": "2.0", "result": {"tools": [{"name": "add_memory"}]}}),
+        ),
+    ]
+
+    def fake_urlopen(request, timeout=None, context=None):
+        return responses.pop(0)
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        assert transport.list_tools() == ["add_memory"]
+
+    assert transport.server_info is None
+
+
 def test_session_expiry_triggers_single_reinit_and_retry() -> None:
     transport = HttpMcpTransport(url="https://graphiti.example")
     transport._session_id = "stale-session"

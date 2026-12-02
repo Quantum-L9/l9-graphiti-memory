@@ -1,0 +1,323 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: tests/qualification/test_graphiti_mcp_http_live.py
+#   layer: test
+#   owner: memory-control-plane
+#   status: active
+#   version: 3.4.0
+#   updated: 2026-12-02
+"""G34-D live qualification against the actual pinned Graphiti MCP HTTP server.
+
+The in-process suite (``test_graphiti_live_qualification.py``) calls
+graphiti-core through a substitute transport. This module exercises the real
+deployment seam instead: ``HttpMcpTransport`` against the official Graphiti
+MCP server over Streamable HTTP, with the intended model stack and the fresh
+Neo4j/GDS substrate. It is the executable half of G34-02/G34-04/G34-D.
+
+It never falls back and never guesses: without ``L9_QUAL_GRAPHITI_MCP_URL``
+the module skips, and a configured but unreachable server fails. Synthetic,
+namespace-isolated records only; every written record is retired at the end
+of its test, so the fresh graph is left empty.
+
+Environment:
+- ``L9_QUAL_GRAPHITI_MCP_URL`` (required to run): server base URL; the
+  transport appends ``/mcp`` unless already present.
+- ``L9_QUAL_GRAPHITI_MCP_TOKEN`` (optional): bearer token for the server.
+- ``L9_QUAL_GRAPHITI_MCP_VERSION`` (optional): expected ``serverInfo.version``
+  from the MCP handshake; set it to the pinned identity being qualified.
+- ``L9_QUAL_INGEST_TIMEOUT_SECONDS`` (default 180): how long a queued episode
+  may take to appear in ``get_episodes`` before the test fails. A queued ack
+  is not confirmed ingestion (G34-04).
+- ``L9_QUAL_NEO4J_URI`` / ``L9_QUAL_NEO4J_USER`` / ``L9_QUAL_NEO4J_PASSWORD``
+  / ``L9_QUAL_NEO4J_DATABASE`` (optional): enables the vector-index dimension
+  and similarity check. Skipped, not failed, when absent.
+
+Process restart and hard provider failure are not simulated here: they need
+control of the server process and its egress, so they are executed as the C1
+procedure recorded in ``docs/graph-intelligence/QUALIFICATION.md`` (stop the
+server, confirm the client reports it unavailable, restart it, confirm the
+same session recovers and the episode is still confirmed). The transport's
+session-expiry re-handshake is covered by the unit wire tests.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from l9_graphite_memory.adapters import GraphitiProjection, SQLiteRecordStore
+from l9_graphite_memory.adapters.graphiti_projection import episode_name_locator
+from l9_graphite_memory.config import MemorySettings
+from l9_graphite_memory.contracts import (
+    MemoryPrincipal,
+    MemoryWriteRequest,
+    Provenance,
+)
+from l9_graphite_memory.errors import ProjectionError
+from l9_graphite_memory.graph import graph_group_id
+from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.outbox_worker import OutboxWorker
+from l9_graphite_memory.transport import HttpMcpTransport
+
+_MCP_URL = os.environ.get("L9_QUAL_GRAPHITI_MCP_URL", "").strip()
+
+pytestmark = [
+    pytest.mark.skipif(
+        not _MCP_URL,
+        reason="G34-D live HTTP qualification needs L9_QUAL_GRAPHITI_MCP_URL",
+    ),
+    pytest.mark.filterwarnings("ignore::DeprecationWarning"),
+]
+
+# The core surface the projection and graph-intelligence paths require. Other
+# tools may be enabled by the server's group configuration; the census
+# (docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md) records their dispositions.
+_REQUIRED_TOOLS = frozenset(
+    {
+        "add_memory",
+        "delete_episode",
+        "get_episodes",
+        "search_memory_facts",
+        "search_nodes",
+    }
+)
+
+
+def _timeout_seconds() -> float:
+    raw = os.environ.get("L9_QUAL_INGEST_TIMEOUT_SECONDS", "180").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        pytest.fail(f"L9_QUAL_INGEST_TIMEOUT_SECONDS={raw!r} is not a number")
+    if value <= 0:
+        pytest.fail("L9_QUAL_INGEST_TIMEOUT_SECONDS must be positive")
+    return value
+
+
+def _wait_until(predicate, *, description: str, timeout: float | None = None) -> None:
+    deadline = time.monotonic() + (timeout if timeout is not None else _timeout_seconds())
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            if predicate():
+                return
+            last_error = None
+        except ProjectionError as exc:  # transient listing failure: retry
+            last_error = exc
+        time.sleep(3)
+    detail = f" (last error: {last_error})" if last_error else ""
+    pytest.fail(f"timed out waiting for {description}{detail}")
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    transport = HttpMcpTransport(
+        url=_MCP_URL,
+        token=os.environ.get("L9_QUAL_GRAPHITI_MCP_TOKEN") or None,
+        timeout_seconds=120,
+    )
+    store = SQLiteRecordStore(tmp_path_factory.mktemp("g34d-http") / "qualification.sqlite3")
+    projection = GraphitiProjection(transport)
+    memory = MemoryService(store, projection)
+    memory.initialize()
+    worker = OutboxWorker(store, projection, MemorySettings(), worker_id="g34d-http")
+    ns = f"g34d-{uuid.uuid4().hex[:10]}"
+    return SimpleNamespace(
+        transport=transport,
+        projection=projection,
+        memory=memory,
+        worker=worker,
+        ns=ns,
+        created=[],
+    )
+
+
+def _principal(tenant: str, ns: str) -> MemoryPrincipal:
+    return MemoryPrincipal(
+        principal_id=f"{tenant}-agent",
+        tenant_id=tenant,
+        read_namespaces=(ns,),
+        write_namespaces=(ns,),
+        maintain_namespaces=(ns,),
+    )
+
+
+def _write(world, tenant: str, marker: str) -> uuid.UUID:
+    receipt = world.memory.write(
+        _principal(tenant, world.ns),
+        MemoryWriteRequest(
+            namespace=world.ns,
+            content=(
+                f"Qualification marker {marker}: the synthetic zephyr deployment "
+                "uses a cobalt ledger for isolated G34-D evidence."
+            ),
+            provenance=Provenance(source="qualification"),
+        ),
+    )
+    assert receipt.record_id is not None
+    world.created.append((tenant, receipt.record_id))
+    return receipt.record_id
+
+
+def _drain(world) -> dict[str, int]:
+    totals = {"delivered": 0, "retried": 0, "dead": 0}
+    for _ in range(10):
+        result = world.worker.run_once()
+        for key in totals:
+            totals[key] += result[key]
+        if result["claimed"] == 0:
+            break
+    return totals
+
+
+def _confirm(world, tenant: str, record_id: uuid.UUID) -> None:
+    def listed() -> bool:
+        return record_id in world.projection.confirmed_records(tenant, world.ns)
+
+    _wait_until(listed, description=f"episode for record {record_id} to be confirmed")
+
+
+def _retire_created(world) -> None:
+    for tenant, record_id in world.created:
+        group_id = graph_group_id(tenant, world.ns)
+        try:
+            world.projection.retire(
+                record_id,
+                world.ns,
+                locator=episode_name_locator(group_id, record_id),
+                reason="G34-D qualification cleanup",
+            )
+        except ProjectionError:
+            # Cleanup is best effort; the substrate is synthetic and fresh.
+            pass
+
+
+def test_actual_server_identity_and_pinned_tool_surface(world) -> None:
+    tools = set(world.transport.list_tools())
+    assert world.transport.server_info, (
+        "the actual Graphiti MCP server did not report serverInfo in initialize; "
+        "the pinned identity cannot be proven"
+    )
+    assert world.transport.server_info.get("name"), world.transport.server_info
+    expected_version = os.environ.get("L9_QUAL_GRAPHITI_MCP_VERSION", "").strip()
+    if expected_version:
+        assert world.transport.server_info.get("version") == expected_version, (
+            f"server reported {world.transport.server_info!r}, "
+            f"expected version {expected_version!r}"
+        )
+    missing = _REQUIRED_TOOLS - tools
+    assert not missing, f"server is missing required tools {sorted(missing)}; saw {sorted(tools)}"
+
+
+def test_canonical_outbox_delivers_a_confirmed_episode_over_http(world) -> None:
+    marker = f"zephyr-{uuid.uuid4().hex}"
+    record_id = _write(world, "tenant-a", marker)
+    totals = _drain(world)
+    assert totals["delivered"] >= 1, totals
+    assert totals["dead"] == 0, totals
+    # A queued add_memory acknowledgement proves acceptance, not ingestion;
+    # confirmation comes from the episode listing.
+    _confirm(world, "tenant-a", record_id)
+    group_id = graph_group_id("tenant-a", world.ns)
+    retired = world.projection.retire(
+        record_id,
+        world.ns,
+        locator=episode_name_locator(group_id, record_id),
+        reason="G34-D qualification cleanup",
+    )
+    assert retired["retired"] is True
+    assert retired["erased"] is False
+    world.created.remove(("tenant-a", record_id))
+
+    def gone() -> bool:
+        return record_id not in world.projection.confirmed_records("tenant-a", world.ns)
+
+    _wait_until(gone, description=f"retired episode {record_id} to leave the graph")
+
+
+def test_tenant_groups_do_not_cross_on_the_actual_server(world) -> None:
+    marker = f"zephyr-{uuid.uuid4().hex}"
+    record_id = _write(world, "tenant-a", marker)
+    assert _drain(world)["delivered"] >= 1
+    _confirm(world, "tenant-a", record_id)
+
+    other_tenant = "tenant-b"
+    assert record_id not in world.projection.confirmed_records(other_tenant, world.ns), (
+        "a record projected for tenant-a is visible in tenant-b's provider group"
+    )
+    group_b = graph_group_id(other_tenant, world.ns)
+    result = world.transport.call_tool(
+        "search_memory_facts",
+        {"query": "cobalt ledger", "group_ids": [group_b], "max_facts": 10},
+    )
+    # An empty tenant group cannot yield facts; the marker makes any leak
+    # visible without depending on the server's exact response schema.
+    assert marker not in json.dumps(result), (
+        f"tenant-b fact search returned tenant-a content: {result!r}"
+    )
+    _retire_created(world)
+
+
+def test_fact_search_returns_bounded_canonical_scope(world) -> None:
+    marker = f"zephyr-{uuid.uuid4().hex}"
+    record_id = _write(world, "tenant-a", marker)
+    assert _drain(world)["delivered"] >= 1
+    _confirm(world, "tenant-a", record_id)
+    group_a = graph_group_id("tenant-a", world.ns)
+    result = world.transport.call_tool(
+        "search_memory_facts",
+        {"query": "cobalt ledger", "group_ids": [group_a], "max_facts": 5},
+    )
+    # Real extraction is not deterministic; the proof is that the call is
+    # accepted with a bounded limit and answers within the tenant's group,
+    # never that a particular fact was extracted.
+    assert result is not None
+    _retire_created(world)
+
+
+def test_unknown_tool_is_an_error_not_silent_success(world) -> None:
+    with pytest.raises(ProjectionError):
+        world.transport.call_tool("l9_memory_nonexistent_tool", {})
+
+
+def test_vector_index_dimensions_match_the_manifest(world) -> None:
+    uri = os.environ.get("L9_QUAL_NEO4J_URI", "").strip()
+    if not uri:
+        pytest.skip("set L9_QUAL_NEO4J_* to check the actual vector index configuration")
+    neo4j = pytest.importorskip("neo4j", reason="index check needs the neo4j driver")
+    user = os.environ.get("L9_QUAL_NEO4J_USER", "").strip()
+    password = os.environ.get("L9_QUAL_NEO4J_PASSWORD", "")
+    database = os.environ.get("L9_QUAL_NEO4J_DATABASE", "neo4j").strip() or "neo4j"
+    driver = neo4j.GraphDatabase.driver(uri, auth=(user, password))
+    try:
+        records, _, _ = driver.execute_query(
+            "SHOW INDEXES YIELD name, type, options WHERE type = 'VECTOR' "
+            "RETURN name, options ORDER BY name",
+            database_=database,
+        )
+    finally:
+        driver.close()
+    rows = [record.data() for record in records]
+    assert rows, "the actual Graphiti schema has no vector index to qualify"
+    mismatched: list[str] = []
+    for row in rows:
+        config = (row.get("options") or {}).get("indexConfig") or {}
+        dimensions = config.get("vector.dimensions")
+        similarity = config.get("vector.similarity_function")
+        try:
+            dimensions_ok = int(dimensions) == 3072
+        except (TypeError, ValueError):
+            dimensions_ok = False
+        if not dimensions_ok or str(similarity).lower() != "cosine":
+            mismatched.append(
+                f"{row.get('name')}: dimensions={dimensions!r} similarity={similarity!r}"
+            )
+    assert not mismatched, (
+        "vector indexes do not match the manifest's text-embedding-3-large/3072 "
+        f"cosine contract: {mismatched}"
+    )

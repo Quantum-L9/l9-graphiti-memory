@@ -27,7 +27,7 @@ change, never a code change:
   ``chat_completions``, whose client cannot send it).
 - ``embedder``: endpoint ``L9_QUAL_EMBEDDER_BASE_URL`` and credential name
   ``L9_QUAL_EMBEDDER_CREDENTIAL``; model and dimension are the ones this
-  repository's projection manifest pins (``config/projections/facts-v8.yaml``),
+  repository's projection manifest pins (``config/projections/facts-v9.yaml``),
   not a second copy of them.
 - ``reranker``: endpoint ``L9_QUAL_RERANKER_BASE_URL``, credential name
   ``L9_QUAL_RERANKER_CREDENTIAL`` and model ``L9_QUAL_RERANKER_MODEL``.
@@ -75,7 +75,7 @@ from graphiti_core.llm_client.openai_client import OpenAIClient
 from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
 from graphiti_core.nodes import EpisodeType
 
-MANIFEST = Path(__file__).resolve().parents[2] / "config" / "projections" / "facts-v8.yaml"
+MANIFEST = Path(__file__).resolve().parents[2] / "config" / "projections" / "facts-v9.yaml"
 
 #: Wire protocol -> graphiti-core LLM client class. Keys name an API shape,
 #: never a provider.
