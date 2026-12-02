@@ -283,6 +283,13 @@ def _write_result(
         reasons.append(f"{relative}: envelope schema is not {WRITE_SCHEMA}")
     if envelope.get("actor") != actor:
         reasons.append(f"{relative}: envelope actor is {envelope.get('actor')!r}, not {actor!r}")
+    sent = envelope.get("arguments")
+    if not isinstance(sent, dict):
+        reasons.append(f"{relative}: sent arguments are not an object")
+    else:
+        for key, planned in arguments.items():
+            if sent.get(key) != planned:
+                reasons.append(f"{relative}: sent {key} is not the planned argument")
     receipt = envelope.get("result")
     if not isinstance(receipt, dict):
         reasons.append(f"{relative}: no write receipt")
@@ -327,6 +334,21 @@ def _hits(result: dict[str, Any]) -> list[dict[str, Any]]:
 def _source_agent(record: dict[str, Any]) -> Any:
     provenance = record.get("provenance")
     return provenance.get("source_agent_id") if isinstance(provenance, dict) else None
+
+
+def _persisted_write_reasons(
+    record: dict[str, Any], planned: dict[str, Any], *, author: str, label: str
+) -> list[str]:
+    """The stored record must be the planned write, not another record that shares its key."""
+
+    reasons: list[str] = []
+    if record.get("content") != planned.get("content"):
+        reasons.append(f"{label}: persisted content is not the planned write")
+    if _source_agent(record) != author:
+        reasons.append(
+            f"{label}: persisted source_agent_id is {_source_agent(record)!r}, not {author!r}"
+        )
+    return reasons
 
 
 def _check_capabilities(evidence: Path, plan: dict[str, Any]) -> Check:
@@ -404,8 +426,18 @@ def _check_author_read(evidence: Path, plan: dict[str, Any], author: str) -> lis
             reasons.append("a hit was recorded at or before recorded_after")
             break
     record_id = receipt.get("record_id") if receipt else None
-    if record_id is None or not any(r.get("record_id") == record_id for r in hits):
+    matched = [record for record in hits if record.get("record_id") == record_id]
+    if record_id is None or not matched:
         reasons.append("the author's record is not among the hits")
+    else:
+        reasons.extend(
+            _persisted_write_reasons(
+                matched[0],
+                spec["write"],
+                author=author,
+                label="the author-read hit",
+            )
+        )
     if result.get(RECEIPT_CANONICALIZATION) != SELECTOR_CANONICALIZATION_V2:
         reasons.append(
             f"receipt {RECEIPT_CANONICALIZATION} is {result.get(RECEIPT_CANONICALIZATION)!r}, "
@@ -474,11 +506,27 @@ def _check_campaign_fact(evidence: Path, plan: dict[str, Any]) -> Check:
             reasons.append(f"the {namespace} hit carries another idempotency key")
         elif spec["tag"] not in (match[0].get("tags") or ()):
             reasons.append(f"the {namespace} hit lacks the campaign tag")
+        if match:
+            reasons.extend(
+                _persisted_write_reasons(
+                    match[0],
+                    spec["writes"][namespace],
+                    author=spec["writer"],
+                    label=f"the {namespace} hit",
+                )
+            )
     return Check(name, not reasons, reasons)
 
 
 def _get_record(
-    evidence: Path, relative: str, *, reader: str, record_id: Any, reasons: list[str]
+    evidence: Path,
+    relative: str,
+    *,
+    reader: str,
+    record_id: Any,
+    planned: dict[str, Any],
+    author: str,
+    reasons: list[str],
 ) -> dict[str, Any] | None:
     arguments, result = _read_result(evidence, relative, reader=reader, kind="get", reasons=reasons)
     if arguments.get("record_id") != record_id:
@@ -489,6 +537,7 @@ def _get_record(
         return None
     if record.get("record_id") != record_id:
         reasons.append(f"{relative}: record_id differs from the write receipt's")
+    reasons.extend(_persisted_write_reasons(record, planned, author=author, label=relative))
     return record
 
 
@@ -509,6 +558,8 @@ def _check_trust_clamp(evidence: Path, plan: dict[str, Any]) -> Check:
             spec["evidence"]["get"],
             reader=spec["writer"],
             record_id=receipt.get("record_id") if receipt else None,
+            planned=spec["write"],
+            author=spec["writer"],
             reasons=reasons,
         )
     except EvidenceError as exc:
@@ -541,6 +592,8 @@ def _check_surface_claim(evidence: Path, plan: dict[str, Any]) -> Check:
             spec["evidence"]["get"],
             reader=spec["writer"],
             record_id=receipt.get("record_id") if receipt else None,
+            planned=spec["write"],
+            author=spec["writer"],
             reasons=reasons,
         )
     except EvidenceError as exc:

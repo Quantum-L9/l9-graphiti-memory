@@ -292,6 +292,36 @@ def test_author_selector_that_did_not_filter_fails(plan: dict[str, Any], tmp_pat
     assert _failed(tool.validate(plan, evidence)) == ["1 author read cursor finds claude-code"]
 
 
+def test_write_envelope_with_unplanned_payload_fails(plan: dict[str, Any], tmp_path: Path) -> None:
+    """A receipt that names the planned key is not proof the planned body was sent."""
+
+    evidence = _evidence(plan, tmp_path)
+    spec = plan["s1_author_read"]["cursor"]
+    _edit(
+        evidence / spec["evidence"]["write"],
+        lambda d: d["arguments"].update(content="payload that was not in the plan"),
+    )
+    check = _by_name(tool.validate(plan, evidence))["1 author read claude-code finds cursor"]
+    assert not check.passed
+    assert any("sent content" in reason for reason in check.reasons)
+
+
+def test_author_read_hit_with_other_content_fails(plan: dict[str, Any], tmp_path: Path) -> None:
+    """The author selector's hit must be the nonce-bearing write, not another record."""
+
+    evidence = _evidence(plan, tmp_path)
+    spec = plan["s1_author_read"]["claude-code"]
+    _edit(
+        evidence / spec["evidence"]["search"],
+        lambda d: d["result"]["hits"][0]["record"].update(
+            content="stale evidence from an earlier proof run"
+        ),
+    )
+    check = _by_name(tool.validate(plan, evidence))["1 author read cursor finds claude-code"]
+    assert not check.passed
+    assert any("content" in reason for reason in check.reasons)
+
+
 def test_hit_recorded_before_the_window_fails(plan: dict[str, Any], tmp_path: Path) -> None:
     evidence = _evidence(plan, tmp_path)
     spec = plan["s1_author_read"]["cursor"]
@@ -319,6 +349,52 @@ def test_campaign_search_must_return_both_namespaces(plan: dict[str, Any], tmp_p
     assert _failed(tool.validate(plan, evidence)) == [
         "2 campaign fact in two namespaces, one tagged search"
     ]
+
+
+def test_campaign_hit_with_substituted_content_and_author_fails(
+    plan: dict[str, Any], tmp_path: Path
+) -> None:
+    """Same record id, namespace, key and tag is not the planned fact."""
+
+    evidence = _evidence(plan, tmp_path)
+    s2 = plan["s2_campaign_fact"]
+    path = evidence / s2["evidence"]["search"]
+
+    def substitute(data: dict[str, Any]) -> None:
+        record = data["result"]["hits"][0]["record"]
+        record["content"] = "a different fact that shares the key and the tag"
+        record["provenance"]["source_agent_id"] = "cursor"
+
+    _edit(path, substitute)
+    check = _by_name(tool.validate(plan, evidence))[
+        "2 campaign fact in two namespaces, one tagged search"
+    ]
+    assert not check.passed
+    assert any("content" in reason for reason in check.reasons)
+    assert any("source_agent_id" in reason for reason in check.reasons)
+
+
+def test_get_of_a_different_body_is_not_the_planned_write(
+    plan: dict[str, Any], tmp_path: Path
+) -> None:
+    """record_id agreement does not prove the stored body or its author."""
+
+    evidence = _evidence(plan, tmp_path)
+    s4 = plan["s4_trust_clamp"]
+    _edit(
+        evidence / s4["evidence"]["get"],
+        lambda d: d["result"]["record"].update(
+            content="stale body filed under the planned record id",
+            provenance={
+                **d["result"]["record"]["provenance"],
+                "source_agent_id": "cursor",
+            },
+        ),
+    )
+    check = _by_name(tool.validate(plan, evidence))["4 trust above cap clamped with a warning"]
+    assert not check.passed
+    assert any("content" in reason for reason in check.reasons)
+    assert any("source_agent_id" in reason for reason in check.reasons)
 
 
 def test_unclamped_trust_or_missing_warning_fails(plan: dict[str, Any], tmp_path: Path) -> None:

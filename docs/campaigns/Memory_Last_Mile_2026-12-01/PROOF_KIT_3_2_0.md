@@ -86,6 +86,11 @@ There are ten checks:
 - two author reads and two reader checks;
 - campaign fact, trust clamp and surface claim.
 
+A shared record id, idempotency key, or tag is not the planned fact. Each write check requires the envelope's
+sent arguments to equal the planned write, and each returned record's `content` and `provenance.source_agent_id`
+to equal that write and its actor. Offline validation still does not authenticate a capture; it only refuses
+evidence that disagrees with the plan.
+
 Exit 0 only when all pass.
 
 ## Names bound to #215 (main df0b1bb)
