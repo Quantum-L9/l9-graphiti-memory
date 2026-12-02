@@ -56,7 +56,7 @@ from l9_graphite_memory.contracts import (
 )
 from l9_graphite_memory.contracts.listing import ListPosition, ListSelectors
 from l9_graphite_memory.contracts.temporal import coerce_utc
-from l9_graphite_memory.errors import AuthorizationError, L9MemoryError
+from l9_graphite_memory.errors import L9MemoryError
 from l9_graphite_memory.integrity.checkpoint import CheckpointEnvelope, CheckpointIntegrity
 from l9_graphite_memory.ports import Clock, RecordStore, SystemClock
 

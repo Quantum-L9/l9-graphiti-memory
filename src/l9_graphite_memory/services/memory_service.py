@@ -102,7 +102,6 @@ from l9_graphite_memory.curation import (
     RetentionEngine,
     RetentionPolicy,
 )
-from l9_graphite_memory.export_bundle import ExportBundle, ExportRequest, build_export_bundle
 from l9_graphite_memory.errors import (
     AdmissionError,
     AuthorizationError,
@@ -110,6 +109,7 @@ from l9_graphite_memory.errors import (
     IdempotencyConflict,
     StoreError,
 )
+from l9_graphite_memory.export_bundle import ExportBundle, ExportRequest, build_export_bundle
 from l9_graphite_memory.lineage import LineageReplay, LineageReplayer
 from l9_graphite_memory.observability.logging import ReadOutcome, log_read, reader_attribution
 from l9_graphite_memory.ports import (

@@ -167,8 +167,15 @@ required tool surface; a canonical write delivered through the outbox and
 ingestion); tenant-group isolation, where a tenant with no episode in the
 namespace must return an empty fact list; bounded fact search in the owning
 group, where every returned fact must carry the requested `group_id`, non-empty
-endpoints and episode support drawn from that group's confirmed episodes; tool
-errors surfacing as errors; and, when `L9_QUAL_NEO4J_*` is set, that every
+endpoints and episode support drawn from that group's confirmed episodes; and a
+**positive** retrieval check (`test_graph_retrieval_returns_evidence_linked_facts`)
+that refuses an empty result and requires at least one returned fact to cite the
+provider episode named `memory:<record_id>` that carries the canonical record
+under test — the scoped checks above accept an empty list because extraction is
+not deterministic, this one fails rather than skips. The reusable
+`assert_evidence_linked` helper has its own regression tests in
+`tests/unit/test_g34d_fact_assertions.py`. The suite also proves tool errors
+surfacing as errors; and, when `L9_QUAL_NEO4J_*` is set, that every
 vector index in the actual schema is 3072-dimensional with cosine similarity,
 matching the manifest's `text-embedding-3-large` contract.
 

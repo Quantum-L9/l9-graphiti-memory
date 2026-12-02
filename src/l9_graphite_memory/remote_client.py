@@ -72,13 +72,13 @@ from l9_graphite_memory.contracts.capabilities import (
     ControlPlaneCapabilities,
 )
 from l9_graphite_memory.contracts.generated_data import MemoryCandidateIngestionResult
-from l9_graphite_memory.export_bundle import ExportBundle, ExportRequest
 from l9_graphite_memory.contracts.listing import (
     LIST_CANONICALIZATION,
     MemoryListReceipt,
     MemoryListRequest,
 )
 from l9_graphite_memory.errors import L9MemoryError
+from l9_graphite_memory.export_bundle import ExportBundle, ExportRequest
 from l9_graphite_memory.version import (
     CONTROL_PLANE_CONTRACT_VERSION,
     HTTP_MCP_PROTOCOL_VERSIONS,

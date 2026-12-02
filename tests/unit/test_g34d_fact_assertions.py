@@ -19,7 +19,10 @@ from __future__ import annotations
 
 import pytest
 
-from tests.qualification.test_graphiti_mcp_http_live import assert_scoped_facts
+from tests.qualification.test_graphiti_mcp_http_live import (
+    assert_evidence_linked,
+    assert_scoped_facts,
+)
 
 GROUP = "group-a"
 KNOWN = {"episode-1", "episode-2"}
@@ -79,3 +82,24 @@ def test_a_fact_without_endpoints_is_rejected() -> None:
     fact["source_node_uuid"] = ""
     with pytest.raises(AssertionError):
         assert_scoped_facts([fact], group_id=GROUP, known_episodes=KNOWN, limit=5)
+
+
+def test_a_fact_citing_the_confirmed_episode_is_evidence_linked() -> None:
+    assert_evidence_linked([_fact(episodes=["episode-1"])], episode_uuid="episode-1")
+
+
+def test_an_empty_result_is_not_evidence_linked() -> None:
+    with pytest.raises(AssertionError):
+        assert_evidence_linked([], episode_uuid="episode-1")
+
+
+def test_facts_citing_only_other_episodes_are_not_evidence_linked() -> None:
+    with pytest.raises(AssertionError):
+        assert_evidence_linked(
+            [_fact(episodes=["episode-2"])], episode_uuid="episode-1"
+        )
+
+
+def test_one_linked_fact_is_enough_even_when_others_are_unlinked() -> None:
+    facts = [_fact(episodes=["episode-2"]), _fact(episodes=["episode-1"])]
+    assert_evidence_linked(facts, episode_uuid="episode-1")

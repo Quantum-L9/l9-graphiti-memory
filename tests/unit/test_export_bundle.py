@@ -18,7 +18,6 @@ and the ceiling that refuses rather than truncates.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
 
 import pytest
 
