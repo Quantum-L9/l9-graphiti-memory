@@ -346,6 +346,8 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                 "author": {"type": "string", "minLength": 1, "maxLength": 200},
                 "recorded_after": {"type": "string", "format": "date-time"},
                 "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 300},
+                # M-E as-of read (canonicalization v3 when given).
+                "as_of": {"type": "string", "format": "date-time"},
             },
             ["query", "namespaces"],
         ),
@@ -1210,6 +1212,7 @@ class MCPToolApplication:
             min_confidence=float(args.get("min_confidence", 0.0)),
             limit=int(args.get("limit", 20)),
             tags=tuple(str(value) for value in args.get("tags", [])),
+            as_of=_dt(args.get("as_of")),
             **_read_selectors(args),
         )
         return self.service.search(principal, request)

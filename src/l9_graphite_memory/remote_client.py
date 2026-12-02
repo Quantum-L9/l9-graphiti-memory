@@ -1121,6 +1121,9 @@ class RemoteMemoryClient:
         }
         if request.recorded_before is not None:
             arguments["recorded_before"] = request.recorded_before.isoformat()
+        if request.as_of is not None:
+            # A server that does not know ``as_of`` refuses the argument (M-0).
+            arguments["as_of"] = request.as_of.isoformat()
         arguments.update(_read_selector_arguments(request))
         receipt = self._typed(SearchReceipt, self.call("search", arguments))
         # The selectors this client sent mean what their canonicalization

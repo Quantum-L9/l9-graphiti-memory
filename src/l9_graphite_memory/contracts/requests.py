@@ -18,7 +18,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .enums import ConfidenceMethod, EvidenceKind, MemoryClass
+from .enums import ConfidenceMethod, EvidenceKind, MemoryClass, MemoryState
 from .evidence import Confidence, EvidenceRef, Provenance
 from .identity import NAMESPACE_MAX_LENGTH, require_namespace, require_namespaces
 from .memory import MemoryAssertion
@@ -114,11 +114,44 @@ class MemorySearchRequest(BaseModel):
     recorded_after: datetime | None = None
     # The write's operation identity, matched exactly.
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
+    # M-E as-of read (MEM-STATE-01, D41, F1): the canonical state at
+    # transaction time ``as_of``, independent of the current state. A record is
+    # in it when it was recorded by then and its lifecycle state *at* ``as_of``
+    # (from its status events) is admitted, so a record superseded, archived
+    # or retired since is still returned. A request that sets it is v3.
+    as_of: datetime | None = None
 
-    @field_validator("valid_at", "recorded_before", "recorded_after")
+    @field_validator("valid_at", "recorded_before", "recorded_after", "as_of")
     @classmethod
     def require_utc_coordinates(cls, value: datetime | None) -> datetime | None:
         return require_utc(value)
+
+    @property
+    def admits_superseded(self) -> bool:
+        """True when a record superseded *now* may be returned (explicitly, or as of a time)."""
+
+        return self.include_superseded or self.as_of is not None
+
+    @property
+    def admits_archived(self) -> bool:
+        """True when a record archived *now* may be returned (explicitly, or as of a time)."""
+
+        return self.include_archived or self.as_of is not None
+
+    @property
+    def as_of_states(self) -> tuple[MemoryState, ...]:
+        """The states a record may have held *at* ``as_of`` to be returned (M-E, F1).
+
+        ``ACTIVE`` always; ``SUPERSEDED`` and ``ARCHIVED`` only when the caller
+        asked for them, exactly as for a current-state read.
+        """
+
+        states = [MemoryState.ACTIVE]
+        if self.include_superseded:
+            states.append(MemoryState.SUPERSEDED)
+        if self.include_archived:
+            states.append(MemoryState.ARCHIVED)
+        return tuple(states)
 
     @field_validator("namespaces")
     @classmethod
@@ -136,9 +169,12 @@ class MemorySearchRequest(BaseModel):
 
         A request that uses only the selectors 3.1.0 knew is identified, and
         answered, under v1 exactly as before, so a pinned 3.1.0 client keeps
-        working unchanged. A request using any M-C1 selector is v2.
+        working unchanged. A request using any M-C1 selector is v2. A request
+        using ``as_of`` is v3 (M-E, D41).
         """
 
+        if self.as_of is not None:
+            return SEARCH_SELECTOR_CANONICALIZATION_V3
         if (
             self.author is not None
             or self.recorded_after is not None
@@ -209,17 +245,23 @@ class MemorySearchRequest(BaseModel):
                 "idempotency_key": self.idempotency_key,
             }
         )
+        if self.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V3:
+            # v3 (M-E as-of) is the v2 shape plus ``as_of``.
+            identity["as_of"] = None if self.as_of is None else self.as_of.isoformat()
         return identity
 
 
 #: Stamped into every selector identity so a change to *this* normalization can
 #: never be read as a change to the request itself. v1 is the 3.1.0 selector
 #: set; v2 adds the M-C1 selectors. A request is identified and answered under
-#: the lowest canonicalization its selectors need (D27).
+#: the lowest canonicalization its selectors need (D27). v3 adds ``as_of`` (M-E, D41).
 SEARCH_SELECTOR_CANONICALIZATION_V1 = "memory.search-selectors/v1"
 SEARCH_SELECTOR_CANONICALIZATION_V2 = "memory.search-selectors/v2"
-#: The highest canonicalization this package serves.
-SEARCH_SELECTOR_CANONICALIZATION = SEARCH_SELECTOR_CANONICALIZATION_V2
+SEARCH_SELECTOR_CANONICALIZATION_V3 = "memory.search-selectors/v3"
+#: The highest canonicalization this package serves: v3 since ``as_of`` (M-E).
+#: Advertised as ``search_selector_canonicalization``; each request is still
+#: answered under the lowest canonicalization its own selectors need.
+SEARCH_SELECTOR_CANONICALIZATION = SEARCH_SELECTOR_CANONICALIZATION_V3
 
 
 def normalize_tag_selector(value: tuple[str, ...]) -> tuple[str, ...]:
