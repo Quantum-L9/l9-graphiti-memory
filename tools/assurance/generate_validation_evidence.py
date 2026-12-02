@@ -223,8 +223,10 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # Re-pinned 151 -> 152 for MEM-STATE-01 M-E (2026-12-01, D41):
         # services/corrections.py (correction admission and read-side ranking).
         # All three lanes' files are on the production surface.
-        "152 production files pass",
-        r"PASS: 152 production Python files",
+        # Re-pinned 152 -> 153 for MEM-STATE-01 M-F (2026-12-02, v3.4.0):
+        # export_bundle.py (the governed export bundle and its canonical set).
+        "153 production files pass",
+        r"PASS: 153 production Python files",
     ),
     CheckSpec(
         "V-012",
@@ -315,8 +317,10 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # plus memory.graph.capabilities join the canonical inventory.
         # Re-pinned 44 -> 45 for MEM-STATE-01 M-C2 (2026-12-01): memory.list
         # joins the canonical inventory.
-        "45 tools and required surfaces load",
-        r"45 tools loaded",
+        # Re-pinned 45 -> 46 for MEM-STATE-01 M-F (2026-12-02, v3.4.0):
+        # memory.export joins the canonical inventory.
+        "46 tools and required surfaces load",
+        r"46 tools loaded",
     ),
     CheckSpec(
         "V-021",
