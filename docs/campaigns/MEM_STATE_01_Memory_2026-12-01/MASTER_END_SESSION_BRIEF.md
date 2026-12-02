@@ -18,12 +18,12 @@ The memory main head at halt was `df0b1bbbb3f9db9d1519d5d5a886af440ea9d482`, fro
 
 ## 2. Remaining path to 3.2.0, C1 and the proof (in order)
 
-1. **#218** (`agent/lm-2/d-maint-memory`, head `2425ff4a246d7d2c6fa9b5c2ea1612a0314db050`): the only maintenance schedule is `.github/workflows/nightly-maintenance.yml` (decision MAINT-SCHED1).
+1. **#240** stacked on **#218** (`agent/lm-2/d-maint-memory--fix`, head `d838283303c02a2759e4a2742ae3d53ffffc8dc5`): the only maintenance schedule is `.github/workflows/nightly-maintenance.yml` (decision MAINT-SCHED1).
    - `maintain --all-granted` uses the maintenance principal's concrete grants (`L9_MEMORY_MAINTENANCE_GRANTS`). `L9_MEMORY_MAINTENANCE_NAMESPACES` is an optional narrowing override and cannot widen authorization. Zero concrete grants fails by name.
    - An unattended firing is a dry run. Apply is a manual dispatch that names a verified backup id.
    - The deployment profile does not declare a maintenance command. This repository does not SSH to C1. D15 and D26 stay in the campaign log as history.
-2. **#235** (this PR): the handoff. It merges before #233.
-3. **#233** (`lm-12/rel-320-prep`, head `9ebbb6b4d7e62bdcc635a069fc3f19488f3fd528`): version carriers 3.2.0, CHANGE_SUMMARY, and RUNBOOK status. This pull request is release preparation, not a release admission. It merges last, after #218 and this handoff. Admission is a separate receipt against that final tree.
+2. **#239** stacked on **#235** (`lane/handoff-33--fix`): this handoff. It merges before the release-preparation pull request.
+3. **#238** stacked on **#233** (`lm-12/rel-320-prep--fix`, head `9ebbb6b4d7e62bdcc635a069fc3f19488f3fd528`): version carriers 3.2.0, CHANGE_SUMMARY, and RUNBOOK status. This pull request is release preparation, not a release admission. It merges last, after #240 and this handoff. Admission is a separate receipt against that final tree.
 4. **Receipt** `docs/receipts/l9-memory-release-3.2.0.md`, in the 3.1.0 format.
    - The sub-CTO drafted it against `62a01af`; it was never committed. Rebuild it at the final admitted tree with `SOURCE_DATE_EPOCH=1784592000 bash scripts/build_release_artifacts.sh <dir>`, done twice, byte-identical.
    - The master merges it.
@@ -36,9 +36,12 @@ The memory main head at halt was `df0b1bbbb3f9db9d1519d5d5a886af440ea9d482`, fro
 
 | PR | Head | State | Disposition |
 |---|---|---|---|
-| #218 | `2425ff4a246d7d2c6fa9b5c2ea1612a0314db050` | open | 3.2.0, step 1 |
-| #233 | `9ebbb6b4d7e62bdcc635a069fc3f19488f3fd528` | open | 3.2.0, release preparation, merges last |
-| #235 | (this PR) | open | 3.2.0, step 2 |
+| #218 | `5c53ecf8a58dd2c2b0223291c4d0d5c1f49389a3` | open | parent of #240 |
+| #240 | `d838283303c02a2759e4a2742ae3d53ffffc8dc5` | open | 3.2.0 maintenance fix, stacks on #218 |
+| #233 | `2ecfa8bb0137e5d2bcfc2bb33e945637aa8ad530` | open | parent of #238 |
+| #238 | `9ebbb6b4d7e62bdcc635a069fc3f19488f3fd528` | open | 3.2.0 release preparation, stacks on #233, merges last |
+| #235 | `d82513208b90fbeebe06b8ff956f7bed7ad8e5cc` | open | parent of #239 |
+| #239 | (this correction) | open | 3.2.0 handoff, stacks on #235 |
 | #236 | `85b4f0087542b52f08df15dc77d791a37e7972ad` | open | proof kit, step 8 |
 | #219 | `bfccd46aa7f559d023bd821287e76d12ce0994ce` | draft | 3.3.0, deferred |
 | #230 | `fa8a557e8b733dba48f91f87b4722bd730606850` | draft | 3.3.0, deferred |
