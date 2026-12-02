@@ -168,3 +168,86 @@ def test_hydration_never_crosses_the_authorized_namespace(principal, monkeypatch
         principal, MemorySearchRequest(query="who is the owner", namespaces=("repo-a",))
     )
     assert receipt.hits == ()
+
+
+# ---------------------------------------------------------------------------
+# M-C1: the projection-hit path applies every read selector
+# ---------------------------------------------------------------------------
+
+
+def _authored(service, principal, content, *, agent: str, key: str):
+    return service.write(
+        principal,
+        MemoryWriteRequest(
+            namespace="repo-a",
+            content=content,
+            provenance=Provenance(source="t", source_agent_id=agent),
+            idempotency_key=key,
+        ),
+    )
+
+
+def test_projection_hit_is_hydrated_only_under_every_matching_selector(
+    principal, monkeypatch
+) -> None:
+    """A graph hit outside the store window is admitted under exactly the M-C1
+    selectors the store would have applied: author, idempotency key and the
+    exclusive recorded_after bound, alone and together."""
+
+    store, projection, service = _service()
+    old = _authored(
+        service, principal, "who is the owner of the billing service", agent="agent-a", key="op-a"
+    )
+    projection.record_id = old.record_id
+    monkeypatch.setattr(store, "search_record_window", _window_moved_past)
+    recorded_at = store.get_record(old.record_id).temporal.recorded_at
+
+    def hit_ids(**selectors):
+        receipt = service.search(
+            principal,
+            MemorySearchRequest(query="who is the owner", namespaces=("repo-a",), **selectors),
+        )
+        return [hit.record.record_id for hit in receipt.hits]
+
+    admitted = [old.record_id]
+    assert hit_ids(author="agent-a") == admitted
+    assert hit_ids(idempotency_key="op-a") == admitted
+    assert hit_ids(recorded_after=recorded_at - timedelta(seconds=1)) == admitted
+    assert (
+        hit_ids(
+            author="agent-a",
+            idempotency_key="op-a",
+            recorded_after=recorded_at - timedelta(seconds=1),
+        )
+        == admitted
+    )
+
+    assert hit_ids(author="agent-b") == []
+    assert hit_ids(idempotency_key="op-b") == []
+    # Exclusive: a record recorded exactly at the bound is not after it.
+    assert hit_ids(recorded_after=recorded_at) == []
+    # One failing selector refuses the hit even when the others match.
+    assert hit_ids(author="agent-a", idempotency_key="op-b") == []
+    assert hit_ids(author="agent-a", recorded_after=recorded_at) == []
+
+
+def test_projection_hit_selected_by_author_reports_both_matches(principal, monkeypatch) -> None:
+    """A hydrated hit selected by author says so: ``matched_by`` names the
+    projection and the author selector, and no lexical match. (The relevance
+    exemption itself is proven without a projection in
+    tests/unit/test_search_request_identity.py.)"""
+
+    store, projection, service = _service()
+    old = _authored(service, principal, "billing ownership record", agent="agent-a", key="op-a")
+    projection.record_id = old.record_id
+    monkeypatch.setattr(store, "search_record_window", _window_moved_past)
+
+    receipt = service.search(
+        principal,
+        MemorySearchRequest(
+            query="who is the maintainer", namespaces=("repo-a",), author="agent-a"
+        ),
+    )
+    assert [hit.record.record_id for hit in receipt.hits] == [old.record_id]
+    assert {"projection", "author"} <= set(receipt.hits[0].matched_by)
+    assert "lexical" not in receipt.hits[0].matched_by

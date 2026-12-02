@@ -62,6 +62,18 @@
 		{
 			"node_id": "tests/unit/test_remote_client.py::test_endpoint_refusals[https://user:pass@memory.example]",
 			"reason": "Renamed parameter id, same case (DOC-2B placeholder migration): the id was derived from a literal credentialed URL, which tests now build at runtime with tests/secret_fixtures.py. Covered by tests/unit/test_remote_client.py::test_endpoint_refusals[userinfo-in-url], which asserts the same refusal of a URL carrying userinfo."
+		},
+		{
+			"node_id": "tests/unit/test_control_plane_transport_parity.py::test_a_strict_pre_m0_client_validates_this_capability_receipt",
+			"reason": "Behaviour deliberately changed (D31, #215): 3.2.0 adds ControlPlaneCapabilities.search_selector_canonicalization (D22), so pre-M-0 (3.0.x) clients are unsupported against >=3.2.0. Replaced by tests/unit/test_control_plane_transport_parity.py::test_pre_m0_clients_are_unsupported_against_3_2_0_capability_receipts, which asserts every pre-M-0 field is still present and that a strict pre-M-0 client refuses only the added field; 3.1.0+ clients binding it is proven by tests/unit/test_remote_client.py::test_a_3_1_0_shaped_client_connects_to_a_server_advertising_the_canonicalization."
+		},
+		{
+			"node_id": "tests/unit/test_nightly_maintenance_schedule.py::test_scheduled_runs_apply_and_manual_runs_default_to_dry_run",
+			"reason": "Renamed by the MAINT-SCHED1 maintenance simplification (C1 maintenance brief; decision D15 revised): the unattended nightly run is now a dry run, grants are the principal's concrete namespaces, and apply requires a verified backup id. Replacement asserting the new contract: tests/unit/test_nightly_maintenance_schedule.py::test_unattended_run_is_a_dry_run_and_apply_requires_a_backup (one schedule, --all-granted over concrete grants, a dispatch namespace is a narrowing override, and no --apply without a backup id)."
+		},
+		{
+			"node_id": "tests/deployment/carrier/test_deployment_profile.py::test_the_maintenance_command_runs_as_the_maintain_only_principal",
+			"reason": "Behaviour removed by the MAINT-SCHED1 maintenance simplification (C1 maintenance brief; decisions D15 and D26 stay in the campaign log as history): the deployment profile no longer declares a maintenance command at all, because the only maintenance schedule is .github/workflows/nightly-maintenance.yml and this repository does not SSH to C1. Replacement asserting the new contract: tests/deployment/carrier/test_deployment_profile.py::test_the_profile_does_not_declare_a_second_maintenance_schedule (the profile and the l9-deploy v2 schema have no 'maintenance' property)."
 		}
 	]
 }
