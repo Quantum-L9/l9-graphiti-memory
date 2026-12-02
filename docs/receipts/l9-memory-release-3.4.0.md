@@ -16,8 +16,8 @@ Admits package `3.4.0` for publication. This record is prepared by the release c
 | Coordinate | Value |
 |---|---|
 | Package | `l9-graphite-memory` `3.4.0` |
-| Admitted source | `22935d08cb1a242092d0a2d91abf766e9db786dd` |
-| Admitted source tree | `0b08e5f04fafdf695eee373023da1b36a854916f` |
+| Admitted source | `d1893f834dde30eabcf51ceeae8b95c44f565754` |
+| Admitted source tree | `a5cfe716685f6cb1e851ad3f7034413d6371c527` |
 | Merged pull requests | #247 (GRAPH-ON spec amendment), #248 (GRAPH-ON carrier, facts-v9, worker supervision), #249 (MCP URL required), #250 (M-F export, census, M-H3 assessment), #251 (build-progress docs), #252 (G34-D live HTTP suite), #253 (audit corrections), #254 (Ruff restore and positive retrieval), #255 (release-evidence pins) and #257 (version carriers and profile flip) |
 | Schema | `MEMORY_SCHEMA_VERSION` `2.2.0` |
 | Control plane | `memory-control-plane/v1` (unchanged) |
@@ -34,7 +34,9 @@ Admits package `3.4.0` for publication. This record is prepared by the release c
 
 The repository's single build recipe (`scripts/build_release_artifacts.sh`) was run twice, with `SOURCE_DATE_EPOCH=1784592000`, Python 3.13.18 and zlib 1.4. Both runs produced the two digests above, and the canonical-set check reported `PASS` each time. `cmp` reported the two wheels identical and the two sdists identical.
 
-Both runs were clean checkouts of the admitted source `22935d08cb1a242092d0a2d91abf766e9db786dd` (tree `0b08e5f04fafdf695eee373023da1b36a854916f`). Neither run is a CI run. Before uploading, the publish workflow rebuilds with the same recipe and must reproduce these digests. The 3.3.0 publish run used this same Python and zlib.
+Both runs were clean checkouts of `22935d08cb1a242092d0a2d91abf766e9db786dd` (tree `0b08e5f04fafdf695eee373023da1b36a854916f`). Neither run is a CI run. Before uploading, the publish workflow rebuilds with the same recipe and must reproduce these digests. The 3.3.0 publish run used this same Python and zlib.
+
+A later rebuild of `d1893f834dde30eabcf51ceeae8b95c44f565754` (tree `a5cfe716685f6cb1e851ad3f7034413d6371c527`) with the same recipe, Python 3.13.18, and zlib 1.4 reproduced both digests. That commit differs only in `.github/workflows/release-container.yml`, which is not part of the wheel or sdist. It is the admitted source the tag names.
 
 ## Integration evidence
 
