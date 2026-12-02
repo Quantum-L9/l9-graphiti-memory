@@ -18,36 +18,34 @@ The memory main head at halt was `df0b1bbbb3f9db9d1519d5d5a886af440ea9d482`, fro
 
 ## 2. Remaining path to 3.2.0, C1 and the proof (in order)
 
-1. **l9-deploy #96** (`agent/lm-2/d-maint-v2`, head `5f7b1509d435360c35d35ce30fb119c43e2474e5`): nightly release-sealed maintenance.
-   - The master approved the content design. Enrolment comes from the sealed plans. Placeholder errors raise ExecutionError.
-   - Still owed: auditor findings D43 (enrolment must fail closed: page through all runs, report a dropped pair or an expired artifact), and a merge of l9-deploy main `4319719`, which carries the #97 org-check fix. After that, Analyze should pass.
-2. **#218** (`agent/lm-2/d-maint-memory`, head `5c53ecf8a58dd2c2b0223291c4d0d5c1f49389a3`): the memory side of D-MAINT.
-   - Owed: D51. The nightly default is `maintain --all-granted` (exactly the maintenance principal's grants). `L9_MEMORY_MAINTENANCE_NAMESPACES` becomes an optional narrowing override. Zero grants fails by name. Tests, a RUNBOOK line, and a re-audit of the delta.
-   - Re-pin it to #96's merge commit.
-3. **#235** (this PR): the handoff. It merges before #233 so it lands in the admitted tree.
-4. **#233** (`lm-12/rel-320-prep`, head `2ecfa8bb0137e5d2bcfc2bb33e945637aa8ad530`): version carriers 3.2.0, CHANGE_SUMMARY, RUNBOOK status, and a "Not in 3.2.0" list. It merges LAST. Its merge commit is the admitted source.
-5. **Receipt** `docs/receipts/l9-memory-release-3.2.0.md`, in the 3.1.0 format.
-   - The sub-CTO drafted it against `62a01af`; it was never committed. Rebuild it at #233's merge commit with `SOURCE_DATE_EPOCH=1784592000 bash scripts/build_release_artifacts.sh <dir>`, done twice, byte-identical.
+1. **#218** (`agent/lm-2/d-maint-memory`, head `2425ff4a246d7d2c6fa9b5c2ea1612a0314db050`): the only maintenance schedule is `.github/workflows/nightly-maintenance.yml` (decision MAINT-SCHED1).
+   - `maintain --all-granted` uses the maintenance principal's concrete grants (`L9_MEMORY_MAINTENANCE_GRANTS`). `L9_MEMORY_MAINTENANCE_NAMESPACES` is an optional narrowing override and cannot widen authorization. Zero concrete grants fails by name.
+   - An unattended firing is a dry run. Apply is a manual dispatch that names a verified backup id.
+   - The deployment profile does not declare a maintenance command. This repository does not SSH to C1. D15 and D26 stay in the campaign log as history.
+2. **#235** (this PR): the handoff. It merges before #233.
+3. **#233** (`lm-12/rel-320-prep`, head `9ebbb6b4d7e62bdcc635a069fc3f19488f3fd528`): version carriers 3.2.0, CHANGE_SUMMARY, and RUNBOOK status. This pull request is release preparation, not a release admission. It merges last, after #218 and this handoff. Admission is a separate receipt against that final tree.
+4. **Receipt** `docs/receipts/l9-memory-release-3.2.0.md`, in the 3.1.0 format.
+   - The sub-CTO drafted it against `62a01af`; it was never committed. Rebuild it at the final admitted tree with `SOURCE_DATE_EPOCH=1784592000 bash scripts/build_release_artifacts.sh <dir>`, done twice, byte-identical.
    - The master merges it.
-6. **Release.** Dispatch `release.yml` with inputs `version=3.2.0` and `admitted_commit=<#233 merge sha>`. The operator approves the `release` environment once, on Publish. The workflow tags, publishes, creates the Release and verifies all three.
-7. **Before deploy**, every Python consumer pins ≥3.1.0 (D31 / F2-PREM0). At minimum that is Cursor-Governance **CG-PIN #1331**, now owned by the other master's Cursor-Governance CTO `session_013kCcgMLqRNCpcxNhu45DGi`, which will report its merge sha. l9-deploy #96 must also be merged.
-8. **Deploy.** Dispatch `release-dispatch.yml` from main with tag `v3.2.0` and environment `production`. The operator approves `production` in l9-deploy. Confirm `https://memory.quantumaipartners.com/healthz` reports `package_version` 3.2.0.
-9. **Proof.** Run kit #236 (`lane/lm-13/g11-320-proof`, head `483037316406637e76b726b6d9c49e86999fb192`) on the deployed release. One actor writes with `memory.write_agent`, another reads with `memory.get` and `memory.search`, and each receipt shows `source_agent_id`. Logins are needed: the claude.ai connector named exactly "L9-Memory", Cursor, Manus, Codex and Gemini. Then append the close-out (decisions, PRs and merge SHAs, run URLs, proof evidence) to this folder.
+5. **Release.** Dispatch `release.yml` with inputs `version=3.2.0` and `admitted_commit=<admitted sha>`. The operator approves the `release` environment once, on Publish. The workflow tags, publishes, creates the Release and verifies all three.
+6. **Before deploy**, every Python consumer pins ≥3.1.0 (D31 / F2-PREM0). At minimum that is Cursor-Governance **CG-PIN #1331**, now owned by the other master's Cursor-Governance CTO `session_013kCcgMLqRNCpcxNhu45DGi`, which will report its merge sha.
+7. **Deploy.** Dispatch `release-dispatch.yml` from main with tag `v3.2.0` and environment `production`. The operator approves `production` in l9-deploy. Confirm `https://memory.quantumaipartners.com/healthz` reports `package_version` 3.2.0. Do not add a second maintenance schedule.
+8. **Proof.** Run kit #236 (`lane/lm-13/g11-320-proof`, head `85b4f0087542b52f08df15dc77d791a37e7972ad`) on the deployed release. One actor writes with `memory.write_agent`, another reads with `memory.get` and `memory.search`, and each receipt shows `source_agent_id`. The validator also requires the sent arguments and the persisted content and `provenance.source_agent_id` to equal the planned write. Logins are needed: the claude.ai connector named exactly "L9-Memory", Cursor, Manus, Codex and Gemini. Then append the close-out (decisions, PRs and merge SHAs, run URLs, proof evidence) to this folder.
 
 ## 3. Open PRs at halt
 
 | PR | Head | State | Disposition |
 |---|---|---|---|
-| #218 | `5c53ecf8a58dd2c2b0223291c4d0d5c1f49389a3` | open | 3.2.0, step 2 |
-| #233 | `2ecfa8bb0137e5d2bcfc2bb33e945637aa8ad530` | open | 3.2.0, step 4 |
-| #235 | (this PR) | open | 3.2.0, step 3 |
-| #236 | `483037316406637e76b726b6d9c49e86999fb192` | open | proof kit, step 9 |
+| #218 | `2425ff4a246d7d2c6fa9b5c2ea1612a0314db050` | open | 3.2.0, step 1 |
+| #233 | `9ebbb6b4d7e62bdcc635a069fc3f19488f3fd528` | open | 3.2.0, release preparation, merges last |
+| #235 | (this PR) | open | 3.2.0, step 2 |
+| #236 | `85b4f0087542b52f08df15dc77d791a37e7972ad` | open | proof kit, step 8 |
 | #219 | `bfccd46aa7f559d023bd821287e76d12ce0994ce` | draft | 3.3.0, deferred |
 | #230 | `fa8a557e8b733dba48f91f87b4722bd730606850` | draft | 3.3.0, deferred |
 | #231 | `9e869326d244e62948c20491635af8bbdcac4c21` | draft | 3.3.0, deferred |
 | #232 | `f2871e02242f18c196f06161d838755845e0f242` | draft | 3.3.0, deferred |
 | #234 | `cec133e6fe88a7ef949af485f9283aecec8007ba` | draft | SONAR-CI (D50), deferred |
-| l9-deploy #96 | `5f7b1509d435360c35d35ce30fb119c43e2474e5` | open | 3.2.0 deploy, step 1 |
+| l9-deploy #96 | `5f7b1509d435360c35d35ce30fb119c43e2474e5` | open | not a 3.2.0 prerequisite (MAINT-SCHED1); left open |
 
 ## 4. Merged in this campaign (l9-graphiti-memory)
 

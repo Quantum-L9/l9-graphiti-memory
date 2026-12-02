@@ -104,6 +104,7 @@ D49 [2026-12-01T23:30:46Z] #232 CodeQL weak-sensitive-data-hashing on original_d
 D50 [2026-12-01T23:56:13Z] SONAR-CI. Answer: A — add sonar.qualitygate.wait in a small PR (now deferred by DEFER33)
 D51 [2026-12-01T23:57:46Z] D-MAINT namespace list secret. Answer: A — designed out: all-granted default, list as narrowing override, zero grants fails named (master CTO-ANSWER; OPAPPROVE1)
 D52 [2026-12-01T23:59:13Z] DEFER33 handoff doc lane. Answer: A — lm-14 writes HANDOFF_3.3.0_DEFERRED.md; merges before #233
+MAINT-SCHED1 [2026-12-02] Maintenance schedule. Answer: the only schedule is `.github/workflows/nightly-maintenance.yml`; grants are `L9_MEMORY_MAINTENANCE_GRANTS`; `L9_MEMORY_MAINTENANCE_NAMESPACES` is a narrowing override; an unattended run is a dry run and apply names a verified backup id; this repository does not SSH to C1. Supersedes the sealed l9-deploy maintenance profile as a 3.2.0 prerequisite. D15 and D26 above stay as history.
 Master decisions also in force: VEL1 (operator: "seems like there's still wasted duplication and inefficient linear workflows when concurrency can be implemented"), SCOPE2 (ask the master for its text if you need it verbatim; do not invent it), DEFER33 (2026-12-02, verbatim: "Halt work on 3.3. Defer. Add to handoff in GitHub with campaign records").
 ```
 
