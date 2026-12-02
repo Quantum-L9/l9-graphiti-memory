@@ -288,3 +288,9 @@ Until then reads stay correct under R3 ranking; retirement and curation do not r
 | Q1 | Where M-0 ships | (a) fold M-0 into 3.1.0 before the tag: S-size, one file plus a guard, saves a whole release-and-pin cycle; (b) ship 3.1.0 as is and M-0 as 3.1.1 |
 | Q2 | Trust semantics (pack M-A) | (a) per-door cap, caller may lower but never raise: operator CLI and maintenance 1.0, signed agent 0.8, OAuth agent 0.8, hook 0.6 (ADR-044 amendment); (b) trust fully server-derived, caller field ignored; (c) leave caller-set (violates L9-AUTH-001) |
 | Q3 | D-MAINT owner and form | (a) a maintenance job on C1 inside `l9-runtime`, owned by the l9-deploy owner, operator-approved; (b) a self-hosted runner on C1 for the existing workflow; (c) defer: corrections rely on ranking only, capsules keep accumulating |
+
+## 10. Deferred work (DEFER33, 2026-12-02)
+
+3.3.0 and later work is halted by operator decision DEFER33. The deferred lanes, their PR state, the fixed compatibility rules, the resume steps and the full campaign decision log are in [HANDOFF_3.3.0_DEFERRED.md](HANDOFF_3.3.0_DEFERRED.md).
+
+All work stopped on 2026-12-02 at the operator's instruction. The campaign state at the stop, the remaining path to 3.2.0, the C1 deploy and the cross-agent proof, and every PR head are in [MASTER_END_SESSION_BRIEF.md](MASTER_END_SESSION_BRIEF.md).
