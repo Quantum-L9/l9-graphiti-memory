@@ -56,6 +56,10 @@ def _matches_selectors(record: MemoryRecord, request: MemorySearchRequest) -> bo
         return False
     if request.idempotency_key is not None and record.idempotency_key != request.idempotency_key:
         return False
+    # The record-level half of ``as_of``; its state at ``as_of`` comes from
+    # the store's status events (``RecordStore.get_record_states_as_of``).
+    if request.as_of is not None and record.temporal.recorded_at > request.as_of:
+        return False
     return not (
         request.recorded_after is not None and record.temporal.recorded_at <= request.recorded_after
     )
@@ -131,9 +135,9 @@ class RetrievalPlanner:
 
         known = {record.record_id for record in records}
         allowed_states = {MemoryState.ACTIVE}
-        if request.include_superseded:
+        if request.admits_superseded:
             allowed_states.add(MemoryState.SUPERSEDED)
-        if request.include_archived:
+        if request.admits_archived:
             allowed_states.add(MemoryState.ARCHIVED)
         recorded_before = request.recorded_before or request.valid_at or now
         hydrated = list(records)
@@ -160,6 +164,17 @@ class RetrievalPlanner:
             if record.temporal.recorded_at > recorded_before:
                 continue
             hydrated.append(record)
+        if request.as_of is not None and len(hydrated) > len(records):
+            # A projection hit read back by id is held to the same as-of rule
+            # the store applied to its window: its state *then* is admitted.
+            added = tuple(record.record_id for record in hydrated[len(records) :])
+            states = self.store.get_record_states_as_of(tenant_id, added, request.as_of)
+            admitted = set(request.as_of_states)
+            hydrated = hydrated[: len(records)] + [
+                record
+                for record in hydrated[len(records) :]
+                if states.get(record.record_id) in admitted
+            ]
         return hydrated
 
     def search(

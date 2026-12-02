@@ -60,7 +60,9 @@ from l9_graphite_memory.errors import (
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
+    REFERENCE_LOOKUP_LIMIT,
     SearchCandidateWindow,
+    require_reference_lookup,
     search_candidate_window,
 )
 from l9_graphite_memory.ports.service_capability import (
@@ -109,6 +111,24 @@ _SEARCH_BY_TAGS = " AND tags_json::jsonb @> %s::jsonb"
 _SEARCH_RECORDED_AFTER = " AND recorded_at > %s"
 _SEARCH_BY_AUTHOR = " AND (provenance_json::jsonb->>'source_agent_id') = %s"
 _SEARCH_BY_IDEMPOTENCY_KEY = " AND idempotency_key = %s"
+# M-E as-of read (F1): recorded by then, and in an admitted state *then*. The
+# state at T is the new_state of the record's last status event at or before T
+# (a legacy row with none: the previous_state of its first later event, else
+# its current state), the rule ``state_as_of`` states for every store.
+_SEARCH_AS_OF_RECORDED = " AND recorded_at <= %s"
+_STATE_AS_OF_SQL = """COALESCE(
+    (SELECT e.new_state FROM memory_status_events e
+      WHERE e.record_id = memory_records.record_id AND e.occurred_at <= %s
+      ORDER BY e.occurred_at DESC, e.event_id COLLATE "C" DESC LIMIT 1),
+    (SELECT e.previous_state FROM memory_status_events e
+      WHERE e.record_id = memory_records.record_id AND e.occurred_at > %s
+      ORDER BY e.occurred_at ASC, e.event_id COLLATE "C" ASC LIMIT 1),
+    memory_records.state)"""
+_SEARCH_AS_OF_STATE = " AND " + _STATE_AS_OF_SQL + " IN %s"
+_RECORD_STATES_AS_OF_SQL = (
+    "SELECT record_id, " + _STATE_AS_OF_SQL + " AS state_then FROM memory_records "
+    "WHERE tenant_id = %s AND record_id IN %s AND recorded_at <= %s"
+)
 
 
 @dataclass(frozen=True)
@@ -148,6 +168,19 @@ def _bind_idempotency_key(request: MemorySearchRequest) -> Any | None:
     return request.idempotency_key
 
 
+def _bind_as_of(request: MemorySearchRequest) -> Any | None:
+    return request.as_of
+
+
+def _compose_as_of_state(request: MemorySearchRequest) -> tuple[str, list[Any]]:
+    """The as-of state term: one literal fragment, three bound values."""
+
+    if request.as_of is None:
+        return "", []
+    states = tuple(item.value for item in request.as_of_states)
+    return _SEARCH_AS_OF_STATE, [request.as_of, request.as_of, states]
+
+
 # The fixed, ordered selector table. A statement is the base predicate, then the
 # fragment of each selector the request uses in this order, then the order and
 # limit clause; parameters follow the same order. A new selector is a new row,
@@ -158,6 +191,7 @@ _SEARCH_SELECTORS: tuple[_SearchSelector, ...] = (
     _SearchSelector(fragment=_SEARCH_RECORDED_AFTER, bind=_bind_recorded_after),
     _SearchSelector(fragment=_SEARCH_BY_AUTHOR, bind=_bind_author),
     _SearchSelector(fragment=_SEARCH_BY_IDEMPOTENCY_KEY, bind=_bind_idempotency_key),
+    _SearchSelector(fragment=_SEARCH_AS_OF_RECORDED, bind=_bind_as_of),
 )
 
 
@@ -394,6 +428,9 @@ class PostgresRecordStore:
             # idempotency selector reuses the existing unique index.
             "CREATE INDEX IF NOT EXISTS idx_records_source_agent ON memory_records(tenant_id, ((provenance_json::jsonb->>'source_agent_id')))",
             "CREATE INDEX IF NOT EXISTS idx_records_recorded ON memory_records(tenant_id, namespace, recorded_at)",
+            # M-E reverse lookup (which records reference this id): index-only,
+            # so a rollback to an earlier release still starts on this store.
+            "CREATE INDEX IF NOT EXISTS idx_records_references ON memory_records USING GIN ((references_json::jsonb) jsonb_path_ops)",
             """
             CREATE TABLE IF NOT EXISTS memory_status_events (
                 event_id TEXT PRIMARY KEY,
@@ -407,6 +444,8 @@ class PostgresRecordStore:
                 event_json TEXT NOT NULL
             )
             """,
+            # M-E as-of read: a record's status events by time. Index-only.
+            "CREATE INDEX IF NOT EXISTS idx_status_events_record_time ON memory_status_events(record_id, occurred_at)",
             """
             CREATE TABLE IF NOT EXISTS operation_receipts (
                 receipt_id TEXT PRIMARY KEY,
@@ -1037,6 +1076,51 @@ class PostgresRecordStore:
             row = cursor.fetchone()
         return self._row_to_record(row) if row else None
 
+    def get_record_states_as_of(
+        self,
+        tenant_id: str,
+        record_ids: tuple[UUID, ...],
+        at: datetime,
+    ) -> dict[UUID, MemoryState]:
+        require_reference_lookup(record_ids, REFERENCE_LOOKUP_LIMIT)
+        if not record_ids:
+            return {}
+        with self._cursor() as cursor:
+            cursor.execute(
+                _RECORD_STATES_AS_OF_SQL,
+                (at, at, tenant_id, tuple(str(item) for item in record_ids), at),
+            )
+            rows = cursor.fetchall()
+        return {UUID(str(row["record_id"])): MemoryState(row["state_then"]) for row in rows}
+
+    def list_referencing_records(
+        self,
+        tenant_id: str,
+        namespace: str,
+        record_ids: tuple[UUID, ...],
+        *,
+        limit: int = REFERENCE_LOOKUP_LIMIT,
+    ) -> list[MemoryRecord]:
+        require_reference_lookup(record_ids, limit)
+        if not record_ids:
+            return []
+        # Each id becomes a one-element JSON array; ``@> ANY`` over them is
+        # answered from the GIN index ``idx_records_references``.
+        probes = [_json([str(item)]) for item in record_ids]
+        with self._cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT record_json FROM memory_records
+                WHERE tenant_id = %s AND namespace = %s
+                  AND references_json::jsonb @> ANY (%s::jsonb[])
+                ORDER BY recorded_at DESC, record_id DESC
+                LIMIT %s
+                """,
+                (tenant_id, namespace, probes, limit),
+            )
+            rows = cursor.fetchall()
+        return [self._row_to_record(row) for row in rows]
+
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str
     ) -> MemoryRecord | None:
@@ -1085,9 +1169,9 @@ class PostgresRecordStore:
         if not namespaces:
             return SearchCandidateWindow(records=(), window=window, truncated=False)
         states = [MemoryState.ACTIVE.value]
-        if request.include_superseded:
+        if request.admits_superseded:
             states.append(MemoryState.SUPERSEDED.value)
-        if request.include_archived:
+        if request.admits_archived:
             states.append(MemoryState.ARCHIVED.value)
         params: list[Any] = [
             tenant_id,
@@ -1103,7 +1187,9 @@ class PostgresRecordStore:
         # order as the fragments that name them.
         selector_sql, selector_params = _compose_search(request)
         params.extend(selector_params)
-        statement = _SEARCH_RECORDS_PREDICATES + selector_sql + _SEARCH_RECORDS_ORDER
+        as_of_sql, as_of_params = _compose_as_of_state(request)
+        params.extend(as_of_params)
+        statement = _SEARCH_RECORDS_PREDICATES + selector_sql + as_of_sql + _SEARCH_RECORDS_ORDER
         # One row past the window proves whether the window was exhausted.
         params.append(window + 1)
         with self._cursor() as cursor:

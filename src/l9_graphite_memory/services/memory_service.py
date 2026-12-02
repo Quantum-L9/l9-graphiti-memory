@@ -115,6 +115,7 @@ from l9_graphite_memory.ports import (
     SystemClock,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
+from l9_graphite_memory.ports.record_store import REFERENCE_LOOKUP_MAX_IDS
 from l9_graphite_memory.projections.runtime import (
     ProjectionRuntime,
     ProjectionTargetBinding,
@@ -123,6 +124,14 @@ from l9_graphite_memory.projections.runtime import (
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
 from l9_graphite_memory.retrieval import ContextBudgetAllocator, RetrievalPlanner
 from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
+from l9_graphite_memory.services.corrections import (
+    STABLE_KEY_PREFIXES,
+    correction_distances,
+    is_active_correction,
+    pending_corrections,
+    superseded_pending_mark,
+    validate_correction,
+)
 from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION, PACKAGE_VERSION
 
 #: Lifecycle states a new record may supersede. A record in review, or one a
@@ -552,6 +561,15 @@ class MemoryService:
         idempotency_key = self._operation_identity(request)
         # A denied principal learns nothing from the store: the lookup runs only
         # once authorization allows the write (F12).
+        if authorization.allowed:
+            validate_correction(
+                tenant_id=principal.tenant_id,
+                namespace=request.namespace,
+                tags=request.tags,
+                references=request.references,
+                lookup=self.store.get_record_for_tenant,
+                writer_is_hook=principal.principal_type == HOOK_PRINCIPAL_TYPE,
+            )
         existing = (
             self.store.find_by_idempotency(
                 principal.tenant_id,
@@ -1448,12 +1466,127 @@ class MemoryService:
             if request.recorded_before is not None
             else request.model_copy(update={"recorded_before": now})
         )
-        return self.retrieval.search(
+        receipt = self.retrieval.search(
             principal.tenant_id,
             effective_request,
             namespaces,
             now=now,
         )
+        return self._rank_corrections(
+            principal.tenant_id,
+            receipt,
+            recorded_by=effective_request.recorded_before or now,
+            as_of=effective_request.as_of,
+        )
+
+    def _rank_corrections(
+        self,
+        tenant_id: str,
+        receipt: SearchReceipt,
+        *,
+        recorded_by: datetime,
+        as_of: datetime | None = None,
+    ) -> SearchReceipt:
+        """Mark superseded-pending hits and rank each correction above what it corrects (M-E).
+
+        One reverse lookup per namespace finds the active corrections naming
+        the hits. A hit named by one gets a ``superseded-pending:<correction>``
+        entry in ``matched_by`` per correction (no new response field, so a
+        pre-M-0 client parses it, D22); hits are then
+        stably ordered by their distance from the head of their correction
+        chain, so a correction precedes the record it corrects and scores are
+        unchanged. Nothing is retired here: that stays with maintenance.
+        """
+
+        if not receipt.hits:
+            return receipt
+        by_namespace: dict[str, list[UUID]] = {}
+        for hit in receipt.hits:
+            by_namespace.setdefault(hit.record.namespace, []).append(hit.record.record_id)
+        pending: dict[UUID, list[UUID]] = {}
+        for namespace, record_ids in by_namespace.items():
+            for start in range(0, len(record_ids), REFERENCE_LOOKUP_MAX_IDS):
+                chunk = tuple(record_ids[start : start + REFERENCE_LOOKUP_MAX_IDS])
+                wanted = set(chunk)
+                candidates = self.store.list_referencing_records(tenant_id, namespace, chunk)
+                states_then: dict[UUID, MemoryState] = {}
+                if as_of is not None and candidates:
+                    states_then = self.store.get_record_states_as_of(
+                        tenant_id, tuple(item.record_id for item in candidates), as_of
+                    )
+                for candidate in candidates:
+                    if as_of is not None and candidate.record_id not in states_then:
+                        continue  # not yet recorded at ``as_of``
+                    for corrected in wanted.intersection(candidate.references):
+                        if is_active_correction(
+                            candidate,
+                            corrected,
+                            recorded_by=recorded_by,
+                            state_then=states_then.get(candidate.record_id),
+                        ):
+                            pending.setdefault(corrected, []).append(candidate.record_id)
+        if not pending:
+            return receipt
+        marks = {record_id: tuple(ids) for record_id, ids in pending.items()}
+        distances = correction_distances(marks)
+        marked = [
+            hit.model_copy(
+                update={
+                    "matched_by": (
+                        *hit.matched_by,
+                        *(superseded_pending_mark(item) for item in marks[hit.record.record_id]),
+                    )
+                }
+            )
+            if hit.record.record_id in marks
+            else hit
+            for hit in receipt.hits
+        ]
+        ranked = sorted(
+            enumerate(marked),
+            key=lambda item: (distances.get(item[1].record.record_id, 0), item[0]),
+        )
+        return receipt.model_copy(update={"hits": tuple(hit for _, hit in ranked)})
+
+    def current_view(
+        self,
+        principal: MemoryPrincipal,
+        namespace: str,
+        key: str,
+        *,
+        recorded_before: datetime | None = None,
+        as_of: datetime | None = None,
+    ) -> MemoryRecord | None:
+        """The head of a correction chain for a stable key (M-E current view).
+
+        ``key`` is a ``decision:<id>`` or ``constraint:<id>`` tag. The head is
+        the newest active record carrying the key that no active correction
+        names; ``None`` when there is none. ``as_of`` reads the chain as it
+        stood at that transaction time, including records retired since;
+        ``recorded_before`` only bounds which records exist. This is an ordinary search, so it
+        is authorized, logged and ranked like one.
+        """
+
+        prefix, _, identity = key.partition(":")
+        if prefix not in STABLE_KEY_PREFIXES or not identity:
+            raise ValueError(
+                f"current view key must be decision:<id> or constraint:<id>, got {key!r}"
+            )
+        receipt = self.search(
+            principal,
+            MemorySearchRequest(
+                query=key,
+                namespaces=(namespace,),
+                tags=(key,),
+                limit=200,
+                recorded_before=recorded_before,
+                as_of=as_of,
+            ),
+        )
+        current = [hit.record for hit in receipt.hits if not pending_corrections(hit.matched_by)]
+        if not current:
+            return None
+        return max(current, key=lambda record: (record.temporal.recorded_at, str(record.record_id)))
 
     def hydrate(self, principal: MemoryPrincipal, request: HydrationRequest) -> HydrationResult:
         # One line per read: the inner search is this hydrate, not a second read.
@@ -1483,13 +1616,16 @@ class MemoryService:
             )
             with active_deadline(deadline):
                 search = self._search(principal, search_request)
-                result = self.budget_allocator.allocate(
+                result = self._warn_pending(
+                    self.budget_allocator.allocate(
+                        search,
+                        task=request.task,
+                        token_budget=request.token_budget,
+                        sections=request.sections,
+                        deadline_ms=request.deadline_ms,
+                    ).model_copy(update=reader_attribution(principal)),
                     search,
-                    task=request.task,
-                    token_budget=request.token_budget,
-                    sections=request.sections,
-                    deadline_ms=request.deadline_ms,
-                ).model_copy(update=reader_attribution(principal))
+                )
             outcome = "served"
             return result
         except AuthorizationError:
@@ -1512,6 +1648,26 @@ class MemoryService:
                 ),
                 receipt_id=result.receipt_id if result is not None else None,
             )
+
+    @staticmethod
+    def _warn_pending(result: HydrationResult, search: SearchReceipt) -> HydrationResult:
+        """Name each served superseded-pending record in the hydrate warnings (M-E).
+
+        Warnings are an existing response field outside ``result_digest``, so
+        the mark reaches a pre-M-0 client and the digest still covers exactly
+        the sections it was computed over.
+        """
+
+        served = {record_id for section in result.sections for record_id in section.record_ids}
+        notes = [
+            f"superseded-pending: record {hit.record.record_id} is corrected by "
+            + ", ".join(str(item) for item in pending)
+            for hit in search.hits
+            if hit.record.record_id in served and (pending := pending_corrections(hit.matched_by))
+        ]
+        if not notes:
+            return result
+        return result.model_copy(update={"warnings": (*result.warnings, *notes)})
 
     @staticmethod
     def _overlaps(left: MemoryRecord, right: MemoryRecord) -> bool:

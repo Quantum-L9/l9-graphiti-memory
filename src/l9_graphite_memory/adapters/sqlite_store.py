@@ -59,7 +59,9 @@ from l9_graphite_memory.errors import (
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
+    REFERENCE_LOOKUP_LIMIT,
     SearchCandidateWindow,
+    require_reference_lookup,
     search_candidate_window,
 )
 from l9_graphite_memory.ports.service_capability import (
@@ -74,6 +76,19 @@ from l9_graphite_memory.schema import schema_registry
 from l9_graphite_memory.schema import upcasters as _upcasters  # noqa: F401
 
 log = logging.getLogger("l9.memory.store.sqlite")
+
+# M-E as-of read (F1): a record's lifecycle state at a transaction time, from
+# its status events: the new_state of the last event at or before it; a legacy
+# row with none takes the previous_state of its first later event, else its
+# current state. The same rule as ``state_as_of`` and the Postgres term.
+_STATE_AS_OF_SQL = """COALESCE(
+    (SELECT e.new_state FROM memory_status_events e
+      WHERE e.record_id = memory_records.record_id AND e.occurred_at <= ?
+      ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT 1),
+    (SELECT e.previous_state FROM memory_status_events e
+      WHERE e.record_id = memory_records.record_id AND e.occurred_at > ?
+      ORDER BY e.occurred_at ASC, e.event_id ASC LIMIT 1),
+    memory_records.state)"""
 
 _SCHEMA_VERSION = 9
 #: SQLite virtual-machine steps between deadline checks while a statement runs.
@@ -273,6 +288,8 @@ class SQLiteRecordStore:
                 FOREIGN KEY(record_id) REFERENCES memory_records(record_id)
             )
             """,
+            # M-E as-of read: a record's status events by time. Index-only.
+            "CREATE INDEX IF NOT EXISTS idx_status_events_record_time ON memory_status_events(record_id, occurred_at)",
             """
             CREATE TABLE IF NOT EXISTS operation_receipts (
                 receipt_id TEXT PRIMARY KEY,
@@ -791,6 +808,61 @@ class SQLiteRecordStore:
         )
         return self._row_to_record(row) if row else None
 
+    def get_record_states_as_of(
+        self,
+        tenant_id: str,
+        record_ids: tuple[UUID, ...],
+        at: datetime,
+    ) -> dict[UUID, MemoryState]:
+        require_reference_lookup(record_ids, REFERENCE_LOOKUP_LIMIT)
+        if not record_ids:
+            return {}
+        # One literal "?" per id; the ids themselves are bound parameters.
+        id_marks = ", ".join("?" for _ in record_ids)
+        statement = (
+            f"SELECT record_id, {_STATE_AS_OF_SQL} FROM memory_records "
+            f"WHERE tenant_id = ? AND record_id IN ({id_marks}) AND recorded_at <= ?"
+        )
+        rows = (
+            self._connection()
+            .execute(
+                statement,
+                (_dt(at), _dt(at), tenant_id, *(str(item) for item in record_ids), _dt(at)),
+            )
+            .fetchall()
+        )
+        return {UUID(str(row[0])): MemoryState(row[1]) for row in rows}
+
+    def list_referencing_records(
+        self,
+        tenant_id: str,
+        namespace: str,
+        record_ids: tuple[UUID, ...],
+        *,
+        limit: int = REFERENCE_LOOKUP_LIMIT,
+    ) -> list[MemoryRecord]:
+        require_reference_lookup(record_ids, limit)
+        if not record_ids:
+            return []
+        # One literal "?" per id; the ids themselves are bound parameters.
+        placeholders = ", ".join("?" for _ in record_ids)
+        statement = (
+            "SELECT record_json FROM memory_records "
+            "WHERE tenant_id = ? AND namespace = ? AND EXISTS ("
+            "SELECT 1 FROM json_each(memory_records.references_json) "
+            f"WHERE json_each.value IN ({placeholders})"
+            ") ORDER BY recorded_at DESC, record_id DESC LIMIT ?"
+        )
+        rows = (
+            self._connection()
+            .execute(
+                statement,
+                (tenant_id, namespace, *(str(item) for item in record_ids), limit),
+            )
+            .fetchall()
+        )
+        return [self._row_to_record(row) for row in rows]
+
     def find_by_idempotency(
         self, tenant_id: str, namespace: str, idempotency_key: str
     ) -> MemoryRecord | None:
@@ -843,9 +915,9 @@ class SQLiteRecordStore:
         if not namespaces:
             return SearchCandidateWindow(records=(), window=window, truncated=False)
         states = [MemoryState.ACTIVE.value]
-        if request.include_superseded:
+        if request.admits_superseded:
             states.append(MemoryState.SUPERSEDED.value)
-        if request.include_archived:
+        if request.admits_archived:
             states.append(MemoryState.ARCHIVED.value)
         namespace_marks = ",".join("?" for _ in namespaces)
         state_marks = ",".join("?" for _ in states)
@@ -882,6 +954,14 @@ class SQLiteRecordStore:
         if request.idempotency_key is not None:
             where.append("idempotency_key = ?")
             params.append(request.idempotency_key)
+        if request.as_of is not None:
+            # M-E as-of read (F1): recorded by then, and in an admitted state
+            # then, from the record's status events (``state_as_of``).
+            as_of_marks = ",".join("?" for _ in request.as_of_states)
+            where.append("recorded_at <= ?")
+            where.append(f"{_STATE_AS_OF_SQL} IN ({as_of_marks})")
+            params.extend([_dt(request.as_of), _dt(request.as_of), _dt(request.as_of)])
+            params.extend(item.value for item in request.as_of_states)
         if request.tags:
             # The tag selector is part of the predicate, so the recency window
             # is cut over tag matches only (ADR-039 amendment 2026-11-22): no requested tag may be

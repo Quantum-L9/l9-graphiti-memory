@@ -32,6 +32,7 @@ from l9_graphite_memory.contracts import (
     SEARCH_SELECTOR_CANONICALIZATION,
     SEARCH_SELECTOR_CANONICALIZATION_V1,
     SEARCH_SELECTOR_CANONICALIZATION_V2,
+    SEARCH_SELECTOR_CANONICALIZATION_V3,
     MemoryClass,
     MemorySearchRequest,
     MemoryWriteRequest,
@@ -82,7 +83,28 @@ def test_the_identity_covers_every_selector_the_planner_filters_on() -> None:
         assert selector in identity, f"{selector} changes the result set and must be bound"
     assert identity["query"] == "task"
     assert identity["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION_V2
-    assert SEARCH_SELECTOR_CANONICALIZATION == SEARCH_SELECTOR_CANONICALIZATION_V2
+    # The highest served is v3 since M-E as_of (D41); a v2 request is still v2 above.
+    assert SEARCH_SELECTOR_CANONICALIZATION == SEARCH_SELECTOR_CANONICALIZATION_V3
+
+
+def test_as_of_binds_under_v3_and_leaves_v1_v2_identities_unchanged() -> None:
+    """M-E (D41/D45): ``as_of`` moves a request to v3; v3 is the v2 shape plus ``as_of``."""
+
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    plain = MemorySearchRequest(query="task")
+    selected = MemorySearchRequest(query="task", author="a")
+    assert plain.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V1
+    assert selected.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V2
+    assert "as_of" not in plain.selector_identity()
+    assert "as_of" not in selected.selector_identity()
+    for request in (plain, selected):
+        dated = request.model_copy(update={"as_of": at})
+        assert dated.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V3
+        identity = dated.selector_identity()
+        assert identity["canonicalization"] == "memory.search-selectors/v3"
+        assert identity["as_of"] == at.isoformat()
+        v2_shape = request.model_copy(update={"author": request.author or "a"}).selector_identity()
+        assert set(identity) == set(v2_shape) | {"as_of"}
 
 
 def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None:
@@ -104,6 +126,10 @@ def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None
     # The v2 identity is the full shape; v1 omits only the M-C1 selectors,
     # which a v1 request by definition does not use.
     identity = set(MemorySearchRequest(query="q", author="a").selector_identity())
+    # ``as_of`` is bound only under v3 (D41/D45), so every v1/v2 identity keeps
+    # its shape; the guard also reads the identity of a request that sets it.
+    dated = MemorySearchRequest(query="q", as_of=datetime(2026, 12, 1, tzinfo=timezone.utc))
+    identity |= set(dated.selector_identity())
     identity.discard("canonicalization")
     fields = set(MemorySearchRequest.model_fields)
     unaccounted = fields - identity - not_result_affecting

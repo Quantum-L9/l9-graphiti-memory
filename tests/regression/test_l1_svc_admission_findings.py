@@ -174,6 +174,30 @@ def test_write_only_principal_cannot_retire_records(service, store) -> None:
     assert _records(store) == 1
 
 
+def test_write_only_principal_correction_retires_nothing(service, store) -> None:
+    """M-E: a correction is a WRITE; it names the record, it does not retire it."""
+
+    writer = _principal()
+    first = service.write(writer, _request("old value"))
+    assert first.status is WriteStatus.ADMITTED
+
+    receipt = service.write(
+        writer,
+        _request(
+            "corrected value",
+            references=(first.record_id,),
+            tags=(f"corrects:{first.record_id}",),
+        ),
+    )
+
+    assert receipt.status is WriteStatus.ADMITTED
+    assert receipt.superseded_record_ids == ()
+    assert receipt.authorization.action is AuthorizationAction.WRITE
+    prior = store.get_record(first.record_id)
+    assert prior is not None and prior.state is MemoryState.ACTIVE
+    assert _records(store) == 2
+
+
 def test_write_only_principal_cannot_defer_a_retirement_through_quarantine(service, store) -> None:
     """The rule is on the request: a quarantined successor names a retirement too."""
 
@@ -232,6 +256,31 @@ def test_hook_principal_cannot_supersede(service, store) -> None:
 
     assert receipt.status is WriteStatus.REJECTED
     assert receipt.authorization.action is AuthorizationAction.MAINTAIN
+    prior = store.get_record(first.record_id)
+    assert prior is not None and prior.state is MemoryState.ACTIVE
+
+
+def test_hook_principal_cannot_write_a_correction(service, store) -> None:
+    """M-E, D41: a hook never authors a correction; refused before any lookup."""
+
+    from l9_graphite_memory.errors import AuthorizationError
+
+    writer = _principal()
+    first = service.write(writer, _request("phase A"))
+    assert first.status is WriteStatus.ADMITTED
+    before = _records(store)
+
+    with pytest.raises(AuthorizationError, match="hook principal cannot write a correction"):
+        service.write(
+            _hook(),
+            _request(
+                "phase B corrects A",
+                references=(first.record_id,),
+                tags=(f"corrects:{first.record_id}",),
+            ),
+        )
+
+    assert _records(store) == before
     prior = store.get_record(first.record_id)
     assert prior is not None and prior.state is MemoryState.ACTIVE
 

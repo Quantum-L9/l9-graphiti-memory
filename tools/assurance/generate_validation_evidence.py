@@ -218,8 +218,10 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # Re-pinned 149 -> 150 for MEM-STATE-01 M-G (2026-12-01, D35):
         # retrieval/deadline.py (the cooperative hydrate deadline and the
         # per-query store bounds).
-        "150 production files pass",
-        r"PASS: 150 production Python files",
+        # Re-pinned 150 -> 151 for MEM-STATE-01 M-E (2026-12-01, D41):
+        # services/corrections.py (correction admission and read-side ranking).
+        "151 production files pass",
+        r"PASS: 151 production Python files",
     ),
     CheckSpec(
         "V-012",
