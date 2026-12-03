@@ -178,9 +178,12 @@ under test — the scoped checks above accept an empty list because extraction i
 not deterministic, this one fails rather than skips. The reusable
 `assert_evidence_linked` helper has its own regression tests in
 `tests/unit/test_g34d_fact_assertions.py`. The suite also proves tool errors
-surfacing as errors; and, when `L9_QUAL_NEO4J_*` is set, that every
-vector index in the actual schema is 3072-dimensional with cosine similarity,
-matching the manifest's `text-embedding-3-large` contract.
+surfacing as errors; and, when `L9_QUAL_NEO4J_*` is set, that the embeddings
+the server stores for a freshly confirmed episode (`name_embedding`,
+`fact_embedding`) are all 3072-dimensional and any VECTOR index present is
+3072/cosine, matching the manifest's `text-embedding-3-large` contract.
+graphiti-core 0.30.2 on Neo4j creates no VECTOR index; it ranks with
+`vector.similarity.cosine` over those stored properties.
 
 The graphiti-core identity (`0.30.2`) is proven separately, because no MCP tool
 exposes it: record the server image digest and the content of

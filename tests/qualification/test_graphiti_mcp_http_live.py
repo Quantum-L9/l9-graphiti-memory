@@ -431,27 +431,62 @@ def test_unknown_tool_is_an_error_not_silent_success(world) -> None:
         world.transport.call_tool("l9_memory_nonexistent_tool", {})
 
 
-def test_vector_index_dimensions_match_the_manifest(world) -> None:
+def test_stored_embeddings_match_the_manifest(world) -> None:
+    """The embeddings the actual server stores honour the 3072/cosine contract.
+
+    graphiti-core 0.30.2 on Neo4j creates no VECTOR index: it ranks with
+    ``vector.similarity.cosine`` over the ``name_embedding`` / ``fact_embedding``
+    properties it stores (``graph_queries.get_vector_cosine_func_query``). An
+    earlier form of this test required at least one VECTOR index and so could
+    never pass against the pinned server (first live run, C1 2026-12-03). The
+    contract is the manifest's ``text-embedding-3-large`` at 3072 dimensions,
+    so this test writes and confirms its own episode, then requires that the
+    group's stored embeddings exist and are all 3072-dimensional, and that any
+    VECTOR index present is 3072/cosine.
+    """
+
     uri = os.environ.get("L9_QUAL_NEO4J_URI", "").strip()
     if not uri:
-        pytest.skip("set L9_QUAL_NEO4J_* to check the actual vector index configuration")
-    neo4j = pytest.importorskip("neo4j", reason="index check needs the neo4j driver")
+        pytest.skip("set L9_QUAL_NEO4J_* to check the actual stored embeddings")
+    neo4j = pytest.importorskip("neo4j", reason="embedding check needs the neo4j driver")
+    marker = f"vector-{uuid.uuid4().hex}"
+    record_id = _write(world, "tenant-a", marker)
+    assert _drain(world)["delivered"] >= 1
+    _confirm(world, "tenant-a", record_id)
+    group_a = graph_group_id("tenant-a", world.ns)
     user = os.environ.get("L9_QUAL_NEO4J_USER", "").strip()
     password = os.environ.get("L9_QUAL_NEO4J_PASSWORD", "")
     database = os.environ.get("L9_QUAL_NEO4J_DATABASE", "neo4j").strip() or "neo4j"
     driver = neo4j.GraphDatabase.driver(uri, auth=(user, password))
+    sizes: list[int] = []
     try:
-        records, _, _ = driver.execute_query(
+
+        def embedded() -> bool:
+            records, _, _ = driver.execute_query(
+                "MATCH (n:Entity {group_id: $g}) WHERE n.name_embedding IS NOT NULL "
+                "RETURN size(n.name_embedding) AS size "
+                "UNION ALL "
+                "MATCH ()-[e:RELATES_TO {group_id: $g}]->() WHERE e.fact_embedding IS NOT NULL "
+                "RETURN size(e.fact_embedding) AS size",
+                g=group_a,
+                database_=database,
+            )
+            sizes[:] = [int(record["size"]) for record in records]
+            return bool(sizes)
+
+        _wait_until(embedded, description=f"stored embeddings in group {group_a}")
+        indexes, _, _ = driver.execute_query(
             "SHOW INDEXES YIELD name, type, options WHERE type = 'VECTOR' "
             "RETURN name, options ORDER BY name",
             database_=database,
         )
     finally:
         driver.close()
-    rows = [record.data() for record in records]
-    assert rows, "the actual Graphiti schema has no vector index to qualify"
+    assert sizes and all(size == 3072 for size in sizes), (
+        f"stored embeddings are not all 3072-dimensional: {sorted(set(sizes))}"
+    )
     mismatched: list[str] = []
-    for row in rows:
+    for row in (record.data() for record in indexes):
         config = (row.get("options") or {}).get("indexConfig") or {}
         dimensions = config.get("vector.dimensions")
         similarity = config.get("vector.similarity_function")
@@ -467,3 +502,4 @@ def test_vector_index_dimensions_match_the_manifest(world) -> None:
         "vector indexes do not match the manifest's text-embedding-3-large/3072 "
         f"cosine contract: {mismatched}"
     )
+    _retire_created(world)
