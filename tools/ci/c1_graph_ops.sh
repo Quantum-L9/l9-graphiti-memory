@@ -355,6 +355,56 @@ op_inspect_egress_policy() {
     ' || true
 }
 
+runtime_bridge() {
+  # The kernel bridge behind the l9-runtime Docker network: its explicit
+  # com.docker.network.bridge.name option, else Docker's default br-<id12>.
+  local name id
+  name="$(docker network inspect "$NETWORK" --format '{{index .Options "com.docker.network.bridge.name"}}')"
+  if [[ -z "$name" || "$name" == "<no value>" ]]; then
+    id="$(docker network inspect "$NETWORK" --format '{{.Id}}')"
+    name="br-${id:0:12}"
+  fi
+  printf '%s' "$name"
+}
+
+op_allow_runtime_egress() {
+  # l9-deploy's host_firewall installs `table inet l9_filter` whose forward
+  # chain is policy drop with only established/related accepted. That drops
+  # every connection a container on l9-runtime opens to the internet: Memory
+  # cannot fetch the Auth0 signing keys ("issuer signing keys are unavailable")
+  # and Graphiti cannot reach its model providers.
+  #
+  # This adds exactly one rule to that chain, accepting forwarded packets that
+  # ENTER from the l9-runtime bridge (traffic its containers originate). Other
+  # bridges, inbound forwarding to containers, Docker's own isolation chains
+  # and the input/output chains are untouched. Idempotent: the rule carries a
+  # comment and is added only when absent.
+  local bridge image
+  bridge="$(runtime_bridge)"
+  [[ "$bridge" =~ ^br-[0-9a-f]{12}$|^[A-Za-z0-9_.-]{1,15}$ ]] || { echo "unexpected bridge name '$bridge'" >&2; exit 1; }
+  image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
+  echo "l9-runtime bridge: $bridge"
+  docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh -e BRIDGE="$bridge" "$image" -c '
+      set -eu
+      command -v nft >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq nftables >/dev/null 2>&1; }
+      nft list chain inet l9_filter forward >/dev/null
+      if nft list chain inet l9_filter forward | grep -q "comment \"l9-runtime-egress\""; then
+        echo "rule already present"
+      else
+        nft insert rule inet l9_filter forward iifname "$BRIDGE" accept comment "\"l9-runtime-egress\""
+        echo "rule added"
+      fi
+      echo "--- inet l9_filter forward"
+      nft list chain inet l9_filter forward
+    '
+  section "egress from $NETWORK after"
+  local host
+  for host in quantum-ai-partners.us.auth0.com api.deepseek.com api.openai.com; do
+    docker run --rm --network "$NETWORK" --entrypoint sh "$image" -c \
+      "curl -sS -o /dev/null -w '$host %{http_code} %{time_total}s\n' --max-time 15 https://$host/ 2>&1 || echo '$host unreachable'"
+  done
+}
+
 case "${1:-}" in
   inventory) op_inventory ;;
   fix-backup-dir) op_fix_backup_dir ;;
@@ -363,9 +413,10 @@ case "${1:-}" in
   verify-graphiti-mcp) op_verify_graphiti_mcp ;;
   diagnose-graphiti-mcp) op_diagnose_graphiti_mcp ;;
   inspect-egress-policy) op_inspect_egress_policy ;;
+  allow-runtime-egress) op_allow_runtime_egress ;;
   g34d-live) op_g34d_live ;;
   stop-graphiti-mcp) docker stop "$GRAPHITI_CONTAINER" ;;
   start-graphiti-mcp) docker start "$GRAPHITI_CONTAINER" ;;
   restart-graphiti-mcp) docker restart "$GRAPHITI_CONTAINER" ;;
-  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|diagnose-graphiti-mcp|inspect-egress-policy|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
+  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|diagnose-graphiti-mcp|inspect-egress-policy|allow-runtime-egress|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
 esac
