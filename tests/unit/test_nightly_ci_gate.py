@@ -235,7 +235,9 @@ def test_every_ci_job_runs_the_locked_python(ci) -> None:
         if "python-version" in step.get("with", {})
     }
     assert pinned <= {LOCKED_PYTHON, "${{ matrix.python-version }}"}
-    assert "-Dsonar" not in text and "SONAR_TOKEN" not in text and "sonarqube-scan-action" not in text
+    assert (
+        "-Dsonar" not in text and "SONAR_TOKEN" not in text and "sonarqube-scan-action" not in text
+    )
 
 
 @pytest.mark.parametrize("name", ["graph-live", "full-capability-live"])
