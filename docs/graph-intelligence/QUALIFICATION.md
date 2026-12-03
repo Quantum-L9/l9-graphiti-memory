@@ -134,7 +134,10 @@ provenance, support, lifecycle), never exact graphs. The suite ran green three
 consecutive times on Neo4j 5.26.31 + GDS 2.13.13.
 
 CI runs it nightly and on dispatch (`.github/workflows/graph-qualification.yml`)
-and fails on a skip. The deterministic live suites, including Neo4j outage and
+and fails on a skip. That hosted run excludes only the G34-D module
+(`test_graphiti_mcp_http_live.py`, below): it needs the deployed server on C1's
+private `l9-runtime` network, which a hosted runner cannot reach, so it runs on
+C1 and its receipt is release evidence. The exclusion is not a waiver. The deterministic live suites, including Neo4j outage and
 restart, run in the nightly lane of `ci.yml` (job `graph-live`): nightly when
 `main` changed, and on dispatch (ADR-093 amendment 2026-11-20).
 

@@ -1,0 +1,100 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: .github/workflows/c1-graph-ops.yml
+#   layer: ci
+#   owner: memory-control-plane
+#   status: active
+#   version: 3.4.1
+#   updated: 2026-12-03
+
+name: C1 graph operations
+
+# Configure-and-test operations on C1 for the GRAPH-ON production closure.
+#
+# C1's private l9-runtime network (canonical PostgreSQL, the Neo4j/GDS graph
+# substrate and the Graphiti MCP server) is reachable only from C1, and C1 is
+# not SSH-reachable from the agents that run this campaign. This workflow runs
+# on the repository's own C1 runner (labels: self-hosted, l9-memory), the same
+# runner nightly-maintenance.yml uses, and executes tools/ci/c1_graph_ops.sh.
+#
+# It never copies repository code onto the host and never patches a running
+# release: the Memory release reaches C1 only through release-container.yml and
+# l9-deploy. Every operation prints no secret value.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation to run on C1.
+        required: true
+        type: choice
+        options:
+          - inventory
+          - fix-backup-dir
+          - build-graphiti-mcp
+          - provision-graphiti-mcp
+          - verify-graphiti-mcp
+          - g34d-live
+          - stop-graphiti-mcp
+          - start-graphiti-mcp
+          - restart-graphiti-mcp
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c1-graph-ops
+  cancel-in-progress: false
+
+jobs:
+  # The Graphiti MCP build context is prepared on a GitHub-hosted runner (it
+  # needs git and fetches upstream), then built on C1 with docker alone. Nothing
+  # is pushed to a registry: Core's container-release is this repository's only
+  # OCI publisher.
+  source:
+    if: inputs.operation == 'build-graphiti-mcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare the patched upstream build context
+        run: bash tools/graphiti-mcp-server/build.sh source graphiti-mcp-context.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: graphiti-mcp-context-${{ github.run_id }}
+          path: graphiti-mcp-context.tar
+          if-no-files-found: error
+          retention-days: 30
+
+  operate:
+    needs: source
+    if: always() && (needs.source.result == 'success' || needs.source.result == 'skipped')
+    runs-on: [self-hosted, l9-memory]
+    environment: memory-maintenance
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.operation == 'build-graphiti-mcp'
+        with:
+          name: graphiti-mcp-context-${{ github.run_id }}
+      - name: Run the operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          # Provider keys reach only the provisioning operation, which writes
+          # them to a 0600 env file for the container and deletes it.
+          DEEPSEEK_API_KEY: ${{ inputs.operation == 'provision-graphiti-mcp' && secrets.DEEPSEEK_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.operation == 'provision-graphiti-mcp' && secrets.OPENAI_API_KEY || '' }}
+        run: bash tools/ci/c1_graph_ops.sh "$OPERATION" 2>&1 | tee c1-graph-ops.log
+      - name: Keep the operation log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: c1-graph-ops-${{ inputs.operation }}-${{ github.run_id }}
+          path: c1-graph-ops.log
+          if-no-files-found: warn
+          retention-days: 90

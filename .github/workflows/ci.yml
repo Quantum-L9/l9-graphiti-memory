@@ -200,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           url="https://sonarcloud.io/api/navigation/component?component=Quantum-L9_l9-graphiti-memory"
-          if ! resp="$(curl -sS --fail --max-time 30 -u "${SONAR_TOKEN}:" "$url")"; then
+          if ! resp="$(curl -sS --fail --max-time 30 -u "${SONAR_TOKEN}:" "$url")"; then  # gitleaks:allow (variable reference, no literal credential)
             echo "ci_analysis=unknown" >> "$GITHUB_OUTPUT"
             echo "::warning::SonarQube Cloud analysis-method probe failed; CI-based scan skipped this run"
             exit 0
@@ -437,6 +437,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole suite includes the pinned 3.1.0 consumer test, which
+          # `git archive`s the v3.1.0 release head (e9ce2ef) from this clone.
+          # A shallow checkout lacks that object (run 47045570704), so this
+          # job needs full history, exactly like `validate`.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
