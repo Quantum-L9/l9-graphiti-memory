@@ -17,9 +17,10 @@
 # Operations (first argument):
 #   inventory           read-only facts: identity, containers, network, Neo4j/GDS,
 #                       /srv/l9 permissions, the running release. Prints no secret.
-#   fix-backup-dir      make /srv/l9/backups group-writable for l9deploy, so
-#                       l9-deploy's backup step (run as `actions`) can create
-#                       /srv/l9/backups/<project>/<environment>.
+#   fix-backup-dir      create /srv/l9/backups/l9-graphiti-memory (actions:l9deploy,
+#                       2770), and /srv/l9/backups only if it is absent, so
+#                       l9-deploy's backup step (run as `actions`) can write this
+#                       project's backups. Nothing that exists is re-owned.
 #   provision-graphiti-mcp
 #                       (re)create l9-graphiti-mcp on l9-runtime from
 #                       GRAPHITI_MCP_IMAGE (a digest reference built by
@@ -40,6 +41,7 @@ set -euo pipefail
 NEO4J_CONTAINER="${NEO4J_CONTAINER:-l9-memory-graph-neo4j}"
 APP_CONTAINER="${APP_CONTAINER:-l9-graphiti-memory-app-1}"
 GRAPHITI_CONTAINER="${GRAPHITI_CONTAINER:-l9-graphiti-mcp}"
+PROJECT="${PROJECT:-l9-graphiti-memory}"
 NETWORK="${NETWORK:-l9-runtime}"
 
 ENVFILE=""
@@ -124,10 +126,18 @@ op_fix_backup_dir() {
   gid="$(getent group l9deploy | cut -d: -f3)"
   [[ -n "$gid" ]] || { echo "group l9deploy absent on host; refusing" >&2; exit 1; }
   image="$(docker inspect --type container "$NEO4J_CONTAINER" --format '{{.Image}}')"
-  echo "before:"; ls -ld /srv/l9 /srv/l9/backups 2>&1 || true
-  docker run --rm --user 0 --network none --entrypoint sh -v /srv/l9:/srv/l9 "$image" -c \
-    "install -d -o 0 -g $gid -m 2770 /srv/l9/backups && chmod g+x /srv/l9"
-  echo "after:"; ls -ld /srv/l9 /srv/l9/backups
+  echo "before:"; ls -ld /srv/l9 /srv/l9/backups "/srv/l9/backups/$PROJECT" 2>&1 || true
+  # Memory-scoped: an existing /srv/l9/backups (possibly holding other
+  # projects' backups) is never re-owned or re-moded; only this project's
+  # subdirectory is created. /srv/l9 itself is never touched.
+  local uid
+  uid="$(id -u actions)"
+  docker run --rm --user 0 --network none --entrypoint sh -v /srv/l9:/srv/l9 "$image" -c "
+    set -eu
+    if [ ! -e /srv/l9/backups ]; then install -d -o 0 -g $gid -m 2770 /srv/l9/backups; fi
+    if [ ! -e /srv/l9/backups/$PROJECT ]; then install -d -o $uid -g $gid -m 2770 /srv/l9/backups/$PROJECT; fi
+  "
+  echo "after:"; ls -ld /srv/l9 /srv/l9/backups "/srv/l9/backups/$PROJECT"
 }
 
 require_image() {
