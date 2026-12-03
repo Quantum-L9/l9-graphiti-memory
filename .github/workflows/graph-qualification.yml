@@ -164,9 +164,18 @@ jobs:
           L9_QUAL_LLM_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           L9_QUAL_EMBEDDER_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           L9_QUAL_RERANKER_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        # test_graphiti_mcp_http_live.py is the G34-D suite. It targets the
+        # deployed Graphiti MCP server on C1's private l9-runtime network,
+        # which no GitHub-hosted runner can reach, so here it could only skip
+        # and trip the no-skip gate below (run 47035490545). It is not waived:
+        # it runs on C1 as docs/graph-intelligence/QUALIFICATION.md
+        # ("G34-D live HTTP server qualification") prescribes, and its receipt
+        # is release evidence. Every other qualification test still runs here
+        # and still fails this job if it skips.
         run: |
           PYTHONPATH=src:. .venv/bin/python -m pytest -rs -p no:cacheprovider \
             -W ignore::pytest.PytestConfigWarning --junitxml=graph-qualification.xml \
+            --ignore=tests/qualification/test_graphiti_mcp_http_live.py \
             tests/qualification
       - name: Fail if any qualification test skipped
         if: always()
