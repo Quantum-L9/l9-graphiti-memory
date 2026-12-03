@@ -139,7 +139,7 @@ def test_the_private_tag_fetch_authenticates_as_github_git_requires() -> None:
     assert "printf 'x-access-token:%s' \"${FETCH_TOKEN}\" | base64 -w0" in run
     assert 'http.extraheader="AUTHORIZATION: basic ${basic}"' in run
     assert "authorization: bearer" not in run.lower()
-    assert '::add-mask::${basic}' in run
+    assert "::add-mask::${basic}" in run
 
 
 def test_admission_binds_an_annotated_tag_to_the_admitted_exact_release() -> None:
