@@ -49,6 +49,7 @@ server, confirm the client reports it unavailable, restart it, confirm the
 same session recovers and the episode is still confirmed). The transport's
 session-expiry re-handshake is covered by the unit wire tests.
 """
+
 from __future__ import annotations
 
 import os
@@ -213,11 +214,7 @@ def _known_episode_uuids(world, group_id: str) -> set[str]:
     assert isinstance(listing, dict) and "error" not in listing, listing
     episodes = listing.get("episodes")
     assert isinstance(episodes, list), listing
-    return {
-        str(item["uuid"])
-        for item in episodes
-        if isinstance(item, dict) and item.get("uuid")
-    }
+    return {str(item["uuid"]) for item in episodes if isinstance(item, dict) and item.get("uuid")}
 
 
 def assert_scoped_facts(
@@ -255,19 +252,14 @@ def assert_evidence_linked(facts: list[dict], *, episode_uuid: str) -> None:
 
     assert facts, "graph retrieval returned no facts for a confirmed episode"
     linked = [
-        fact
-        for fact in facts
-        if episode_uuid in {str(item) for item in fact.get("episodes") or []}
+        fact for fact in facts if episode_uuid in {str(item) for item in fact.get("episodes") or []}
     ]
     assert linked, (
-        f"none of {len(facts)} returned facts cite the confirmed episode "
-        f"{episode_uuid}: {facts!r}"
+        f"none of {len(facts)} returned facts cite the confirmed episode {episode_uuid}: {facts!r}"
     )
 
 
-def _episode_uuid_for_record(
-    world, group_id: str, record_id: uuid.UUID
-) -> str:
+def _episode_uuid_for_record(world, group_id: str, record_id: uuid.UUID) -> str:
     """The one provider episode whose name carries this canonical record id."""
 
     listing = world.transport.call_tool(
