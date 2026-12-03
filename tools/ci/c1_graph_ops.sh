@@ -348,6 +348,10 @@ op_inspect_egress_policy() {
         apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq iptables >/dev/null 2>&1 || true
       fi
       for t in filter nat; do echo "--- iptables -t $t -S"; iptables -t "$t" -S 2>&1 | grep -E "FORWARD|DOCKER|ufw-before-forward|ufw-user-forward|POSTROUTING|MASQUERADE|policy|^-P" | head -80; done
+      apt-get install -y -qq nftables >/dev/null 2>&1 || true
+      echo "--- iptables-legacy (filter FORWARD/DOCKER-USER)"; iptables-legacy -S FORWARD 2>&1 | head -20; iptables-legacy -S DOCKER-USER 2>&1 | head -20
+      echo "--- nft tables"; nft list tables 2>&1
+      echo "--- nft forward hooks and drops"; nft list ruleset 2>&1 | grep -nE "table |chain |hook forward|policy drop|drop|reject|172\.20|br-64a8" | grep -v "^\s*$" | head -80
     ' || true
 }
 
