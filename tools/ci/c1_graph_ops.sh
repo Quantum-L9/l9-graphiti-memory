@@ -329,6 +329,28 @@ op_diagnose_graphiti_mcp() {
   docker network inspect "$NETWORK" --format 'driver={{.Driver}} internal={{.Internal}} ipv6={{.EnableIPv6}} subnet={{range .IPAM.Config}}{{.Subnet}} {{end}}'
 }
 
+op_inspect_egress_policy() {
+  # Read-only: the host's forwarding policy and Docker's egress rules, read in a
+  # throwaway host-network container that only lists rules (iptables -S /
+  # nft list) and the ufw configuration files (mounted read-only). Changes
+  # nothing.
+  local image
+  image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
+  section "ufw configuration (read-only)"
+  docker run --rm --network none -v /etc/ufw:/u:ro -v /etc/default:/d:ro --entrypoint sh "$image" -c \
+    'grep -E "^(ENABLED|DEFAULT_FORWARD_POLICY|DEFAULT_INPUT_POLICY|DEFAULT_OUTPUT_POLICY|IPV6)=" /u/ufw.conf /d/ufw 2>/dev/null; ls /u 2>/dev/null | head -20' || true
+  section "sysctl forwarding"
+  cat /proc/sys/net/ipv4/ip_forward
+  section "firewall rules (read-only listing)"
+  docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh "$image" -c '
+      set -e
+      if ! command -v iptables >/dev/null 2>&1; then
+        apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq iptables >/dev/null 2>&1 || true
+      fi
+      for t in filter nat; do echo "--- iptables -t $t -S"; iptables -t "$t" -S 2>&1 | grep -E "FORWARD|DOCKER|ufw-before-forward|ufw-user-forward|POSTROUTING|MASQUERADE|policy|^-P" | head -80; done
+    ' || true
+}
+
 case "${1:-}" in
   inventory) op_inventory ;;
   fix-backup-dir) op_fix_backup_dir ;;
@@ -336,9 +358,10 @@ case "${1:-}" in
   provision-graphiti-mcp) op_provision_graphiti_mcp ;;
   verify-graphiti-mcp) op_verify_graphiti_mcp ;;
   diagnose-graphiti-mcp) op_diagnose_graphiti_mcp ;;
+  inspect-egress-policy) op_inspect_egress_policy ;;
   g34d-live) op_g34d_live ;;
   stop-graphiti-mcp) docker stop "$GRAPHITI_CONTAINER" ;;
   start-graphiti-mcp) docker start "$GRAPHITI_CONTAINER" ;;
   restart-graphiti-mcp) docker restart "$GRAPHITI_CONTAINER" ;;
-  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|diagnose-graphiti-mcp|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
+  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|diagnose-graphiti-mcp|inspect-egress-policy|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
 esac

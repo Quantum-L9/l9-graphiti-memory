@@ -35,6 +35,7 @@ on:
           - provision-graphiti-mcp
           - verify-graphiti-mcp
           - diagnose-graphiti-mcp
+          - inspect-egress-policy
           - g34d-live
           - stop-graphiti-mcp
           - start-graphiti-mcp
