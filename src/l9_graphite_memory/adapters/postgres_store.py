@@ -412,9 +412,31 @@ class PostgresRecordStore:
             with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
                 yield cursor
             connection.commit()
-        except Exception:
+        except Exception as exc:
             self._rollback(connection)
+            # A connection the server dropped (PostgreSQL restarted under an open
+            # connection) surfaces as a raw driver error from whichever call
+            # first uses it. Report it as the store's connection failure, so
+            # callers that handle StoreError (the continuous outbox worker)
+            # recover; the next use reconnects because the connection is closed.
+            # Every other driver error (integrity, query cancelled, ...) is
+            # re-raised unchanged for the caller's own handling. The driver text
+            # quotes connection values, so only its redacted form travels (U-011).
+            if self._connection_lost(exc, connection):
+                raise StoreConnectionError(
+                    f"postgres connection failed ({type(exc).__name__}): {self._redact(str(exc))}",
+                    driver_error=type(exc).__name__,
+                ) from None
             raise
+
+    @staticmethod
+    def _connection_lost(exc: BaseException, connection: Any) -> bool:
+        """True when ``exc`` means the connection itself is gone, not the statement."""
+
+        psycopg2 = _driver()
+        if isinstance(exc, psycopg2.InterfaceError):
+            return True
+        return isinstance(exc, psycopg2.OperationalError) and bool(connection.closed)
 
     @staticmethod
     def _rollback(connection: Any) -> None:

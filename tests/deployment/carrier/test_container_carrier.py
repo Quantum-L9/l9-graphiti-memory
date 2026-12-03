@@ -881,8 +881,14 @@ REFUSED_STARTS: dict[str, tuple[dict[str, str] | None, dict[str, str | None], st
         {"L9_MEMORY_POSTGRES_DSN": "host=l9-carrier-nowhere port=5432 user=x connect_timeout=3"},
         "postgres connection failed",
     ),
+    # Under the GRAPH-ON profile neo4j IS the pinned graph backend, so a stale
+    # neo4j entry is only a hazard in the graph-off rollback shape (legacy
+    # projection runtime): there it must still refuse to start.
     "a stale graph backend in runtime.env": (
-        UNPINNED_PROFILE,
+        {
+            **_without(UNPINNED_PROFILE, "L9_MEMORY_PROJECTION_MANIFEST"),
+            "L9_MEMORY_PROJECTION_RUNTIME": "legacy",
+        },
         {"L9_MEMORY_GRAPH_BACKEND": "neo4j"},
         "L9_MEMORY_GRAPH_BACKEND must be none",
     ),
