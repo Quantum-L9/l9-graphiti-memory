@@ -260,29 +260,42 @@ PY
 }
 
 op_g34d_live() {
-  # Runs the repository's own G34-D suite from a throwaway container on
-  # l9-runtime. The suite writes only unique namespace-scoped records and
-  # retires them (QUALIFICATION.md). The checkout is mounted read-only into the
-  # container; nothing is copied onto the host.
-  local here image
+  # Runs the repository's own G34-D suite from throwaway containers. The suite
+  # writes only unique namespace-scoped records and retires them
+  # (QUALIFICATION.md). The checkout is mounted read-only; the working copy
+  # lives in a run-scoped Docker volume that is removed afterwards, so nothing
+  # is left on the host.
+  #
+  # Two phases, because containers on l9-runtime cannot reach the public
+  # internet for package downloads (run 47160207182: github.com connect timed
+  # out) while the host network can: the environment is prepared on the host
+  # network, then the suite runs on l9-runtime, where the Graphiti server and
+  # Neo4j names resolve.
+  local here image work
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
+  work="l9-g34d-work-${GITHUB_RUN_ID:-local}"
+  docker volume create "$work" >/dev/null
+  trap 'docker volume rm -f "'"$work"'" >/dev/null 2>&1 || true; if [[ -n "$ENVFILE" ]]; then rm -f -- "$ENVFILE"; fi' EXIT
   ENVFILE="$(mktemp)"; chmod 0600 "$ENVFILE"; envfile="$ENVFILE"
   printf 'L9_QUAL_GRAPHITI_MCP_URL=http://%s:8000\n' "$GRAPHITI_CONTAINER" > "$envfile"
   printf 'L9_QUAL_MCP_SDK_VERSION=%s\n' "${L9_QUAL_MCP_SDK_VERSION:-1.27.2}" >> "$envfile"
   neo4j_auth_env "$envfile"
   sed -i 's/^NEO4J_/L9_QUAL_NEO4J_/' "$envfile"
-  docker run --rm --network "$NETWORK" --env-file "$envfile" \
-    -v "$here:/src:ro" --tmpfs /w:exec,size=2g -w /w --entrypoint sh "$image" -c '
+  # Phase 1 (host network, no secrets): copy the checkout and build the
+  # locked environment with the repository's pinned Python.
+  docker run --rm --network host -v "$here:/src:ro" -v "$work:/w" -w /w --entrypoint sh "$image" -c '
       set -eu
       cp -a /src/. /w/
-      # The repository pins its Python (.python-version); the Graphiti image
-      # carries another, so uv fetches the pinned one into this scratch dir.
       export UV_PYTHON_DOWNLOADS=automatic UV_PYTHON_INSTALL_DIR=/w/.uv-python UV_CACHE_DIR=/w/.uv-cache
       uv sync --frozen --no-install-project --no-build --extra dev --group qualification -q
+    '
+  # Phase 2 (l9-runtime): the suite against the deployed server and substrate.
+  docker run --rm --network "$NETWORK" --env-file "$envfile" -v "$work:/w" -w /w --entrypoint sh "$image" -c '
+      set -eu
       PYTHONPATH=src:. .venv/bin/python -m pytest -rs -p no:cacheprovider \
         --junitxml=/w/g34d.xml tests/qualification/test_graphiti_mcp_http_live.py
-      python3 - <<PY
+      .venv/bin/python - <<PY
 import xml.etree.ElementTree as ET
 s = sum(int(x.get("skipped", 0)) for x in ET.parse("/w/g34d.xml").getroot().iter("testsuite"))
 raise SystemExit(f"{s} G34-D test(s) skipped") if s else print("no G34-D test skipped")
