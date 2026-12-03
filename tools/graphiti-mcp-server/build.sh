@@ -63,7 +63,11 @@ stage_image() {
   local tag="${2:?usage: build.sh image <context.tar> <tag>}"
   mkdir -p "$work/ctx"
   tar -C "$work/ctx" -xf "$context"
-  docker build -f "$work/ctx/docker/Dockerfile.standalone" \
+  # --network host: on C1, build containers on Docker's default bridge cannot
+  # resolve external names (apt "Temporary failure resolving deb.debian.org",
+  # run 47153255994) while the daemon and l9-runtime containers can. Only the
+  # build steps use the host network; the running server stays on l9-runtime.
+  docker build --network host -f "$work/ctx/docker/Dockerfile.standalone" \
     --build-arg "GRAPHITI_CORE_VERSION=$GRAPHITI_CORE_VERSION" \
     --build-arg "MCP_SERVER_VERSION=$MCP_SERVER_VERSION" \
     --build-arg "VCS_REF=$UPSTREAM_COMMIT" \

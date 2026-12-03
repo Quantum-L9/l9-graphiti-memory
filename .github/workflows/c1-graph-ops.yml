@@ -83,6 +83,8 @@ jobs:
         with:
           name: graphiti-mcp-context-${{ github.run_id }}
       - name: Run the operation
+        # bash with pipefail, so a failing operation is not masked by tee.
+        shell: bash
         env:
           OPERATION: ${{ inputs.operation }}
           # Provider keys reach only the provisioning operation, which writes
