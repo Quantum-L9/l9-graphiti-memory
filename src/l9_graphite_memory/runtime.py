@@ -151,7 +151,12 @@ class MemoryRuntime:
         unproven fails the aggregate; an optional family only degrades it.
         """
 
-        health = self.service.health()
+        # Both store and graph probes are blocking I/O. Run them off the event
+        # loop (F-004): on the loop, an unreachable optional graph backend's
+        # bounded retry window froze every request on the server, so /readyz
+        # and MCP calls went unanswered while Neo4j was down (v3.4.4
+        # release-container carrier smoke).
+        health = await asyncio.to_thread(self.service.health)
         families: list[ReadinessFamily] = []
         reasons: list[str] = []
 
@@ -207,7 +212,7 @@ class MemoryRuntime:
         )
 
         if self.graph_service is not None:
-            graph = self.graph_service.capability_report(refresh=True)
+            graph = await asyncio.to_thread(self.graph_service.capability_report, refresh=True)
             graph_detail = graph.model_dump(mode="json")
             graph_selected = bool(graph.backend.get("enabled"))
             graph_healthy = graph_selected and bool(graph.backend.get("healthy"))

@@ -62,7 +62,7 @@ PKCE_RECEIPT_SCHEMA = "l9.memory.oauth-pkce-receipt/v1"
 MEMORY_RESOURCE_IDENTIFIER = "https://memory.quantumaipartners.com/mcp"
 #: The release the proof runs against (``PACKAGE_VERSION``); overridable with
 #: ``--expected-version``.
-EXPECTED_PACKAGE_VERSION = "3.4.4"
+EXPECTED_PACKAGE_VERSION = "3.4.5"
 
 NAMESPACE = "l9-graphiti-memory"
 MEMORY_CLASS = "observation"
