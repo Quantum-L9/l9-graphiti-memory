@@ -166,6 +166,27 @@ def test_graph_on_worker_holds_the_same_graph_binding(tmp_path: Path) -> None:
     assert "neo4j://neo4j:7687" in (tmp_path / "calls").read_text(encoding="utf-8")
 
 
+def test_the_baked_manifest_stays_reachable_by_the_runtime_user() -> None:
+    """COPY --chmod also sets the mode of the parent directories it creates.
+
+    --chmod=0444 onto /etc/l9-memory/projections/ left /etc/l9-memory
+    dr--r--r--, so the non-root runtime user could not traverse to the manifest
+    and the carrier refused to start (v3.4.2 release-container carrier smoke,
+    run 47191010233). The manifest is copied plainly and only the file is made
+    read-only.
+    """
+
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert "COPY --chmod=0444 config/projections/facts-v9.yaml" not in text
+    copy = "COPY config/projections/facts-v9.yaml /etc/l9-memory/projections/facts-v9.yaml"
+    chmod = "RUN chmod 0444 /etc/l9-memory/projections/facts-v9.yaml"
+    assert copy in text and chmod in text
+    assert text.index(copy) < text.index(chmod) < text.index("USER 10001:10001")
+    for line in text.splitlines():
+        if line.startswith("COPY --chmod=") and "/etc/l9-memory/" in line:
+            raise AssertionError(f"COPY --chmod into a created directory: {line}")
+
+
 def test_manifest_runtime_requires_neo4j_backend(tmp_path: Path) -> None:
     result = _run_carrier(
         tmp_path,
