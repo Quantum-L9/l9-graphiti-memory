@@ -423,7 +423,7 @@ def test_unknown_tool_is_an_error_not_silent_success(world) -> None:
         world.transport.call_tool("l9_memory_nonexistent_tool", {})
 
 
-def test_stored_embeddings_match_the_manifest(world) -> None:
+def test_vector_index_dimensions_match_the_manifest(world) -> None:
     """The embeddings the actual server stores honour the 3072/cosine contract.
 
     graphiti-core 0.30.2 on Neo4j creates no VECTOR index: it ranks with
