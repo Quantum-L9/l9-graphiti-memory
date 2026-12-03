@@ -1,0 +1,62 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: .github/workflows/c1-graph-ops.yml
+#   layer: ci
+#   owner: memory-control-plane
+#   status: active
+#   version: 3.4.1
+#   updated: 2026-12-03
+
+name: C1 graph operations
+
+# Configure-and-test operations on C1 for the GRAPH-ON production closure.
+#
+# C1's private l9-runtime network (canonical PostgreSQL, the Neo4j/GDS graph
+# substrate and the Graphiti MCP server) is reachable only from C1, and C1 is
+# not SSH-reachable from the agents that run this campaign. This workflow runs
+# on the repository's own C1 runner (labels: self-hosted, l9-memory), the same
+# runner nightly-maintenance.yml uses, and executes tools/ci/c1_graph_ops.sh.
+#
+# It never copies repository code onto the host and never patches a running
+# release: the Memory release reaches C1 only through release-container.yml and
+# l9-deploy. Every operation prints no secret value.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation to run on C1.
+        required: true
+        type: choice
+        options:
+          - inventory
+          - fix-backup-dir
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c1-graph-ops
+  cancel-in-progress: false
+
+jobs:
+  operate:
+    runs-on: [self-hosted, l9-memory]
+    environment: memory-maintenance
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - name: Run the operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+        run: bash tools/ci/c1_graph_ops.sh "$OPERATION" 2>&1 | tee c1-graph-ops.log
+      - name: Keep the operation log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: c1-graph-ops-${{ inputs.operation }}-${{ github.run_id }}
+          path: c1-graph-ops.log
+          if-no-files-found: warn
+          retention-days: 90
