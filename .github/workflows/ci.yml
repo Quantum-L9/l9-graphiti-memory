@@ -200,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           url="https://sonarcloud.io/api/navigation/component?component=Quantum-L9_l9-graphiti-memory"
-          if ! resp="$(curl -sS --fail --max-time 30 -u "${SONAR_TOKEN}:" "$url")"; then
+          if ! resp="$(curl -sS --fail --max-time 30 -u "${SONAR_TOKEN}:" "$url")"; then  # gitleaks:allow (variable reference, no literal credential)
             echo "ci_analysis=unknown" >> "$GITHUB_OUTPUT"
             echo "::warning::SonarQube Cloud analysis-method probe failed; CI-based scan skipped this run"
             exit 0
