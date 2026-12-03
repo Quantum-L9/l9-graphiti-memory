@@ -13,6 +13,8 @@ updated: 2026-12-02
 
 ## Release
 
+`3.4.1` is the corrective release of `3.4.0` and the first deployable 3.4.x. The `v3.4.0` tag (on `22935d0`) and its PyPI and GitHub Release artifacts stay as published, but `v3.4.0` can never pass container admission: its tag carries the release-container workflow whose private tag fetch was unauthenticated (run 46983022442), and the receipt was later rewritten to admit `d1893f8`, a revision that is not the tag's and does not exist on GitHub. `3.4.1` carries the authenticated fetch (#258), the CI repairs for the 3.1.0 consumer compatibility checkout and the hosted/C1 graph-qualification split, and the C1 Graphiti MCP server definition (`tools/graphiti-mcp-server/`). The package code and the GRAPH-ON profile are otherwise those of 3.4.0. Receipt: `docs/receipts/l9-memory-release-3.4.1.md`.
+
 `3.3.0` is published (annotated tag `v3.3.0`, PyPI wheel and sdist, GitHub Release, receipt `docs/receipts/l9-memory-release-3.3.0.md`). It is not deployed: C1 still runs 3.0.0, and the next C1 deploy is the v3.4.0 release (D29 single-deploy cadence). The 3.3.0 entry below lists what the release carries.
 `3.0.0`, `3.0.1`, `3.1.0` and `3.2.0` are published, each admitted by a receipt under `docs/receipts/`:
 
