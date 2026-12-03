@@ -223,7 +223,9 @@ op_verify_graphiti_mcp() {
   # From inside l9-runtime, as Memory calls it: initialize, then tools/list.
   local image
   image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
-  docker run --rm --network "$NETWORK" --entrypoint /app/mcp/.venv/bin/python "$image" - "$GRAPHITI_CONTAINER" <<'PY'
+  # -i: the check is fed on stdin; without it python reads nothing and exits 0.
+  local out
+  out="$(docker run --rm -i --network "$NETWORK" --entrypoint /app/mcp/.venv/bin/python "$image" - "$GRAPHITI_CONTAINER" <<'PY'
 import json, sys, urllib.request
 host = sys.argv[1]
 url = f"http://{host}:8000/mcp"
@@ -251,6 +253,10 @@ if missing:
     raise SystemExit(f"missing required tools: {sorted(missing)}")
 print("verify: PASS")
 PY
+)"
+  printf '%s\n' "$out"
+  # Fail closed: an empty or partial run is not a pass.
+  grep -qx "verify: PASS" <<<"$out"
 }
 
 op_g34d_live() {
