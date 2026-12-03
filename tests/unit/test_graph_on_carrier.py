@@ -11,6 +11,7 @@
 configurations (graph-off rollback and manifest+Neo4j graph-on), packages one
 active Graphiti target with no Zep shadow, and supervises the continuous
 projection worker beside the server in the same container (v3.4.0 amendment)."""
+
 from __future__ import annotations
 
 import os
@@ -77,7 +78,7 @@ def _run_carrier(
     for name, body in (("l9-memory-server", server), ("l9-memory-worker", worker)):
         stub = bindir / name
         stub.write_text(
-            "#!/bin/sh\necho \"" + name + "\" >> \"$MARKER\"\n" + body + "\n",
+            '#!/bin/sh\necho "' + name + '" >> "$MARKER"\n' + body + "\n",
             encoding="utf-8",
         )
         stub.chmod(0o755)
