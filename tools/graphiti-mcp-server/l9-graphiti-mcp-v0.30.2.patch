@@ -16,7 +16,7 @@ index 43f579f..860baab 100644
 --- a/mcp_server/src/config/schema.py
 +++ b/mcp_server/src/config/schema.py
 @@ -148,6 +148,22 @@ class LLMConfig(BaseModel):
- 
+
      provider: str = Field(default='openai', description='LLM provider')
      model: str = Field(default='gpt-5.5', description='Model name')
 +    # L9 patch (B1): a distinct small model, and the wire protocol as data.
@@ -40,8 +40,8 @@ index 43f579f..860baab 100644
      )
 @@ -163,6 +179,15 @@ class LLMConfig(BaseModel):
      providers: LLMProvidersConfig = Field(default_factory=LLMProvidersConfig)
- 
- 
+
+
 +class RerankerConfig(BaseModel):
 +    """Explicit cross-encoder configuration (L9 patch, B2)."""
 +
@@ -53,7 +53,7 @@ index 43f579f..860baab 100644
 +
  class EmbedderProvidersConfig(BaseModel):
      """Embedder providers configuration."""
- 
+
 @@ -277,6 +302,7 @@ class GraphitiConfig(BaseSettings):
      server: ServerConfig = Field(default_factory=ServerConfig)
      llm: LLMConfig = Field(default_factory=LLMConfig)
@@ -61,7 +61,7 @@ index 43f579f..860baab 100644
 +    reranker: RerankerConfig | None = Field(default=None)
      database: DatabaseConfig = Field(default_factory=DatabaseConfig)
      graphiti: GraphitiAppConfig = Field(default_factory=GraphitiAppConfig)
- 
+
 diff --git a/mcp_server/src/graphiti_mcp_server.py b/mcp_server/src/graphiti_mcp_server.py
 index 4d89756..fe4768f 100644
 --- a/mcp_server/src/graphiti_mcp_server.py
@@ -73,10 +73,10 @@ index 4d89756..fe4768f 100644
 +from mcp.server.transport_security import TransportSecuritySettings
  from pydantic import BaseModel
  from starlette.responses import JSONResponse
- 
+
 @@ -173,9 +174,21 @@ server requires a configured database and valid API keys for language-model oper
  """
- 
+
  # MCP server instance
 +# L9 patch (B3): FastMCP enables DNS-rebinding protection for its default
 +# 127.0.0.1 host at construction, which rejects every cross-container Host header
@@ -94,7 +94,7 @@ index 4d89756..fe4768f 100644
 +        allowed_origins=['http://127.0.0.1:*', 'http://localhost:*', 'http://[::1]:*'],
 +    ),
  )
- 
+
  # Global services
 @@ -221,7 +234,9 @@ class GraphitiService:
              # Create cross-encoder (reranker) client. Without this, Graphiti defaults to
@@ -104,7 +104,7 @@ index 4d89756..fe4768f 100644
 +            cross_encoder_client = CrossEncoderFactory.create(
 +                self.config.llm, self.config.embedder, self.config.reranker
 +            )
- 
+
              # Get database configuration
              db_config = DatabaseDriverFactory.create_config(self.config.database)
 diff --git a/mcp_server/src/services/factories.py b/mcp_server/src/services/factories.py
@@ -114,27 +114,27 @@ index 01f1ad1..551af2f 100644
 @@ -6,7 +6,7 @@ from graphiti_core.llm_client import LLMClient, OpenAIClient
  from graphiti_core.llm_client.config import LLMConfig as GraphitiLLMConfig
  from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
- 
+
 -from config.schema import DatabaseConfig, EmbedderConfig, LLMConfig
 +from config.schema import DatabaseConfig, EmbedderConfig, LLMConfig, RerankerConfig
- 
+
  # Try to import FalkorDriver if available
  try:
 @@ -144,8 +144,8 @@ class LLMClientFactory:
- 
+
                  from graphiti_core.llm_client.config import LLMConfig as CoreLLMConfig
- 
+
 -                # Use the same model for both main and small model slots
 -                small_model = config.model
 +                # L9 patch (B1): honor an explicit small model.
 +                small_model = config.small_model or config.model
- 
+
                  llm_config = CoreLLMConfig(
                      api_key=api_key,
 @@ -158,8 +158,14 @@ class LLMClientFactory:
                      base_url=config.providers.openai.api_url,
                  )
- 
+
 -                # Detect if we're using a non-OpenAI provider (Ollama, LM Studio, etc)
 -                use_generic_client = is_non_openai_provider(config.providers.openai.api_url)
 +                # L9 patch (B1): an explicit protocol overrides URL detection.
@@ -145,12 +145,12 @@ index 01f1ad1..551af2f 100644
 +                else:
 +                    # Detect if we're using a non-OpenAI provider (Ollama, LM Studio, etc)
 +                    use_generic_client = is_non_openai_provider(config.providers.openai.api_url)
- 
+
                  if use_generic_client:
                      # Use OpenAIGenericClient for Ollama and other OpenAI-compatible providers
 @@ -419,12 +425,33 @@ class CrossEncoderFactory:
      """
- 
+
      @staticmethod
 -    def create(llm_config: LLMConfig, embedder_config: EmbedderConfig) -> CrossEncoderClient:
 +    def create(
@@ -160,9 +160,9 @@ index 01f1ad1..551af2f 100644
 +    ) -> CrossEncoderClient:
          """Create a cross-encoder client based on the configured providers."""
          import logging
- 
+
          logger = logging.getLogger(__name__)
- 
+
 +        # L9 patch (B2): an explicit reranker block wins, with its own model.
 +        if reranker_config is not None:
 +            from graphiti_core.cross_encoder.openai_reranker_client import (

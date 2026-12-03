@@ -55,7 +55,10 @@ sessions. It does not stop a holder of the password from writing.
 
 ## Files
 
-- `l9-graphiti-mcp-v0.30.2.patch`: the patch (sha256 pinned in `build.sh`).
+- `l9-graphiti-mcp-v0.30.2.patch`: the patch, stored without trailing whitespace so
+  the repository's whitespace hooks leave it intact (`git apply` treats an empty
+  line as empty context; the applied tree is identical). Its sha256 is pinned in
+  `build.sh`.
 - `build.sh`: verifies the upstream commit and the patch hash, builds
   `docker/Dockerfile.standalone` with graphiti-core 0.30.2, and checks the
   image's graphiti-core and mcp versions.
