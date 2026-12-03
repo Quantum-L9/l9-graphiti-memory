@@ -17,6 +17,7 @@ import os
 import socket
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -778,6 +779,74 @@ class OutboxWorker:
         }
 
 
+#: Longest pause between attempts while the canonical store is unavailable.
+STORE_RETRY_CEILING_SECONDS = 60.0
+POSTGRES_DSN_VARIABLE = "L9_MEMORY_POSTGRES_DSN"
+
+
+def store_refusal(exc: StoreError) -> str:
+    """Why the store failed, without the value that failed (U-011).
+
+    The same rule the server's startup refusal follows: a connection failure is
+    named by driver class only, because the driver's own text quotes the DSN or
+    its host, port and user; any other store failure goes through the shared
+    redaction path.
+    """
+
+    from l9_graphite_memory.errors import StoreConnectionError
+    from l9_graphite_memory.redaction import redact_connection_error
+
+    if isinstance(exc, StoreConnectionError):
+        kind = {
+            "ProgrammingError": "the DSN is malformed",
+            "OperationalError": "the database is unreachable or refused the connection",
+        }.get(exc.driver_error, "the connection could not be opened")
+        return (
+            f"postgres connection failed ({exc.driver_error}): {kind}; "
+            f"check {POSTGRES_DSN_VARIABLE}"
+        )
+    detail = redact_connection_error(str(exc), os.environ.get(POSTGRES_DSN_VARIABLE))
+    return f"canonical store failed: {detail}"
+
+
+def run_forever(
+    worker: OutboxWorker,
+    interval: float,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    ceiling: float = STORE_RETRY_CEILING_SECONDS,
+    max_cycles: int | None = None,
+) -> None:
+    """Deliver continuously; a store outage pauses delivery instead of ending it.
+
+    The carrier supervises this process beside the server and stops the
+    container when either exits, so an unhandled store error here would turn a
+    PostgreSQL restart into a container restart (release-container carrier
+    smoke, v3.4.3). A store failure is logged (redacted) and retried with a
+    doubling pause up to ``ceiling``; anything else still ends the process.
+    """
+
+    pause = max(interval, 0.1)
+    failures = 0
+    cycles = 0
+    while max_cycles is None or cycles < max_cycles:
+        cycles += 1
+        try:
+            worker.run_once()
+        except StoreError as exc:
+            failures += 1
+            log.warning(
+                "outbox_store_unavailable",
+                extra={"reason": store_refusal(exc), "consecutive_failures": failures},
+            )
+            sleep(min(pause * (2 ** min(failures, 16)), ceiling))
+            continue
+        if failures:
+            log.info("outbox_store_recovered", extra={"after_failures": failures})
+            failures = 0
+        sleep(pause)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Deliver L9 memory outbox events")
     parser.add_argument("--once", action="store_true", help="Process one batch and exit")
@@ -792,17 +861,21 @@ def main() -> int:
     load_secrets_sync()
     settings = load_settings(args.config)
     configure_logging(settings.log_level, json_output=settings.json_logs)
-    store = build_store(settings)
+    try:
+        store = build_store(settings)
+    except StoreError as exc:
+        # The server refuses the same way; neither prints a traceback or the DSN.
+        sys.stderr.write(f"l9-memory-worker: cannot start: {store_refusal(exc)}\n")
+        return 70
     worker = OutboxWorker(store, build_projection_runtime(settings), settings)
     if args.once:
         sys.stdout.write(str(worker.run_once()) + "\n")
         return 0
     try:
-        while True:
-            worker.run_once()
-            time.sleep(max(args.interval, 0.1))
+        run_forever(worker, args.interval)
     except KeyboardInterrupt:
         return 0
+    return 0
 
 
 if __name__ == "__main__":
