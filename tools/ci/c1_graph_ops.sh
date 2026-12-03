@@ -303,15 +303,42 @@ PY
     '
 }
 
+op_diagnose_graphiti_mcp() {
+  # Read-only. The server's recent log (secrets are never logged by it; the
+  # tail is filtered for key-shaped strings anyway) and HTTPS reachability from
+  # l9-runtime to the provider hosts the qualified stack uses, with the Auth0
+  # issuer the Memory carrier already reaches as the control.
+  local image
+  image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
+  section "graphiti mcp state"
+  docker inspect --format 'status={{.State.Status}} health={{.State.Health.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$GRAPHITI_CONTAINER"
+  section "graphiti mcp log (last 150 lines)"
+  docker logs --tail 150 "$GRAPHITI_CONTAINER" 2>&1 | sed -E 's/(sk-|Bearer )[A-Za-z0-9_\-]{8,}/\1<redacted>/g'
+  section "egress from $NETWORK"
+  local host
+  for host in api.deepseek.com api.openai.com quantum-ai-partners.us.auth0.com github.com pypi.org; do
+    docker run --rm --network "$NETWORK" --entrypoint sh "$image" -c \
+      "curl -sS -o /dev/null -w '$host %{http_code} %{time_total}s\n' --max-time 15 https://$host/ 2>&1 || echo '$host unreachable'"
+  done
+  section "egress from host network (control)"
+  for host in api.deepseek.com api.openai.com; do
+    docker run --rm --network host --entrypoint sh "$image" -c \
+      "curl -sS -o /dev/null -w '$host %{http_code} %{time_total}s\n' --max-time 15 https://$host/ 2>&1 || echo '$host unreachable'"
+  done
+  section "network $NETWORK"
+  docker network inspect "$NETWORK" --format 'driver={{.Driver}} internal={{.Internal}} ipv6={{.EnableIPv6}} subnet={{range .IPAM.Config}}{{.Subnet}} {{end}}'
+}
+
 case "${1:-}" in
   inventory) op_inventory ;;
   fix-backup-dir) op_fix_backup_dir ;;
   build-graphiti-mcp) op_build_graphiti_mcp ;;
   provision-graphiti-mcp) op_provision_graphiti_mcp ;;
   verify-graphiti-mcp) op_verify_graphiti_mcp ;;
+  diagnose-graphiti-mcp) op_diagnose_graphiti_mcp ;;
   g34d-live) op_g34d_live ;;
   stop-graphiti-mcp) docker stop "$GRAPHITI_CONTAINER" ;;
   start-graphiti-mcp) docker start "$GRAPHITI_CONTAINER" ;;
   restart-graphiti-mcp) docker restart "$GRAPHITI_CONTAINER" ;;
-  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
+  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|diagnose-graphiti-mcp|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
 esac

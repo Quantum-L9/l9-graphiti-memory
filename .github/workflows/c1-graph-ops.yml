@@ -34,6 +34,7 @@ on:
           - build-graphiti-mcp
           - provision-graphiti-mcp
           - verify-graphiti-mcp
+          - diagnose-graphiti-mcp
           - g34d-live
           - stop-graphiti-mcp
           - start-graphiti-mcp
