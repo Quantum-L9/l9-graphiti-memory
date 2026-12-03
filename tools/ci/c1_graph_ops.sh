@@ -276,7 +276,9 @@ op_g34d_live() {
     -v "$here:/src:ro" --tmpfs /w:exec,size=2g -w /w --entrypoint sh "$image" -c '
       set -eu
       cp -a /src/. /w/
-      export UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR=/w/.uv-cache
+      # The repository pins its Python (.python-version); the Graphiti image
+      # carries another, so uv fetches the pinned one into this scratch dir.
+      export UV_PYTHON_DOWNLOADS=automatic UV_PYTHON_INSTALL_DIR=/w/.uv-python UV_CACHE_DIR=/w/.uv-cache
       uv sync --frozen --no-install-project --no-build --extra dev --group qualification -q
       PYTHONPATH=src:. .venv/bin/python -m pytest -rs -p no:cacheprovider \
         --junitxml=/w/g34d.xml tests/qualification/test_graphiti_mcp_http_live.py
