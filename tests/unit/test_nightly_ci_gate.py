@@ -219,8 +219,9 @@ def test_validate_runs_in_the_pr_lane_on_the_locked_python(ci) -> None:
     assert "pull_request" in job["if"] and "push" in job["if"]
     assert "merge_group" in job["if"]
     assert "schedule" not in job["if"]
-    sonar = [s for s in job["steps"] if s.get("id") == "sonar_mode"]
-    assert sonar and f"matrix.python-version == '{LOCKED_PYTHON}'" in sonar[0]["if"]
+    # SonarQube Cloud was dropped (operator decision 2026-12-03): no step may
+    # probe or upload to it.
+    assert not [s for s in job["steps"] if "sonar" in str(s).lower()]
 
 
 def test_every_ci_job_runs_the_locked_python(ci) -> None:
@@ -234,7 +235,7 @@ def test_every_ci_job_runs_the_locked_python(ci) -> None:
         if "python-version" in step.get("with", {})
     }
     assert pinned <= {LOCKED_PYTHON, "${{ matrix.python-version }}"}
-    assert "-Dsonar.python.version=3.12" in text
+    assert "-Dsonar" not in text and "SONAR_TOKEN" not in text and "sonarqube-scan-action" not in text
 
 
 @pytest.mark.parametrize("name", ["graph-live", "full-capability-live"])

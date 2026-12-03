@@ -10,8 +10,10 @@
 
 # Two lanes, one workflow (ADR-093 and ADR-097 amendments, 2026-11-20):
 #
-# - PR lane (`pull_request`, `merge_group`, `push` to main): `validate`, which carries the
-#   SonarQube Cloud upload, and `constellation-contract`.
+# - PR lane (`pull_request`, `merge_group`, `push` to main): `validate` and
+#   `constellation-contract`. SonarQube Cloud was dropped (operator decision
+#   2026-12-03): the quantum-l9 organization is over its plan's lines limit, so
+#   every analysis was rejected.
 # - Nightly lane (`schedule`, `workflow_dispatch`): the live-service suites
 #   `graph-live` and `full-capability-live`. `nightly-gate` skips a scheduled
 #   firing only when main's HEAD already has a successful nightly-lane run of
@@ -114,13 +116,11 @@ jobs:
     env:
       L9_MEMORY_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres dbname=l9memtest
       L9_MEMORY_TEST_REDIS_URL: redis://localhost:6379/0
-      # Empty unless the repository holds the secret; gates the CI-based
-      # SonarQube Cloud step below. Never echoed, never written to a file.
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
-          # Full history: SonarQube Cloud new-code detection and blame need it.
+          # Full history: the pinned 3.1.0 consumer test archives the v3.1.0
+          # release head (e9ce2ef) from this clone.
           fetch-depth: 0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -183,45 +183,6 @@ jobs:
           name: coverage-py${{ matrix.python-version }}
           path: coverage.xml
           if-no-files-found: error
-      # CI-based SonarQube Cloud analysis (audit P2-03): maps coverage.xml to
-      # new code, which Automatic Analysis cannot. SonarCloud refuses a CI scan
-      # while the project's Automatic Analysis is enabled ("You are running CI
-      # analysis while Automatic Analysis is enabled", scanner exit 3), so the
-      # gate is SonarCloud's own analysis-method state, not the mere presence
-      # of the token: the probe reads `autoscanEnabled` for the project and the
-      # scan runs only when it is false. The operator switch (project
-      # Administration -> Analysis Method -> Automatic Analysis off) therefore
-      # turns this step on with no workflow change; until then the SonarCloud
-      # GitHub App keeps reporting through Automatic Analysis and the skip is
-      # printed as a warning rather than hidden.
-      - name: Probe SonarQube Cloud analysis method
-        id: sonar_mode
-        if: matrix.python-version == '3.12' && env.SONAR_TOKEN != ''
-        run: |
-          set -euo pipefail
-          url="https://sonarcloud.io/api/navigation/component?component=Quantum-L9_l9-graphiti-memory"
-          if ! resp="$(curl -sS --fail --max-time 30 -u "${SONAR_TOKEN}:" "$url")"; then  # gitleaks:allow (variable reference, no literal credential)
-            echo "ci_analysis=unknown" >> "$GITHUB_OUTPUT"
-            echo "::warning::SonarQube Cloud analysis-method probe failed; CI-based scan skipped this run"
-            exit 0
-          fi
-          if printf '%s' "$resp" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("autoscanEnabled") is False else 1)'; then
-            echo "ci_analysis=on" >> "$GITHUB_OUTPUT"
-          else
-            echo "ci_analysis=off" >> "$GITHUB_OUTPUT"
-            echo "::warning::SonarQube Cloud Automatic Analysis is still enabled for Quantum-L9_l9-graphiti-memory; CI-based scan skipped (project Administration -> Analysis Method -> Automatic Analysis off to switch)"
-          fi
-      - name: SonarQube Cloud analysis (CI-based, coverage-aware)
-        if: steps.sonar_mode.outputs.ci_analysis == 'on'
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-        with:
-          args: >
-            -Dsonar.organization=quantum-l9
-            -Dsonar.projectKey=Quantum-L9_l9-graphiti-memory
-            -Dsonar.sources=src
-            -Dsonar.tests=tests
-            -Dsonar.python.version=3.12
-            -Dsonar.python.coverage.reportPaths=coverage.xml
 
   # RP-001/RP-002 bind this package to the authoritative TransportPacket and
   # Gate client, but the `validate` matrix omits the `constellation` group, so
