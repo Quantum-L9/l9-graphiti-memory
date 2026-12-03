@@ -298,7 +298,9 @@ op_g34d_live() {
       .venv/bin/python - <<PY
 import xml.etree.ElementTree as ET
 s = sum(int(x.get("skipped", 0)) for x in ET.parse("/w/g34d.xml").getroot().iter("testsuite"))
-raise SystemExit(f"{s} G34-D test(s) skipped") if s else print("no G34-D test skipped")
+if s:
+    raise SystemExit(f"{s} G34-D test(s) skipped")
+print("no G34-D test skipped")
 PY
     '
 }
