@@ -1,0 +1,53 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: .github/workflows/candidate-carrier.yml
+#   layer: ci
+#   owner: memory-control-plane
+#   status: active
+#   version: 3.4.5
+#   updated: 2026-12-03
+
+name: Candidate carrier qualification
+
+# The release-container carrier smoke, run on a pull request before any tag:
+# the exact candidate source is built into a local, unpushed image and the
+# whole carrier suite runs against it with no skip, in the committed GRAPH-ON
+# profile and without a reachable graph backend. Same steps as
+# release-container.yml `carrier-smoke`; nothing is published.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  carrier:
+    name: Candidate carrier (local image, PostgreSQL 16)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+      - name: Sync locked environment
+        run: uv sync --frozen --no-install-project --no-build --extra dev --extra server --extra postgres
+      - name: Build a local test image
+        run: >-
+          docker buildx build --platform linux/amd64 --load
+          --build-arg "L9_SOURCE_REVISION=$GITHUB_SHA"
+          --tag l9-graphite-memory:carrier-smoke .
+      - name: Run the carrier suite against the image
+        env:
+          L9_MEMORY_TEST_CARRIER_IMAGE: l9-graphite-memory:carrier-smoke
+          PYTHONPATH: src
+        shell: bash
+        run: .venv/bin/python -m pytest -q -rs tests/deployment/carrier | tee carrier.log
+      - name: Fail if any carrier test skipped
+        run: |
+          if grep -E '^SKIPPED' carrier.log; then
+            echo "the carrier proof must run in full before a release" >&2
+            exit 1
+          fi
