@@ -126,6 +126,22 @@ def test_only_the_release_job_may_write_packages() -> None:
         assert writes == (name == "release"), name
 
 
+def test_the_private_tag_fetch_authenticates_as_github_git_requires() -> None:
+    """github.com git HTTP takes the job token only as Basic x-access-token.
+
+    A Bearer header is refused and git falls back to an interactive prompt,
+    which is how v3.4.0 and v3.4.1 both failed exact-release admission
+    ("could not read Username", runs 46983022442 and 47156041979).
+    """
+    fetch = _step("admission", "Fetch the release tag object")
+    run = fetch["run"]
+    assert fetch["env"]["FETCH_TOKEN"] == "${{ github.token }}"
+    assert "printf 'x-access-token:%s' \"${FETCH_TOKEN}\" | base64 -w0" in run
+    assert 'http.extraheader="AUTHORIZATION: basic ${basic}"' in run
+    assert "authorization: bearer" not in run.lower()
+    assert "::add-mask::${basic}" in run
+
+
 def test_admission_binds_an_annotated_tag_to_the_admitted_exact_release() -> None:
     guard = _step("admission", "Require a release tag run")["run"]
     assert 'GITHUB_REF_TYPE" != tag' in guard

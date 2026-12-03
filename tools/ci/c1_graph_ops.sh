@@ -223,7 +223,9 @@ op_verify_graphiti_mcp() {
   # From inside l9-runtime, as Memory calls it: initialize, then tools/list.
   local image
   image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
-  docker run --rm --network "$NETWORK" --entrypoint /app/mcp/.venv/bin/python "$image" - "$GRAPHITI_CONTAINER" <<'PY'
+  # -i: the check is fed on stdin; without it python reads nothing and exits 0.
+  local out
+  out="$(docker run --rm -i --network "$NETWORK" --entrypoint /app/mcp/.venv/bin/python "$image" - "$GRAPHITI_CONTAINER" <<'PY'
 import json, sys, urllib.request
 host = sys.argv[1]
 url = f"http://{host}:8000/mcp"
@@ -251,35 +253,158 @@ if missing:
     raise SystemExit(f"missing required tools: {sorted(missing)}")
 print("verify: PASS")
 PY
+)"
+  printf '%s\n' "$out"
+  # Fail closed: an empty or partial run is not a pass.
+  grep -qx "verify: PASS" <<<"$out"
 }
 
 op_g34d_live() {
-  # Runs the repository's own G34-D suite from a throwaway container on
-  # l9-runtime. The suite writes only unique namespace-scoped records and
-  # retires them (QUALIFICATION.md). The checkout is mounted read-only into the
-  # container; nothing is copied onto the host.
-  local here image
+  # Runs the repository's own G34-D suite from throwaway containers. The suite
+  # writes only unique namespace-scoped records and retires them
+  # (QUALIFICATION.md). The checkout is mounted read-only; the working copy
+  # lives in a run-scoped Docker volume that is removed afterwards, so nothing
+  # is left on the host.
+  #
+  # Two phases, because containers on l9-runtime cannot reach the public
+  # internet for package downloads (run 47160207182: github.com connect timed
+  # out) while the host network can: the environment is prepared on the host
+  # network, then the suite runs on l9-runtime, where the Graphiti server and
+  # Neo4j names resolve.
+  local here image work
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
+  work="l9-g34d-work-${GITHUB_RUN_ID:-local}"
+  docker volume create "$work" >/dev/null
+  trap 'docker volume rm -f "'"$work"'" >/dev/null 2>&1 || true; if [[ -n "$ENVFILE" ]]; then rm -f -- "$ENVFILE"; fi' EXIT
   ENVFILE="$(mktemp)"; chmod 0600 "$ENVFILE"; envfile="$ENVFILE"
   printf 'L9_QUAL_GRAPHITI_MCP_URL=http://%s:8000\n' "$GRAPHITI_CONTAINER" > "$envfile"
   printf 'L9_QUAL_MCP_SDK_VERSION=%s\n' "${L9_QUAL_MCP_SDK_VERSION:-1.27.2}" >> "$envfile"
   neo4j_auth_env "$envfile"
   sed -i 's/^NEO4J_/L9_QUAL_NEO4J_/' "$envfile"
-  docker run --rm --network "$NETWORK" --env-file "$envfile" \
-    -v "$here:/src:ro" --tmpfs /w:exec,size=2g -w /w --entrypoint sh "$image" -c '
+  # Phase 1 (host network, no secrets): copy the checkout and build the
+  # locked environment with the repository's pinned Python.
+  docker run --rm --network host -v "$here:/src:ro" -v "$work:/w" -w /w --entrypoint sh "$image" -c '
       set -eu
       cp -a /src/. /w/
-      export UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR=/w/.uv-cache
+      export UV_PYTHON_DOWNLOADS=automatic UV_PYTHON_INSTALL_DIR=/w/.uv-python UV_CACHE_DIR=/w/.uv-cache
       uv sync --frozen --no-install-project --no-build --extra dev --group qualification -q
+    '
+  # Phase 2 (l9-runtime): the suite against the deployed server and substrate.
+  docker run --rm --network "$NETWORK" --env-file "$envfile" -v "$work:/w" -w /w --entrypoint sh "$image" -c '
+      set -eu
       PYTHONPATH=src:. .venv/bin/python -m pytest -rs -p no:cacheprovider \
         --junitxml=/w/g34d.xml tests/qualification/test_graphiti_mcp_http_live.py
-      python3 - <<PY
+      .venv/bin/python - <<PY
 import xml.etree.ElementTree as ET
 s = sum(int(x.get("skipped", 0)) for x in ET.parse("/w/g34d.xml").getroot().iter("testsuite"))
-raise SystemExit(f"{s} G34-D test(s) skipped") if s else print("no G34-D test skipped")
+if s:
+    raise SystemExit(f"{s} G34-D test(s) skipped")
+print("no G34-D test skipped")
 PY
     '
+}
+
+op_diagnose_graphiti_mcp() {
+  # Read-only. The server's recent log (secrets are never logged by it; the
+  # tail is filtered for key-shaped strings anyway) and HTTPS reachability from
+  # l9-runtime to the provider hosts the qualified stack uses, with the Auth0
+  # issuer the Memory carrier already reaches as the control.
+  local image
+  image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
+  section "graphiti mcp state"
+  docker inspect --format 'status={{.State.Status}} health={{.State.Health.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$GRAPHITI_CONTAINER"
+  section "graphiti mcp log (last 150 lines)"
+  docker logs --tail 150 "$GRAPHITI_CONTAINER" 2>&1 | sed -E 's/(sk-|Bearer )[A-Za-z0-9_\-]{8,}/\1<redacted>/g'
+  section "egress from $NETWORK"
+  local host
+  for host in api.deepseek.com api.openai.com quantum-ai-partners.us.auth0.com github.com pypi.org; do
+    docker run --rm --network "$NETWORK" --entrypoint sh "$image" -c \
+      "curl -sS -o /dev/null -w '$host %{http_code} %{time_total}s\n' --max-time 15 https://$host/ 2>&1 || echo '$host unreachable'"
+  done
+  section "egress from host network (control)"
+  for host in api.deepseek.com api.openai.com; do
+    docker run --rm --network host --entrypoint sh "$image" -c \
+      "curl -sS -o /dev/null -w '$host %{http_code} %{time_total}s\n' --max-time 15 https://$host/ 2>&1 || echo '$host unreachable'"
+  done
+  section "network $NETWORK"
+  docker network inspect "$NETWORK" --format 'driver={{.Driver}} internal={{.Internal}} ipv6={{.EnableIPv6}} subnet={{range .IPAM.Config}}{{.Subnet}} {{end}}'
+}
+
+op_inspect_egress_policy() {
+  # Read-only: the host's forwarding policy and Docker's egress rules, read in a
+  # throwaway host-network container that only lists rules (iptables -S /
+  # nft list) and the ufw configuration files (mounted read-only). Changes
+  # nothing.
+  local image
+  image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
+  section "ufw configuration (read-only)"
+  docker run --rm --network none -v /etc/ufw:/u:ro -v /etc/default:/d:ro --entrypoint sh "$image" -c \
+    'grep -E "^(ENABLED|DEFAULT_FORWARD_POLICY|DEFAULT_INPUT_POLICY|DEFAULT_OUTPUT_POLICY|IPV6)=" /u/ufw.conf /d/ufw 2>/dev/null; ls /u 2>/dev/null | head -20' || true
+  section "sysctl forwarding"
+  cat /proc/sys/net/ipv4/ip_forward
+  section "firewall rules (read-only listing)"
+  docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh "$image" -c '
+      set -e
+      if ! command -v iptables >/dev/null 2>&1; then
+        apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq iptables >/dev/null 2>&1 || true
+      fi
+      for t in filter nat; do echo "--- iptables -t $t -S"; iptables -t "$t" -S 2>&1 | grep -E "FORWARD|DOCKER|ufw-before-forward|ufw-user-forward|POSTROUTING|MASQUERADE|policy|^-P" | head -80; done
+      apt-get install -y -qq nftables >/dev/null 2>&1 || true
+      echo "--- iptables-legacy (filter FORWARD/DOCKER-USER)"; iptables-legacy -S FORWARD 2>&1 | head -20; iptables-legacy -S DOCKER-USER 2>&1 | head -20
+      echo "--- nft tables"; nft list tables 2>&1
+      echo "--- nft forward hooks and drops"; nft list ruleset 2>&1 | grep -nE "table |chain |hook forward|policy drop|drop|reject|172\.20|br-64a8" | grep -v "^\s*$" | head -80
+    ' || true
+}
+
+runtime_bridge() {
+  # The kernel bridge behind the l9-runtime Docker network: its explicit
+  # com.docker.network.bridge.name option, else Docker's default br-<id12>.
+  local name id
+  name="$(docker network inspect "$NETWORK" --format '{{index .Options "com.docker.network.bridge.name"}}')"
+  if [[ -z "$name" || "$name" == "<no value>" ]]; then
+    id="$(docker network inspect "$NETWORK" --format '{{.Id}}')"
+    name="br-${id:0:12}"
+  fi
+  printf '%s' "$name"
+}
+
+op_allow_runtime_egress() {
+  # l9-deploy's host_firewall installs `table inet l9_filter` whose forward
+  # chain is policy drop with only established/related accepted. That drops
+  # every connection a container on l9-runtime opens to the internet: Memory
+  # cannot fetch the Auth0 signing keys ("issuer signing keys are unavailable")
+  # and Graphiti cannot reach its model providers.
+  #
+  # This adds exactly one rule to that chain, accepting forwarded packets that
+  # ENTER from the l9-runtime bridge (traffic its containers originate). Other
+  # bridges, inbound forwarding to containers, Docker's own isolation chains
+  # and the input/output chains are untouched. Idempotent: the rule carries a
+  # comment and is added only when absent.
+  local bridge image
+  bridge="$(runtime_bridge)"
+  [[ "$bridge" =~ ^br-[0-9a-f]{12}$|^[A-Za-z0-9_.-]{1,15}$ ]] || { echo "unexpected bridge name '$bridge'" >&2; exit 1; }
+  image="$(docker inspect --type container "$GRAPHITI_CONTAINER" --format '{{.Config.Image}}')"
+  echo "l9-runtime bridge: $bridge"
+  docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh -e BRIDGE="$bridge" "$image" -c '
+      set -eu
+      command -v nft >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq nftables >/dev/null 2>&1; }
+      nft list chain inet l9_filter forward >/dev/null
+      if nft list chain inet l9_filter forward | grep -q "comment \"l9-runtime-egress\""; then
+        echo "rule already present"
+      else
+        nft insert rule inet l9_filter forward iifname "$BRIDGE" accept comment "\"l9-runtime-egress\""
+        echo "rule added"
+      fi
+      echo "--- inet l9_filter forward"
+      nft list chain inet l9_filter forward
+    '
+  section "egress from $NETWORK after"
+  local host
+  for host in quantum-ai-partners.us.auth0.com api.deepseek.com api.openai.com; do
+    docker run --rm --network "$NETWORK" --entrypoint sh "$image" -c \
+      "curl -sS -o /dev/null -w '$host %{http_code} %{time_total}s\n' --max-time 15 https://$host/ 2>&1 || echo '$host unreachable'"
+  done
 }
 
 case "${1:-}" in
@@ -288,9 +413,12 @@ case "${1:-}" in
   build-graphiti-mcp) op_build_graphiti_mcp ;;
   provision-graphiti-mcp) op_provision_graphiti_mcp ;;
   verify-graphiti-mcp) op_verify_graphiti_mcp ;;
+  diagnose-graphiti-mcp) op_diagnose_graphiti_mcp ;;
+  inspect-egress-policy) op_inspect_egress_policy ;;
+  allow-runtime-egress) op_allow_runtime_egress ;;
   g34d-live) op_g34d_live ;;
   stop-graphiti-mcp) docker stop "$GRAPHITI_CONTAINER" ;;
   start-graphiti-mcp) docker start "$GRAPHITI_CONTAINER" ;;
   restart-graphiti-mcp) docker restart "$GRAPHITI_CONTAINER" ;;
-  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
+  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|diagnose-graphiti-mcp|inspect-egress-policy|allow-runtime-egress|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
 esac

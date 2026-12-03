@@ -86,9 +86,6 @@ ALLOWED_TOP_LEVEL = {
     "ROADMAP.md",
     "RUNBOOK.md",
     "SECURITY.md",
-    # SonarCloud Automatic Analysis reads this name only from the repository
-    # root. It carries the same src/tests scope CI already passes to the scanner.
-    "sonar-project.properties",
     "VALIDATION.md",
     "config",
     "docs",
