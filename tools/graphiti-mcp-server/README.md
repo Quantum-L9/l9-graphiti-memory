@@ -63,6 +63,8 @@ sessions. It does not stop a holder of the password from writing.
   `docker/Dockerfile.standalone` with graphiti-core 0.30.2, and checks the
   image's graphiti-core and mcp versions.
 - `config.yaml`: the server configuration; secrets only as `${VAR}`.
-- Build and push: `.github/workflows/graphiti-mcp-image.yml` (GHCR, by digest).
+- Build: `c1-graph-ops.yml` `build-graphiti-mcp`. A GitHub-hosted job prepares and
+  verifies the patched build context; C1 builds it with docker. Nothing is pushed
+  to a registry: Core's container-release is the only OCI publisher here.
 - Run on C1: `.github/workflows/c1-graph-ops.yml` (`provision-graphiti-mcp`,
   `verify-graphiti-mcp`, `g34d-live`, restart controls).

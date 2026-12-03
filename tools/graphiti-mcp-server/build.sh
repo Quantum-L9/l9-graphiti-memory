@@ -11,54 +11,78 @@
 #
 # Build the C1 Graphiti MCP server image: the official getzep/graphiti
 # mcp_server at tag v0.30.2 (commit pinned below), graphiti-core 0.30.2, plus
-# the reviewed l9-graphiti-mcp-v0.30.2.patch (README.md says why). Every input
-# is verified before the build; the image's identity is its digest, recorded by
-# the caller after push.
+# the reviewed l9-graphiti-mcp-v0.30.2.patch (README.md says why).
 #
-# Usage: build.sh <image-tag>
+# Two stages, so the host that builds the image needs only docker and nothing
+# is published to a registry (Core's container-release is this repository's
+# only OCI publisher, tests/deployment/carrier/test_release_workflow.py):
+#
+#   build.sh source <out.tar>   fetch the pinned upstream commit, verify it and
+#                               the patch hash, apply the patch, and write the
+#                               mcp_server build context as a tarball
+#                               (GitHub-hosted job).
+#   build.sh image <context.tar> <tag>
+#                               docker build that context with graphiti-core
+#                               0.30.2 and check the image's versions (C1).
 set -euo pipefail
 
 UPSTREAM_REPO="https://github.com/getzep/graphiti.git"
 UPSTREAM_TAG="v0.30.2"
 UPSTREAM_COMMIT="eaa4128681bc53487138a4bbc22d58336ebe70d2"
 GRAPHITI_CORE_VERSION="0.30.2"
+MCP_VERSION="1.27.2"
 MCP_SERVER_VERSION="1.1.0"
 PATCH_SHA256="185f414fc35f202dca2c2a9a642bfbadda0c95ca911df7087a7779b4a681c73d"
 
-tag="${1:?usage: build.sh <image-tag>}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-patch="$here/l9-graphiti-mcp-v0.30.2.patch"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
-echo "$PATCH_SHA256  $patch" | sha256sum -c -
+stage_source() {
+  local out="${1:?usage: build.sh source <out.tar>}"
+  local patch="$here/l9-graphiti-mcp-v0.30.2.patch"
+  echo "$PATCH_SHA256  $patch" | sha256sum -c -
+  git init -q "$work/src"
+  git -C "$work/src" fetch -q --depth 1 "$UPSTREAM_REPO" "refs/tags/$UPSTREAM_TAG"
+  git -C "$work/src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+  local actual
+  actual="$(git -C "$work/src" rev-parse HEAD)"
+  if [[ "$actual" != "$UPSTREAM_COMMIT" ]]; then
+    echo "upstream $UPSTREAM_TAG is $actual, expected $UPSTREAM_COMMIT; refusing" >&2
+    exit 1
+  fi
+  git -C "$work/src" apply --check "$patch"
+  git -C "$work/src" apply "$patch"
+  tar -C "$work/src/mcp_server" --sort=name --owner=0 --group=0 --numeric-owner \
+    --mtime='@0' -cf "$out" .
+  echo "source: $UPSTREAM_TAG@$UPSTREAM_COMMIT + patch $PATCH_SHA256 -> $out ($(sha256sum "$out" | cut -d' ' -f1))"
+}
 
-git init -q "$work/src"
-git -C "$work/src" fetch -q --depth 1 "$UPSTREAM_REPO" "refs/tags/$UPSTREAM_TAG"
-git -C "$work/src" -c advice.detachedHead=false checkout -q FETCH_HEAD
-actual="$(git -C "$work/src" rev-parse HEAD)"
-if [[ "$actual" != "$UPSTREAM_COMMIT" ]]; then
-  echo "upstream $UPSTREAM_TAG is $actual, expected $UPSTREAM_COMMIT; refusing" >&2
-  exit 1
-fi
-git -C "$work/src" apply --check "$patch"
-git -C "$work/src" apply "$patch"
+stage_image() {
+  local context="${1:?usage: build.sh image <context.tar> <tag>}"
+  local tag="${2:?usage: build.sh image <context.tar> <tag>}"
+  mkdir -p "$work/ctx"
+  tar -C "$work/ctx" -xf "$context"
+  docker build -f "$work/ctx/docker/Dockerfile.standalone" \
+    --build-arg "GRAPHITI_CORE_VERSION=$GRAPHITI_CORE_VERSION" \
+    --build-arg "MCP_SERVER_VERSION=$MCP_SERVER_VERSION" \
+    --build-arg "VCS_REF=$UPSTREAM_COMMIT" \
+    --label "io.l9.graphiti-mcp.patch-sha256=$PATCH_SHA256" \
+    --label "io.l9.graphiti-mcp.upstream=$UPSTREAM_TAG@$UPSTREAM_COMMIT" \
+    -t "$tag" "$work/ctx"
+  local core
+  core="$(docker run --rm --network none --entrypoint cat "$tag" /app/mcp/.graphiti-core-version)"
+  [[ "$core" == "$GRAPHITI_CORE_VERSION" ]] || { echo "graphiti-core-version is $core" >&2; exit 1; }
+  docker run --rm --network none --entrypoint /app/mcp/.venv/bin/python "$tag" -c \
+    'import importlib.metadata as m; [print(p, m.version(p)) for p in ("graphiti-core", "mcp", "openai", "neo4j")]' \
+    | tee "$work/versions.txt"
+  grep -qx "graphiti-core $GRAPHITI_CORE_VERSION" "$work/versions.txt"
+  grep -qx "mcp $MCP_VERSION" "$work/versions.txt"
+  echo "built $tag: $(docker image inspect --format '{{.Id}}' "$tag"), graphiti-core $core, patch $PATCH_SHA256"
+}
 
-docker build -f "$work/src/mcp_server/docker/Dockerfile.standalone" \
-  --build-arg "GRAPHITI_CORE_VERSION=$GRAPHITI_CORE_VERSION" \
-  --build-arg "MCP_SERVER_VERSION=$MCP_SERVER_VERSION" \
-  --build-arg "VCS_REF=$UPSTREAM_COMMIT" \
-  --build-arg "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --label "io.l9.graphiti-mcp.patch-sha256=$PATCH_SHA256" \
-  --label "io.l9.graphiti-mcp.upstream=$UPSTREAM_TAG@$UPSTREAM_COMMIT" \
-  -t "$tag" "$work/src/mcp_server"
-
-# Identity checks on the built image (no network, no secret).
-core="$(docker run --rm --network none --entrypoint cat "$tag" /app/mcp/.graphiti-core-version)"
-[[ "$core" == "$GRAPHITI_CORE_VERSION" ]] || { echo "graphiti-core-version is $core" >&2; exit 1; }
-docker run --rm --network none --entrypoint sh "$tag" -c \
-  'cd /app/mcp && .venv/bin/python -c "import importlib.metadata as m; [print(p, m.version(p)) for p in (\"graphiti-core\", \"mcp\", \"openai\", \"neo4j\")]"' \
-  | tee "$work/versions.txt"
-grep -qx "graphiti-core $GRAPHITI_CORE_VERSION" "$work/versions.txt"
-grep -qx "mcp 1.27.2" "$work/versions.txt"
-echo "built $tag: graphiti-core $core, patch $PATCH_SHA256"
+case "${1:-}" in
+  source) shift; stage_source "$@" ;;
+  image) shift; stage_image "$@" ;;
+  *) echo "usage: build.sh {source <out.tar>|image <context.tar> <tag>}" >&2; exit 2 ;;
+esac

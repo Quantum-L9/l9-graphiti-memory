@@ -21,10 +21,12 @@
 #                       2770), and /srv/l9/backups only if it is absent, so
 #                       l9-deploy's backup step (run as `actions`) can write this
 #                       project's backups. Nothing that exists is re-owned.
+#   build-graphiti-mcp  docker build the patched Graphiti MCP server from the
+#                       build context the hosted `source` job verified (no
+#                       registry; only docker on this host).
 #   provision-graphiti-mcp
-#                       (re)create l9-graphiti-mcp on l9-runtime from
-#                       GRAPHITI_MCP_IMAGE (a digest reference built by
-#                       graphiti-mcp-image.yml) and tools/graphiti-mcp-server/
+#                       (re)create l9-graphiti-mcp on l9-runtime from the
+#                       locally built image and tools/graphiti-mcp-server/
 #                       config.yaml. No published port. Neo4j credentials are read
 #                       from the Neo4j container's own NEO4J_AUTH on the host;
 #                       provider keys arrive in DEEPSEEK_API_KEY / OPENAI_API_KEY.
@@ -41,6 +43,7 @@ set -euo pipefail
 NEO4J_CONTAINER="${NEO4J_CONTAINER:-l9-memory-graph-neo4j}"
 APP_CONTAINER="${APP_CONTAINER:-l9-graphiti-memory-app-1}"
 GRAPHITI_CONTAINER="${GRAPHITI_CONTAINER:-l9-graphiti-mcp}"
+GRAPHITI_MCP_IMAGE="${GRAPHITI_MCP_IMAGE:-l9-graphiti-mcp:0.30.2-l9.1}"
 PROJECT="${PROJECT:-l9-graphiti-memory}"
 NETWORK="${NETWORK:-l9-runtime}"
 
@@ -141,10 +144,23 @@ op_fix_backup_dir() {
 }
 
 require_image() {
-  [[ "${GRAPHITI_MCP_IMAGE:-}" =~ ^ghcr\.io/quantum-l9/l9-graphiti-mcp@sha256:[0-9a-f]{64}$ ]] || {
-    echo "GRAPHITI_MCP_IMAGE must be ghcr.io/quantum-l9/l9-graphiti-mcp@sha256:<digest>" >&2
+  # The image is built on this host by build-graphiti-mcp (no registry). Its
+  # identity is the local image id plus the patch label, both printed.
+  docker image inspect "$GRAPHITI_MCP_IMAGE" >/dev/null 2>&1 || {
+    echo "$GRAPHITI_MCP_IMAGE is not on this host; run build-graphiti-mcp first" >&2
     exit 1
   }
+  docker image inspect --format \
+    'image={{.Id}} patch={{index .Config.Labels "io.l9.graphiti-mcp.patch-sha256"}} upstream={{index .Config.Labels "io.l9.graphiti-mcp.upstream"}}' \
+    "$GRAPHITI_MCP_IMAGE"
+}
+
+op_build_graphiti_mcp() {
+  # graphiti-mcp-context.tar is the patched upstream build context the hosted
+  # `source` job prepared and verified, downloaded into this job's workspace.
+  local here
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  bash "$here/tools/graphiti-mcp-server/build.sh" image "$here/graphiti-mcp-context.tar" "$GRAPHITI_MCP_IMAGE"
 }
 
 neo4j_auth_env() {
@@ -167,7 +183,6 @@ op_provision_graphiti_mcp() {
   : "${DEEPSEEK_API_KEY:?DEEPSEEK_API_KEY is required}" "${OPENAI_API_KEY:?OPENAI_API_KEY is required}"
   local here
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  docker pull -q "$GRAPHITI_MCP_IMAGE"
   # The configuration lives in a named volume so the container survives
   # restarts without depending on this job's workspace.
   docker volume create l9-graphiti-mcp-config >/dev/null
@@ -270,11 +285,12 @@ PY
 case "${1:-}" in
   inventory) op_inventory ;;
   fix-backup-dir) op_fix_backup_dir ;;
+  build-graphiti-mcp) op_build_graphiti_mcp ;;
   provision-graphiti-mcp) op_provision_graphiti_mcp ;;
   verify-graphiti-mcp) op_verify_graphiti_mcp ;;
   g34d-live) op_g34d_live ;;
   stop-graphiti-mcp) docker stop "$GRAPHITI_CONTAINER" ;;
   start-graphiti-mcp) docker start "$GRAPHITI_CONTAINER" ;;
   restart-graphiti-mcp) docker restart "$GRAPHITI_CONTAINER" ;;
-  *) echo "usage: $0 {inventory|fix-backup-dir|provision-graphiti-mcp|verify-graphiti-mcp|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
+  *) echo "usage: $0 {inventory|fix-backup-dir|build-graphiti-mcp|provision-graphiti-mcp|verify-graphiti-mcp|g34d-live|stop-graphiti-mcp|start-graphiti-mcp|restart-graphiti-mcp}" >&2; exit 2 ;;
 esac
