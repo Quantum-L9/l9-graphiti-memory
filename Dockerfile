@@ -6,7 +6,7 @@
 #   layer: deployment
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.4.2
+#   version: 3.4.3
 #   updated: 2026-12-02
 #
 # The one OCI carrier for the hosted Memory 3.0 service (ADR-098): the existing
@@ -59,7 +59,7 @@ FROM python@sha256:e32be0e55814a08977501ca863271d9bd02443710db8f2afaf8372e2c4508
 
 ARG L9_SOURCE_REVISION
 LABEL org.opencontainers.image.title="l9-graphite-memory" \
-      org.opencontainers.image.version="3.4.2" \
+      org.opencontainers.image.version="3.4.3" \
       org.opencontainers.image.revision="${L9_SOURCE_REVISION}" \
       org.opencontainers.image.source="https://github.com/Quantum-L9/l9-graphiti-memory"
 
@@ -76,7 +76,12 @@ COPY --from=builder /opt/venv /opt/venv
 # The graph-enabled profile's single active projection manifest travels with
 # the image, read-only, so the admitted target identity is the one the artifact
 # was built from. The graph-off profile never reads it.
-COPY --chmod=0444 config/projections/facts-v9.yaml /etc/l9-memory/projections/facts-v9.yaml
+# Plain COPY, then chmod the file only: BuildKit applies a COPY --chmod mode to the
+# parent directories it creates as well, so --chmod=0444 left /etc/l9-memory
+# dr--r--r-- and the non-root runtime user could not reach the manifest (the
+# v3.4.2 release-container carrier smoke, run 47191010233).
+COPY config/projections/facts-v9.yaml /etc/l9-memory/projections/facts-v9.yaml
+RUN chmod 0444 /etc/l9-memory/projections/facts-v9.yaml
 
 # The hosted profile has exactly one canonical store. The guard refuses to start
 # on anything but authenticated HTTP over PostgreSQL, so a missing or overridden
