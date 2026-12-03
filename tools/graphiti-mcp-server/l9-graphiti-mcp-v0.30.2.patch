@@ -1,0 +1,185 @@
+diff --git a/mcp_server/pyproject.toml b/mcp_server/pyproject.toml
+index 33073ca..06d650b 100644
+--- a/mcp_server/pyproject.toml
++++ b/mcp_server/pyproject.toml
+@@ -5,7 +5,7 @@ description = "Graphiti MCP Server"
+ readme = "README.md"
+ requires-python = ">=3.10,<4"
+ dependencies = [
+-    "mcp>=1.27.2,<2",
++    "mcp==1.27.2",
+     "openai>=2.41.0",
+     "graphiti-core[falkordb]>=0.30.1",
+     "pydantic-settings>=2.0.0",
+diff --git a/mcp_server/src/config/schema.py b/mcp_server/src/config/schema.py
+index 43f579f..860baab 100644
+--- a/mcp_server/src/config/schema.py
++++ b/mcp_server/src/config/schema.py
+@@ -148,6 +148,22 @@ class LLMConfig(BaseModel):
+ 
+     provider: str = Field(default='openai', description='LLM provider')
+     model: str = Field(default='gpt-5.5', description='Model name')
++    # L9 patch (B1): a distinct small model, and the wire protocol as data.
++    small_model: str | None = Field(
++        default=None, description='Small model name (defaults to model when unset)'
++    )
++    protocol: Literal['auto', 'responses', 'chat_completions'] = Field(
++        default='auto',
++        description=(
++            'auto keeps upstream behavior (Responses on api.openai.com, Chat Completions '
++            'elsewhere); responses forces OpenAIClient; chat_completions forces '
++            'OpenAIGenericClient.'
++        ),
++    )
++    reasoning_effort: str | None = Field(
++        default=None,
++        description='Reasoning effort sent by OpenAIClient; None sends none (L9 patch).',
++    )
+     temperature: float | None = Field(
+         default=None, description='Temperature (optional, defaults to None for reasoning models)'
+     )
+@@ -163,6 +179,15 @@ class LLMConfig(BaseModel):
+     providers: LLMProvidersConfig = Field(default_factory=LLMProvidersConfig)
+ 
+ 
++class RerankerConfig(BaseModel):
++    """Explicit cross-encoder configuration (L9 patch, B2)."""
++
++    provider: Literal['openai'] = Field(default='openai', description='Reranker provider')
++    model: str = Field(description='Reranker model name')
++    api_key: str | None = Field(default=None, description='Reranker API key')
++    api_url: str = Field(default='https://api.openai.com/v1', description='Reranker base URL')
++
++
+ class EmbedderProvidersConfig(BaseModel):
+     """Embedder providers configuration."""
+ 
+@@ -277,6 +302,7 @@ class GraphitiConfig(BaseSettings):
+     server: ServerConfig = Field(default_factory=ServerConfig)
+     llm: LLMConfig = Field(default_factory=LLMConfig)
+     embedder: EmbedderConfig = Field(default_factory=EmbedderConfig)
++    reranker: RerankerConfig | None = Field(default=None)
+     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+     graphiti: GraphitiAppConfig = Field(default_factory=GraphitiAppConfig)
+ 
+diff --git a/mcp_server/src/graphiti_mcp_server.py b/mcp_server/src/graphiti_mcp_server.py
+index 4d89756..fe4768f 100644
+--- a/mcp_server/src/graphiti_mcp_server.py
++++ b/mcp_server/src/graphiti_mcp_server.py
+@@ -20,6 +20,7 @@ from graphiti_core.nodes import EntityNode, EpisodeType, SagaNode
+ from graphiti_core.search.search_filters import SearchFilters
+ from graphiti_core.utils.maintenance.graph_data_operations import clear_data
+ from mcp.server.fastmcp import FastMCP
++from mcp.server.transport_security import TransportSecuritySettings
+ from pydantic import BaseModel
+ from starlette.responses import JSONResponse
+ 
+@@ -173,9 +174,21 @@ server requires a configured database and valid API keys for language-model oper
+ """
+ 
+ # MCP server instance
++# L9 patch (B3): FastMCP enables DNS-rebinding protection for its default
++# 127.0.0.1 host at construction, which rejects every cross-container Host header
++# with 421. Allow loopback plus the hosts named in MCP_ALLOWED_HOSTS
++# (comma-separated host:port patterns, e.g. l9-graphiti-mcp:*).
++_allowed_hosts = ['127.0.0.1:*', 'localhost:*', '[::1]:*'] + [
++    h.strip() for h in os.environ.get('MCP_ALLOWED_HOSTS', '').split(',') if h.strip()
++]
+ mcp = FastMCP(
+     'Graphiti Agent Memory',
+     instructions=GRAPHITI_MCP_INSTRUCTIONS,
++    transport_security=TransportSecuritySettings(
++        enable_dns_rebinding_protection=True,
++        allowed_hosts=_allowed_hosts,
++        allowed_origins=['http://127.0.0.1:*', 'http://localhost:*', 'http://[::1]:*'],
++    ),
+ )
+ 
+ # Global services
+@@ -221,7 +234,9 @@ class GraphitiService:
+             # Create cross-encoder (reranker) client. Without this, Graphiti defaults to
+             # OpenAIRerankerClient, which needs an OpenAI API key even on non-OpenAI setups.
+             # Reranker setup errors must remain fatal rather than silently restoring that default.
+-            cross_encoder_client = CrossEncoderFactory.create(self.config.llm, self.config.embedder)
++            cross_encoder_client = CrossEncoderFactory.create(
++                self.config.llm, self.config.embedder, self.config.reranker
++            )
+ 
+             # Get database configuration
+             db_config = DatabaseDriverFactory.create_config(self.config.database)
+diff --git a/mcp_server/src/services/factories.py b/mcp_server/src/services/factories.py
+index 01f1ad1..551af2f 100644
+--- a/mcp_server/src/services/factories.py
++++ b/mcp_server/src/services/factories.py
+@@ -6,7 +6,7 @@ from graphiti_core.llm_client import LLMClient, OpenAIClient
+ from graphiti_core.llm_client.config import LLMConfig as GraphitiLLMConfig
+ from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+ 
+-from config.schema import DatabaseConfig, EmbedderConfig, LLMConfig
++from config.schema import DatabaseConfig, EmbedderConfig, LLMConfig, RerankerConfig
+ 
+ # Try to import FalkorDriver if available
+ try:
+@@ -144,8 +144,8 @@ class LLMClientFactory:
+ 
+                 from graphiti_core.llm_client.config import LLMConfig as CoreLLMConfig
+ 
+-                # Use the same model for both main and small model slots
+-                small_model = config.model
++                # L9 patch (B1): honor an explicit small model.
++                small_model = config.small_model or config.model
+ 
+                 llm_config = CoreLLMConfig(
+                     api_key=api_key,
+@@ -158,8 +158,14 @@ class LLMClientFactory:
+                     base_url=config.providers.openai.api_url,
+                 )
+ 
+-                # Detect if we're using a non-OpenAI provider (Ollama, LM Studio, etc)
+-                use_generic_client = is_non_openai_provider(config.providers.openai.api_url)
++                # L9 patch (B1): an explicit protocol overrides URL detection.
++                if config.protocol == 'responses':
++                    return OpenAIClient(config=llm_config, reasoning=config.reasoning_effort)
++                if config.protocol == 'chat_completions':
++                    use_generic_client = True
++                else:
++                    # Detect if we're using a non-OpenAI provider (Ollama, LM Studio, etc)
++                    use_generic_client = is_non_openai_provider(config.providers.openai.api_url)
+ 
+                 if use_generic_client:
+                     # Use OpenAIGenericClient for Ollama and other OpenAI-compatible providers
+@@ -419,12 +425,33 @@ class CrossEncoderFactory:
+     """
+ 
+     @staticmethod
+-    def create(llm_config: LLMConfig, embedder_config: EmbedderConfig) -> CrossEncoderClient:
++    def create(
++        llm_config: LLMConfig,
++        embedder_config: EmbedderConfig,
++        reranker_config: RerankerConfig | None = None,
++    ) -> CrossEncoderClient:
+         """Create a cross-encoder client based on the configured providers."""
+         import logging
+ 
+         logger = logging.getLogger(__name__)
+ 
++        # L9 patch (B2): an explicit reranker block wins, with its own model.
++        if reranker_config is not None:
++            from graphiti_core.cross_encoder.openai_reranker_client import (
++                OpenAIRerankerClient,
++            )
++
++            if not reranker_config.api_key:
++                raise ValueError('reranker.api_key is not configured')
++            logger.info(f'Using OpenAIRerankerClient with model {reranker_config.model}')
++            return OpenAIRerankerClient(
++                config=GraphitiLLMConfig(
++                    api_key=reranker_config.api_key,
++                    model=reranker_config.model,
++                    base_url=reranker_config.api_url,
++                )
++            )
++
+         # Try the LLM provider first, then the embedder, before falling back to a local model.
+         for source, config in (('LLM', llm_config), ('embedder', embedder_config)):
+             reranker = CrossEncoderFactory._reranker_for_provider(source, config, logger)

@@ -1,0 +1,61 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: tools/graphiti-mcp-server/config.yaml
+#   layer: ci
+#   owner: memory-control-plane
+#   status: active
+#   version: 3.4.1
+#   updated: 2026-12-03
+#
+# Graphiti MCP server configuration for C1 (l9-graphiti-mcp on l9-runtime).
+# Values are the qualified model stack of the graph-qualification receipt
+# (docs/graph-intelligence/QUALIFICATION.md). No secret is written here: every
+# ${VAR} is expanded by the server's settings loader from the container
+# environment. Keys marked "L9 patch" exist only with l9-graphiti-mcp-v0.30.2.patch.
+server:
+  transport: "http"
+  host: "0.0.0.0"
+  port: 8000
+
+llm:
+  provider: "openai"
+  model: "deepseek-v4-pro"
+  small_model: "deepseek-flash"   # L9 patch (B1)
+  protocol: "responses"              # L9 patch (B1)
+  max_tokens: 4096
+  providers:
+    openai:
+      api_key: ${DEEPSEEK_API_KEY}
+      api_url: "https://api.deepseek.com"
+
+embedder:
+  provider: "openai"
+  model: "text-embedding-3-large"
+  dimensions: 3072
+  providers:
+    openai:
+      api_key: ${OPENAI_API_KEY}
+      api_url: "https://api.openai.com/v1"
+
+reranker:                            # L9 patch (B2)
+  provider: "openai"
+  model: "gpt-5.6-luna"
+  api_key: ${OPENAI_API_KEY}
+  api_url: "https://api.openai.com/v1"
+
+database:
+  provider: "neo4j"
+  providers:
+    neo4j:
+      uri: ${NEO4J_URI}
+      username: ${NEO4J_USER}
+      password: ${NEO4J_PASSWORD}
+      database: ${NEO4J_DATABASE}
+      use_parallel_runtime: false
+
+graphiti:
+  group_id: "l9-unscoped-default"
+  episode_id_prefix: ""
+  user_id: "l9-memory"
+  entity_types: []

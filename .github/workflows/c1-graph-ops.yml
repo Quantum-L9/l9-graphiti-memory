@@ -31,6 +31,16 @@ on:
         options:
           - inventory
           - fix-backup-dir
+          - provision-graphiti-mcp
+          - verify-graphiti-mcp
+          - g34d-live
+          - stop-graphiti-mcp
+          - start-graphiti-mcp
+          - restart-graphiti-mcp
+      graphiti_mcp_image:
+        description: For provision-graphiti-mcp only. ghcr.io/quantum-l9/l9-graphiti-mcp@sha256:<digest> from graphiti-mcp-image.yml.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -43,15 +53,32 @@ jobs:
   operate:
     runs-on: [self-hosted, l9-memory]
     environment: memory-maintenance
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
           persist-credentials: false
+      - name: Log in to GHCR to pull the Graphiti image
+        if: inputs.operation == 'provision-graphiti-mcp'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       - name: Run the operation
         env:
           OPERATION: ${{ inputs.operation }}
+          GRAPHITI_MCP_IMAGE: ${{ inputs.graphiti_mcp_image }}
+          # Provider keys reach only the provisioning operation, which writes
+          # them to a 0600 env file for the container and deletes it.
+          DEEPSEEK_API_KEY: ${{ inputs.operation == 'provision-graphiti-mcp' && secrets.DEEPSEEK_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.operation == 'provision-graphiti-mcp' && secrets.OPENAI_API_KEY || '' }}
         run: bash tools/ci/c1_graph_ops.sh "$OPERATION" 2>&1 | tee c1-graph-ops.log
+      - name: Log out of GHCR
+        if: always() && inputs.operation == 'provision-graphiti-mcp'
+        run: docker logout ghcr.io
       - name: Keep the operation log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
