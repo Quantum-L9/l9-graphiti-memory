@@ -1,0 +1,460 @@
+# M0 capability classification — SCU-2026-12-m-activation / TASK-001
+# Revision-bound classification of every Memory / Graphiti / Neo4j / GDS
+# capability across six axes. Citations are repo-relative. Image digest,
+# source revision and consumer bindings are UNKNOWN where no receipt states
+# them (see M0_BASELINE.md).
+schema: l9-graphiti-memory:campaign/m0-capability-classification@1
+repo: Quantum-L9/l9-graphiti-memory
+campaign: scu-2026-12-m-activation
+task: TASK-001
+base_sha: "7e6568b2c77dd0c170902a052e655804200621a3"
+produced_at: "2026-12-06"
+
+sources:
+  - product-topology.yaml
+  - docs/adr/README.md
+  - docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md
+  - docs/campaigns/MEM_STATE_01_Memory_2026-12-01/M_H3_NATIVE_FIRST_ASSESSMENT.md
+  - docs/campaigns/MEM_STATE_01_Memory_2026-12-01/PROFILE_DELTA_3.4.0_GRAPH_ON.md
+  - docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md
+  - docs/graph-intelligence/QUALIFICATION.md
+  - docs/graph-intelligence/USAGE.md
+  - docs/receipts/l9-memory-release-3.4.5.md
+
+axes:
+  supported: "the pinned stack provides the primitives — graphiti-core 0.30.2, Neo4j 5.26.31, GDS 2.13.13 for provider layers; the canonical MemoryService + accepted ADRs for the Memory layer (census: core-supported)"
+  implemented: "L9 adapter/code implements it or the equivalent governed path (census: implemented)"
+  configured: "the graph-on profile / projection manifest binds what it needs (census: configured; profile delta is prepared-not-applied at the deployed runtime)"
+  deployed: "present in the actually-deployed C1 runtime — the hosted service still runs 3.0.0 with graph off (receipt 3.4.5)"
+  independently_qualified: "proven by a dedicated qualification suite independent of the implementation claim (census: qualified; in-process vs live noted)"
+  actually_used: "observed in real production use (derived from receipts and the recorded live baseline)"
+
+live_baseline:
+  deployed_service_release: "3.0.0 (hosted service; receipt 3.4.5 line 55)"
+  usage: "healthy but barely used — 101 canonical records (program problem statement)"
+  admitted_not_deployed: "3.4.5 admitted for publication; production-composition proof not claimed (receipt 3.4.5 lines 51-57)"
+  image_digest: "UNKNOWN"
+  source_revision: "UNKNOWN"
+  consumer_bindings: "UNKNOWN"
+
+capabilities:
+  # ---- Memory control plane (product-topology.yaml capabilities.provides) ----
+  - id: memory-admission
+    layer: memory
+    supported: true
+    implemented: true
+    configured: true
+    deployed: true
+    independently_qualified: true
+    actually_used: true
+    notes: "admission policy memory-admission/v4; 101 records admitted. Usage is low-volume, not non-functional."
+    citations:
+      - "product-topology.yaml capabilities.provides memory-admission@1"
+      - "docs/receipts/l9-memory-release-3.4.5.md line 55 (hosted service runs 3.0.0)"
+
+  - id: memory-retrieval
+    layer: memory
+    supported: true
+    implemented: true
+    configured: true
+    deployed: true
+    independently_qualified: true
+    actually_used: true
+    notes: "search/hydrate with selectors; barely used (101 canonical records)."
+    citations:
+      - "product-topology.yaml capabilities.provides memory-retrieval@1"
+      - "docs/adr/README.md ADR-012, ADR-039"
+
+  - id: memory-lifecycle
+    layer: memory
+    supported: true
+    implemented: true
+    configured: true
+    deployed: true
+    independently_qualified: true
+    actually_used: partial
+    notes: "supersession/archival/verified erasure implemented and qualified; deterministic retirement does not run — D-MAINT not live (EXECUTABLE_SPEC X2, section 6)."
+    citations:
+      - "product-topology.yaml capabilities.provides memory-lifecycle@1"
+      - "docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md X2"
+
+  - id: memory-curation
+    layer: memory
+    supported: true
+    implemented: partial
+    configured: partial
+    deployed: false
+    independently_qualified: partial
+    actually_used: false
+    notes: "promotion/distill/synthesize declared; ProceduralSynthesisWorker reachable only via CLI, not MaintenanceService.run; nightly maintenance never completed (no maintenance namespace configured); M-H3 residual pending CTO."
+    citations:
+      - "product-topology.yaml capabilities.provides memory-curation@1"
+      - "docs/campaigns/MEM_STATE_01_Memory_2026-12-01/M_H3_NATIVE_FIRST_ASSESSMENT.md"
+      - "docs/campaigns/MEM_STATE_01_Memory_2026-12-01/EXECUTABLE_SPEC.md X2"
+
+  - id: memory-projection
+    layer: memory
+    supported: true
+    implemented: true
+    configured: partial
+    deployed: false
+    independently_qualified: true
+    actually_used: false
+    notes: "GraphitiProjection + OutboxWorker + manifest runtime implemented; facts-v9.yaml active in 3.4.x code; graph-enabled carrier (3.4.x) admitted but not deployed — hosted service runs 3.0.0 graph-off; production-composition proof not claimed."
+    citations:
+      - "product-topology.yaml capabilities.provides memory-projection@1"
+      - "docs/campaigns/MEM_STATE_01_Memory_2026-12-01/PROFILE_DELTA_3.4.0_GRAPH_ON.md (prepared, not applied)"
+      - "docs/receipts/l9-memory-release-3.4.5.md line 56"
+
+  - id: memory-receipts
+    layer: memory
+    supported: true
+    implemented: true
+    configured: true
+    deployed: true
+    independently_qualified: true
+    actually_used: true
+    notes: "evidence-bearing receipts emitted for every consequential operation."
+    citations:
+      - "product-topology.yaml capabilities.provides memory-receipts@1"
+
+  # ---- Graphiti projection core pipeline (NATIVE_FEATURE_CENSUS.md core-level) ----
+  - id: graphiti-entity-fact-extraction
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (entity and fact extraction)"
+      - "docs/graph-intelligence/QUALIFICATION.md test_graphiti_extraction_builds_scoped_entities_and_edges"
+
+  - id: graphiti-resolution-deduplication
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "core-supported, not asserted by qualification; quality not measured."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (resolution/deduplication)"
+
+  - id: graphiti-temporal-invalidation
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "derived bi-temporal edges; canonical correction/retirement stays L9's authority."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (temporal invalidation)"
+
+  - id: graphiti-evidence-linked-hybrid-retrieval
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: live
+    actually_used: false
+    notes: "in-process GI-080 plus G34-D live HTTP suite (7/7 on C1)."
+    citations:
+      - "docs/graph-intelligence/QUALIFICATION.md (G34-D live HTTP server qualification)"
+      - "docs/receipts/l9-memory-release-3.4.5.md line 45"
+
+  - id: graphiti-episode-identity-idempotency
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (episode identity and idempotency)"
+
+  # ---- Graphiti pinned MCP server tools (NATIVE_FEATURE_CENSUS.md inventory) ----
+  - id: graphiti-tool-add_memory
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: live
+    actually_used: false
+    notes: "the one writer — GraphitiProjection.add; outbox worker delivers; agents never call it directly."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (add_memory)"
+
+  - id: graphiti-tool-search_nodes
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    notes: "memory.graph.search strategy graphiti-graph-search; entity hits bound to canonical support (ADR-093)."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (search_nodes)"
+
+  - id: graphiti-tool-search_memory_facts
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: live
+    actually_used: false
+    notes: "memory.graph.semantic_search strategy graphiti-semantic-search."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (search_memory_facts)"
+
+  - id: graphiti-tool-get_episodes
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: live
+    actually_used: false
+    notes: "withdrawal/erasure lookup; confirmed ingestion is proven by G34-D, not a user-facing read."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (get_episodes)"
+
+  - id: graphiti-tool-delete_episode
+    layer: graphiti
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    notes: "reached only through memory.delete; verified erasure (GI-080 supersession/erasure test)."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (delete_episode)"
+
+  - id: graphiti-tool-delete_entity_edge
+    layer: graphiti
+    supported: true
+    implemented: false
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "unsafe — unscoped delete outside canonical lifecycle."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (delete_entity_edge)"
+
+  - id: graphiti-tool-get_entity_edge
+    layer: graphiti
+    supported: true
+    implemented: false
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "redundant — governed reads answer through memory.graph.* with evidence binding."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (get_entity_edge)"
+
+  - id: graphiti-tool-summarize_saga
+    layer: graphiti
+    supported: true
+    implemented: false
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "expensive on-demand LLM batch; M-H3 residual (derived, never canonical proposals)."
+    citations:
+      - "docs/campaigns/MEM_STATE_01_Memory_2026-12-01/M_H3_NATIVE_FIRST_ASSESSMENT.md"
+
+  - id: graphiti-tool-build_communities
+    layer: graphiti
+    supported: true
+    implemented: false
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "expensive; different object from L9 graph.community (bounded GDS)."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (build_communities)"
+
+  - id: graphiti-tool-add_triplet
+    layer: graphiti
+    supported: true
+    implemented: false
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "unsafe — unscoped write bypass."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (add_triplet)"
+
+  - id: graphiti-tool-get_episode_entities
+    layer: graphiti
+    supported: true
+    implemented: false
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "redundant — entity → episode → record binding already resolves evidence."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (get_episode_entities)"
+
+  - id: graphiti-tool-clear_graph
+    layer: graphiti
+    supported: true
+    implemented: false
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "unsafe/destructive; never exposed to agents."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (clear_graph)"
+
+  - id: graphiti-tool-get_status
+    layer: graphiti
+    supported: true
+    implemented: false
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "redundant — memory.graph.capabilities governs status."
+    citations:
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (get_status)"
+
+  # ---- Neo4j graph intelligence operations (USAGE.md) ----
+  - id: graph-search
+    layer: neo4j
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.search)"
+      - "docs/graph-intelligence/QUALIFICATION.md test_entity_node_search_binds_canonical_support_on_real_graphiti"
+
+  - id: graph-semantic-search
+    layer: neo4j
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: live
+    actually_used: false
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.semantic_search)"
+      - "docs/graph-intelligence/QUALIFICATION.md test_fact_search_maps_episodes_back_to_canonical_records"
+
+  - id: graph-traverse
+    layer: neo4j
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.traverse)"
+
+  - id: graph-neighborhood
+    layer: neo4j
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    citations:
+      - "docs/graph-intelligence/QUALIFICATION.md test_path_and_neighborhood_over_the_real_graph"
+
+  - id: graph-path
+    layer: neo4j
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.path)"
+      - "docs/graph-intelligence/QUALIFICATION.md test_path_and_neighborhood_over_the_real_graph"
+
+  - id: graph-centrality
+    layer: gds
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    notes: "pagerank / degree / betweenness."
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.centrality)"
+      - "docs/graph-intelligence/QUALIFICATION.md test_gds_analytics_over_the_real_graph"
+
+  - id: graph-community
+    layer: gds
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    notes: "louvain / leiden."
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.community)"
+      - "docs/graph-intelligence/QUALIFICATION.md test_gds_analytics_over_the_real_graph"
+
+  - id: graph-structural-embedding
+    layer: gds
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    notes: "fastrp (digests)."
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.structural_embedding)"
+      - "docs/graph-intelligence/QUALIFICATION.md test_gds_analytics_over_the_real_graph"
+
+  - id: graph-structural-similarity
+    layer: gds
+    supported: true
+    implemented: true
+    configured: true
+    deployed: false
+    independently_qualified: in-process
+    actually_used: false
+    notes: "fastrp-cosine."
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.structural_similarity)"
+
+  - id: graph-link-prediction
+    layer: gds
+    supported: true
+    implemented: true
+    configured: false
+    deployed: false
+    independently_qualified: false
+    actually_used: false
+    notes: "adamic-adar; stays inside its explicit flag and alpha ceiling — not enabled by default."
+    citations:
+      - "docs/graph-intelligence/USAGE.md (graph.link_prediction)"
+      - "docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md (flag-gated tenth)"
