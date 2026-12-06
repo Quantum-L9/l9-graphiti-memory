@@ -259,11 +259,11 @@ def test_recipe_path_direction_selects_hop_orientation() -> None:
         FakeGraphPort({GraphOperation.PATH: result}),
         namespace_policy=service.namespace_policy,
     )
-    base = dict(
-        operation=GraphOperation.PATH,
-        anchor=GraphAnchor(entity_uuid=a),
-        target=GraphAnchor(entity_uuid=b),
-    )
+    base = {
+        "operation": GraphOperation.PATH,
+        "anchor": GraphAnchor(entity_uuid=a),
+        "target": GraphAnchor(entity_uuid=b),
+    }
     out = graph.execute(principal("tenant-a"), _request(direction="out", **base))
     into = graph.execute(principal("tenant-a"), _request(direction="in", **base))
 
