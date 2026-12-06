@@ -83,8 +83,6 @@ def test_record_reuse_maps_terminal_write_statuses_without_overclaiming(
 
 def test_record_reuse_rejects_a_missing_record() -> None:
     principal = SimpleNamespace(agent_id="agent-001")
-    result = GeneratedDataService(_MissingRecordMemory()).record_reuse(
-        principal, _reuse_payload()
-    )
+    result = GeneratedDataService(_MissingRecordMemory()).record_reuse(principal, _reuse_payload())
     assert result.status.value == "rejected"
     assert result.reason == "record not found"

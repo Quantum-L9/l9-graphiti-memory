@@ -30,7 +30,6 @@ from l9_graphite_memory.graph import graph_group_id
 from l9_graphite_memory.graph.contracts import (
     GraphAnchor,
     GraphIntelligenceRequest,
-    GraphLimits,
     GraphOperation,
     GraphProviderEdge,
     GraphProviderNode,
@@ -80,10 +79,16 @@ def test_recipe_neighborhood_foreign_support_is_isolated() -> None:
             operation=request.operation,
             nodes=(
                 GraphProviderNode(
-                    entity_uuid=uuid4(), group_id=group, name="falcon", supporting_episode_ids=(own,)
+                    entity_uuid=uuid4(),
+                    group_id=group,
+                    name="falcon",
+                    supporting_episode_ids=(own,),
                 ),
                 GraphProviderNode(
-                    entity_uuid=uuid4(), group_id=group, name="ghost", supporting_episode_ids=(foreign,)
+                    entity_uuid=uuid4(),
+                    group_id=group,
+                    name="ghost",
+                    supporting_episode_ids=(foreign,),
                 ),
             ),
         )
@@ -319,15 +324,25 @@ def test_recipe_similarity_scores_need_canonical_nodes() -> None:
                     entity_uuid=anchor, group_id=group, name="anchor", supporting_episode_ids=(own,)
                 ),
                 GraphProviderNode(
-                    entity_uuid=candidate, group_id=group, name="candidate", supporting_episode_ids=(own,)
+                    entity_uuid=candidate,
+                    group_id=group,
+                    name="candidate",
+                    supporting_episode_ids=(own,),
                 ),
                 GraphProviderNode(
-                    entity_uuid=ghost, group_id=group, name="ghost", supporting_episode_ids=(uuid4(),)
+                    entity_uuid=ghost,
+                    group_id=group,
+                    name="ghost",
+                    supporting_episode_ids=(uuid4(),),
                 ),
             ),
             scores=(
-                GraphProviderScore(entity_uuid=anchor, group_id=group, target_uuid=candidate, score=0.9),
-                GraphProviderScore(entity_uuid=anchor, group_id=group, target_uuid=ghost, score=0.4),
+                GraphProviderScore(
+                    entity_uuid=anchor, group_id=group, target_uuid=candidate, score=0.9
+                ),
+                GraphProviderScore(
+                    entity_uuid=anchor, group_id=group, target_uuid=ghost, score=0.4
+                ),
             ),
         )
 
@@ -406,7 +421,9 @@ def test_recipe_community_out_of_scope_scores_are_dropped() -> None:
         return GraphProviderResult(
             operation=request.operation,
             nodes=(
-                GraphProviderNode(entity_uuid=node_a, group_id=group, supporting_episode_ids=(own,)),
+                GraphProviderNode(
+                    entity_uuid=node_a, group_id=group, supporting_episode_ids=(own,)
+                ),
             ),
             scores=(
                 GraphProviderScore(entity_uuid=node_a, group_id=group, community_id=1),
@@ -431,9 +448,7 @@ def test_recipe_community_out_of_scope_scores_are_dropped() -> None:
     assert len(scores) == 1
     assert scores[0]["community_id"] == 1
     assert scores[0]["authority_class"] == "advisory_projection"
-    assert receipt.failures == (
-        {"class": "out_of_scope_dropped", "stage": "evidence", "count": 1},
-    )
+    assert receipt.failures == ({"class": "out_of_scope_dropped", "stage": "evidence", "count": 1},)
 
 
 def test_recipe_community_provider_failure_is_not_empty() -> None:
