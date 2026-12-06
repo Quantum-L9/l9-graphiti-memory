@@ -1,0 +1,92 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: config/projections/facts-v10.candidate.yaml
+#   layer: configuration
+#   owner: memory-control-plane
+#   status: candidate
+#   version: 3.4.5
+#   updated: 2026-12-06
+#
+# CANDIDATE (not wired, not compiled): facts-v10 successor proposal to facts-v9.
+# The `.candidate.yaml` suffix keeps this file out of the `config/projections/*.yaml`
+# manifest glob (tools/assurance/validate_projection_manifests.py and the carrier
+# COPY), so it is a reviewed design artifact only; facts-v9 is untouched.
+#
+# Extraction-oriented render: the episode body carries only what Graphiti's LLM
+# extraction needs to derive entities and facts, nothing else. Scope identity is
+# carried by the provider group id (graph/scope.py, ADR-085), never by the
+# rendered body, so tenant_id and namespace are NOT render fields. This render
+# set therefore requires the RenderContract required-field set to be relaxed
+# from {record_id, tenant_id, namespace, content} to {record_id, content} (or
+# {record_id, content, memory_class, assertion}) before this candidate can
+# compile as a Projection manifest (see M4_PROJECTION_SUCCESSOR.md).
+# add_triplet stays deferred: delivery remains on the add_memory episode path.
+api_version: memory.quantum-l9.dev/v1
+kind: Projection
+metadata:
+  name: facts
+  version: 10
+  status: shadow
+spec:
+  providers:
+    - id: graphiti-primary
+      type: graphiti_mcp
+      target: primary
+      mode: shadow
+      required: false
+  source:
+    event_types:
+      - memory.record.project
+      - memory.record.supersede
+      - memory.record.erase
+    minimum_schema_version: 2.1.0
+  authority:
+    record_store: canonical
+    vector_is_authoritative: false
+  render:
+    template: facts.render.v4
+    fields:
+      - record_id
+      - memory_class
+      - content
+      - assertion
+    normalization: unicode-nfc
+    chunk_policy: atomic-record-v1
+  embedding:
+    ownership: provider
+    model: text-embedding-3-large@provider-pinned-revision
+    dimensions: 3072
+    distance: cosine
+    similarity_space: facts-v10-3072-cosine
+    cache_policy: content-addressed-v1
+  scope:
+    required:
+      - tenant_id
+      - namespace
+    fail_closed: true
+  replay:
+    ordering: tenant-subject-stream-sequence
+    strategy: partitioned
+    partition_key: tenant_id
+    side_effects: prohibited
+  determinism:
+    structural: exact
+    render: exact
+    embedding_mode: provider-managed
+    retrieval_mode: bounded-equivalence
+  deletion:
+    propagation:
+      - projection
+      - vector_index
+      - cache
+      - summary
+    attestation_required: true
+  slo:
+    incremental_lag_warning_seconds: 30
+    incremental_lag_critical_seconds: 120
+    query_p95_milliseconds: 250
+    query_p99_milliseconds: 750
+    rebuild_maximum_seconds: 21600
+    deletion_attestation_deadline_seconds: 86400
+    dead_letter_maximum_count: 0
