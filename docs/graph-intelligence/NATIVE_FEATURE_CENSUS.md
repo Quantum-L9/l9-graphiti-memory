@@ -5,8 +5,8 @@ path: docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md
 layer: documentation
 owner: memory-control-plane
 status: active
-version: 3.4.0
-updated: 2026-12-02
+version: 3.4.5
+updated: 2026-12-06
 /L9_META -->
 
 # Native Graphiti feature census (v3.4.0 G34-C)
@@ -114,3 +114,39 @@ effective DeepSeek deep/small roles and `text-embedding-3-large`
 3072-dimension embeddings, tool semantics, restart and provider-failure
 behaviour. Until that pass runs, the
 `qualified` column above says "in-process", never "live".
+
+## Module classification census (M3)
+
+SCU-2026-12-MEMORY M3 classifies every extraction, retrieval, projection,
+lineage, graph and integration module against the pinned native stack using
+five dispositions. The machine-readable census is
+`docs/campaigns/SCU_2026_12_MEMORY/M3_NATIVE_CENSUS.yaml`; the counts are:
+
+| Disposition | Count | Meaning |
+| --- | --- | --- |
+| `irreducible_governance` | 22 | Canonical authority the provider cannot own: admission, evidence binding, scope/identity derivation, policy gates, digests and receipts. |
+| `thin_adaptation` | 11 | Maps L9 contracts onto graphiti MCP tools, Neo4j/GDS, zep-cloud or the constellation SDK with no independent semantics. |
+| `resilience_compat` | 5 | Circuit breaker, rate limiter, cooperative deadline, and the two legacy import shims. |
+| `duplicate_provider_function` | 0 | None: hybrid search/reranking, entity resolution, extraction and GDS analytics are delegated to the provider, not reimplemented. |
+| `unused` | 1 | `episode_contract.py` — the legacy `reference_time` model; the mapping now lives in `schema/upcasters.py`. |
+
+The priority findings, stated once and grounded in code:
+
+- **reference_time** — canonical bi-temporality (`valid_from`/`valid_to` vs
+  `recorded_at`) never leaves as `reference_time` on the MCP path: the pinned
+  `add_memory` has no such field, `transport.py` forbids it, and the projection
+  payload embeds the coordinates in the episode body. Query-time `as_of` /
+  `recorded_before` map onto Graphiti's edge `valid_at`/`invalid_at`/
+  `created_at`/`expired_at` in the Neo4j templates.
+- **hybrid search and rerankers** — consumed, not reimplemented:
+  `search_nodes`/`search_memory_facts` answer through `GraphitiProjection`, and
+  `ranking.py` ranks canonical records with separated evidence signals, a
+  distinct object from the provider's node/fact reranking.
+- **entity resolution** — delegated to the provider; ADR-091 keeps canonical
+  identity independent of the provider's resolution outcome, and the Neo4j
+  adapter only resolves anchors and binds support through `MENTIONS`.
+- **extraction context** — `extraction/atomic.py` is the canonical,
+  evidence-bound source; Graphiti's LLM extraction only derives the projection,
+  and provider candidates are validated and confidence-capped (X-05).
+- **episode relationships** — provider-owned; L9 maps `memory:<record_id>`
+  episode names and rehydrates support through `graph/evidence.py`.
