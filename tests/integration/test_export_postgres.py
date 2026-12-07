@@ -13,6 +13,7 @@ The unit and security suites run the in-memory and SQLite stores; this case
 proves the same bundle contract on the shared production store (ADR-072),
 including the deletion redaction the PostgreSQL store persists.
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -95,8 +96,6 @@ def test_verified_deletion_wins_over_as_of_on_postgres(service: MemoryService) -
     current = service.export_bundle(ADMIN, ExportRequest(namespaces=("repo-a",)))
     assert current.record_count == 0
     assert current.exclusions.deleted == 1
-    past = service.export_bundle(
-        ADMIN, ExportRequest(namespaces=("repo-a",), as_of=before)
-    )
+    past = service.export_bundle(ADMIN, ExportRequest(namespaces=("repo-a",), as_of=before))
     assert past.record_count == 0
     assert past.exclusions.deleted == 1
