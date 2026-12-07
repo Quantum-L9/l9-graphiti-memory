@@ -15,6 +15,7 @@ and no marker string: the old tests accepted it because they checked only
 rejects that response on group identity, the max_facts bound and episode
 support, and still accepts a legitimate empty or well-scoped answer.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -56,7 +57,9 @@ def test_six_facts_from_the_wrong_scope_are_rejected() -> None:
 
 def test_a_single_fact_from_the_wrong_scope_is_rejected() -> None:
     with pytest.raises(AssertionError):
-        assert_scoped_facts([_fact(group_id="group-b")], group_id=GROUP, known_episodes=KNOWN, limit=5)
+        assert_scoped_facts(
+            [_fact(group_id="group-b")], group_id=GROUP, known_episodes=KNOWN, limit=5
+        )
 
 
 def test_more_than_max_facts_is_rejected_even_in_the_right_scope() -> None:
@@ -95,9 +98,7 @@ def test_an_empty_result_is_not_evidence_linked() -> None:
 
 def test_facts_citing_only_other_episodes_are_not_evidence_linked() -> None:
     with pytest.raises(AssertionError):
-        assert_evidence_linked(
-            [_fact(episodes=["episode-2"])], episode_uuid="episode-1"
-        )
+        assert_evidence_linked([_fact(episodes=["episode-2"])], episode_uuid="episode-1")
 
 
 def test_one_linked_fact_is_enough_even_when_others_are_unlinked() -> None:

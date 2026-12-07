@@ -82,6 +82,18 @@
 		{
 			"node_id": "tests/unit/test_nightly_maintenance_schedule.py::test_workflow_targets_the_shared_backend",
 			"reason": "Replaced by D-MAINT (2026-12-02): the workflow no longer configures the store backend itself; the C1 release container carries the store DSN. The workflow holds no database credential, covered by tests/unit/test_nightly_maintenance_schedule.py::test_workflow_holds_no_database_credential."
+		},
+		{
+			"node_id": "tests/unit/test_transport_reference_time.py::test_write_forwards_no_reference_time_to_add_memory",
+			"reason": "Test defect, replaced (M8 REFTIME): it encoded the false contract that the pinned Graphiti MCP add_memory has no reference_time field; getzep/graphiti v0.30.2 mcp_server/src/graphiti_mcp_server.py L366-L373 declares reference_time: str | None. Replaced by tests/unit/test_transport_reference_time.py::test_write_without_reference_time_sends_the_five_required_arguments (same exact five-argument assertion when no event time is given) and tests/unit/test_transport_reference_time.py::test_write_forwards_tz_aware_reference_time_as_isoformat."
+		},
+		{
+			"node_id": "tests/unit/test_transport_reference_time.py::test_write_time_default_is_distinct_never_a_synthesized_timestamp",
+			"reason": "Duplicate merged (M8 REFTIME): its assertions (no reference_time and exactly the five required arguments when none is given, so no wall-clock default is synthesized) are kept verbatim in tests/unit/test_transport_reference_time.py::test_write_without_reference_time_sends_the_five_required_arguments."
+		},
+		{
+			"node_id": "tests/unit/test_transport_reference_time.py::test_write_refuses_a_caller_supplied_reference_time",
+			"reason": "Test defect, replaced (M8 REFTIME): it encoded the false contract that any reference_time is refused; v0.30.2 add_memory accepts one (graphiti_mcp_server.py L366-L373, L481). The same ISO-string input is still refused before any tool call by tests/unit/test_transport_reference_time.py::test_write_refuses_string_reference_time_before_any_tool_call; naive datetimes by tests/unit/test_transport_reference_time.py::test_write_refuses_naive_reference_time_before_any_tool_call."
 		}
 	]
 }

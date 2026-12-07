@@ -6,7 +6,7 @@ layer: documentation
 owner: memory-control-plane
 status: active
 version: 2.5.0
-updated: 2026-07-22
+updated: 2026-12-06
 /L9_META -->
 
 # Graph Intelligence Usage
@@ -101,6 +101,24 @@ if receipt.status == "COMPLETE":
 | `FAILED` | refused by policy, capability unavailable, or provider error; no results |
 
 A `required: true` request turns any `PARTIAL` into `FAILED`.
+
+## Discovery recipes
+
+`docs/campaigns/SCU_2026_12_MEMORY/M5_GRAPH_DISCOVERY.md` documents tested
+recipes that reuse four operations — `graph.neighborhood`, `graph.path`,
+`graph.structural_similarity`, `graph.community` — over the recurring failure
+mechanisms and reusable interventions below. Each recipe is asserted in
+`tests/unit/test_graph_discovery_recipes.py`.
+
+| Operation | Recurring failure mechanism | Reusable intervention |
+|---|---|---|
+| neighborhood | `no_canonical_support`, `relationship_type_not_allowed` | canonical evidence binding; shared-policy allowlist |
+| path | `unsupported_relationship`, `anchor_not_in_scope`, `relationship_does_not_connect_hop` | per-hop edge support; anchor scope check; `direction` |
+| structural_similarity | `capability_unavailable`, `unsupported_node`, `algorithm_not_admitted` | explicit capability detection; canonical node binding; closed algorithm set |
+| community | `out_of_scope_dropped`, `provider_error:<Type>` | scope-bound stream; normalized failure, never empty COMPLETE |
+
+Results stay `advisory_projection` and bound to canonical records; the recipes
+are experience only and never campaign state.
 
 ## Enabling the backend
 

@@ -10,11 +10,12 @@ path: rules/03-graphiti-memory.mdc
 layer: configuration
 owner: memory-control-plane
 status: active
-version: 2.2.0
-updated: 2026-07-22
+version: 2.3.0
+updated: 2026-12-06
 /L9_META -->
 
-- Search or hydrate relevant memory before high-impact work.
+- Before starting work, search every eligible namespace the principal holds a READ grant for, for applicable discoveries, using `l9-memory search`, `l9-memory hydrate`, `l9-memory search-context`, or `l9-memory hydrate-context`.
+- After a discovery is used, record the reuse through the existing `l9-memory record-reuse` or MCP `memory.record_reuse` operation; reuse telemetry never mutates the source record.
 - Route every write through `l9-memory`, MCP `memory.ingest`, or `MemoryService`.
 - Never write directly to SQLite, Graphiti, Zep, or a provider SDK.
 - Treat search status `partial` or `failed` as operational evidence, not an empty memory result.

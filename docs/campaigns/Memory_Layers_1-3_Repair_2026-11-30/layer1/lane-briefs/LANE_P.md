@@ -69,39 +69,89 @@ import psycopg2, tempfile, pathlib
 from unittest import mock
 from l9_graphite_memory.adapters import NullProjection, SQLiteRecordStore
 from l9_graphite_memory.adapters.postgres_store import PostgresRecordStore
-from l9_graphite_memory.contracts import EvidenceKind, EvidenceRef, MemoryPrincipal, MemoryWriteRequest, Provenance
+from l9_graphite_memory.contracts import (
+    EvidenceKind,
+    EvidenceRef,
+    MemoryPrincipal,
+    MemoryWriteRequest,
+    Provenance,
+)
 from l9_graphite_memory.services import MemoryService
-KV="host=127.0.0.1 port=55432 user=postgres dbname=audit"
-def run(l,f):
-    try: print(l,"->",f())
-    except Exception as e: print(l,"-> RAISES",type(e).__name__,str(e).splitlines()[0][:170])
-req=lambda: MemoryWriteRequest(namespace="repo-a",content="fact one",provenance=Provenance(source="t"),evidence=(EvidenceRef(kind=EvidenceKind.EXPLICIT,description="t"),))
+
+KV = "host=127.0.0.1 port=55432 user=postgres dbname=audit"
+
+
+def run(l, f):
+    try:
+        print(l, "->", f())
+    except Exception as e:
+        print(l, "-> RAISES", type(e).__name__, str(e).splitlines()[0][:170])
+
+
+req = lambda: MemoryWriteRequest(
+    namespace="repo-a",
+    content="fact one",
+    provenance=Provenance(source="t"),
+    evidence=(EvidenceRef(kind=EvidenceKind.EXPLICIT, description="t"),),
+)
 # L1-03 actor length
-for t,p in ((149,150),(150,150),(200,200)):
-    s=MemoryService(SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp())/"m.db"),NullProjection()); s.initialize()
-    pr=MemoryPrincipal(principal_id="p"*p,tenant_id="t"*t,read_namespaces=("repo-a",),write_namespaces=("repo-a",))
-    run(f"L1-03 actor len={t+p+1}", lambda: s.write(pr,req()).status.value)
+for t, p in ((149, 150), (150, 150), (200, 200)):
+    s = MemoryService(
+        SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp()) / "m.db"), NullProjection()
+    )
+    s.initialize()
+    pr = MemoryPrincipal(
+        principal_id="p" * p,
+        tenant_id="t" * t,
+        read_namespaces=("repo-a",),
+        write_namespaces=("repo-a",),
+    )
+    run(f"L1-03 actor len={t + p + 1}", lambda: s.write(pr, req()).status.value)
 # L1-05 legacy outbox without lease columns
-c=psycopg2.connect(KV); c.autocommit=True; cur=c.cursor()
-cur.execute("DROP SCHEMA IF EXISTS legacy CASCADE; CREATE SCHEMA legacy; CREATE TABLE legacy.outbox_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, namespace TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at TIMESTAMPTZ NOT NULL, last_error TEXT, created_at TIMESTAMPTZ NOT NULL, delivered_at TIMESTAMPTZ, event_json TEXT NOT NULL)")
-run("L1-05 init over pre-lease outbox", lambda: (PostgresRecordStore(KV+" options=-csearch_path=legacy").initialize(), "ok")[1])
+c = psycopg2.connect(KV)
+c.autocommit = True
+cur = c.cursor()
+cur.execute(
+    "DROP SCHEMA IF EXISTS legacy CASCADE; CREATE SCHEMA legacy; CREATE TABLE legacy.outbox_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, namespace TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at TIMESTAMPTZ NOT NULL, last_error TEXT, created_at TIMESTAMPTZ NOT NULL, delivered_at TIMESTAMPTZ, event_json TEXT NOT NULL)"
+)
+run(
+    "L1-05 init over pre-lease outbox",
+    lambda: (PostgresRecordStore(KV + " options=-csearch_path=legacy").initialize(), "ok")[1],
+)
 cur.execute("DROP SCHEMA IF EXISTS fresh CASCADE; CREATE SCHEMA fresh")
-run("L1-05 control fresh schema", lambda: (PostgresRecordStore(KV+" options=-csearch_path=fresh").initialize(), "ok")[1])
+run(
+    "L1-05 control fresh schema",
+    lambda: (PostgresRecordStore(KV + " options=-csearch_path=fresh").initialize(), "ok")[1],
+)
 # L1-07 fixture expression with URI DSN
 for base in ("postgresql://postgres@127.0.0.1:55432/audit", KV):
+
     def l7():
-        st=PostgresRecordStore(f"{base} options=-csearch_path=fresh"); st.initialize(); return "connected"
+        st = PostgresRecordStore(f"{base} options=-csearch_path=fresh")
+        st.initialize()
+        return "connected"
+
     run(f"L1-07 base={base.split(':')[0]}", l7)
 # L1-06 init count through build_runtime
 from l9_graphite_memory import runtime
 from l9_graphite_memory.config import MemorySettings
-d=pathlib.Path(tempfile.mkdtemp())
-calls=[]
-orig=SQLiteRecordStore.initialize
-def spy(self,*a,**k): calls.append(1); return orig(self,*a,**k)
-with mock.patch.object(SQLiteRecordStore,"initialize",spy):
+
+d = pathlib.Path(tempfile.mkdtemp())
+calls = []
+orig = SQLiteRecordStore.initialize
+
+
+def spy(self, *a, **k):
+    calls.append(1)
+    return orig(self, *a, **k)
+
+
+with mock.patch.object(SQLiteRecordStore, "initialize", spy):
     try:
-        rt=runtime.build_runtime(MemorySettings(store_backend="sqlite",data_dir=d,database_path=d/"m.db"))
-        print("L1-06 store.initialize calls via build_runtime ->",len(calls))
-    except Exception as e: print("L1-06 build_runtime RAISES",type(e).__name__,str(e)[:200], "calls",len(calls))
+        rt = runtime.build_runtime(
+            MemorySettings(store_backend="sqlite", data_dir=d, database_path=d / "m.db")
+        )
+        print("L1-06 store.initialize calls via build_runtime ->", len(calls))
+    except Exception as e:
+        print("L1-06 build_runtime RAISES", type(e).__name__, str(e)[:200], "calls", len(calls))
 ```

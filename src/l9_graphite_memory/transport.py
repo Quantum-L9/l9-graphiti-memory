@@ -20,6 +20,7 @@ import ssl
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime
 from typing import Any, Protocol
 
 from l9_graphite_memory.circuit_breaker import CircuitBreaker
@@ -34,6 +35,7 @@ _SEMANTIC_RPC_CODES = frozenset({-32700, -32600, -32601, -32602})
 _ADD_MEMORY_ARGUMENTS = frozenset(
     {"name", "episode_body", "source", "source_description", "group_id"}
 )
+_ADD_MEMORY_OPTIONAL_ARGUMENTS = frozenset({"reference_time"})
 # Socket-level faults that urllib does not wrap in URLError: a read timeout
 # (socket.timeout is TimeoutError since 3.10), a peer that closed without a
 # status line, and resets/refusals raised while reading the body. Each one is
@@ -453,6 +455,18 @@ class HttpMcpTransport:
             # Official add_memory does not declare metadata (U-002). Translate
             # it out of the tool arguments instead of forwarding an unknown key.
             source_description = f"{source_description} [metadata translated]"
+        reference_time = kwargs.pop("reference_time", None)
+        if reference_time is not None and (
+            not isinstance(reference_time, datetime)
+            or reference_time.tzinfo is None
+            or reference_time.tzinfo.utcoffset(reference_time) is None
+        ):
+            # v0.30.2 add_memory reads a timezone-naive reference_time as UTC,
+            # but the canonical event time is asserted with an offset; refusing
+            # a naive value here keeps the wire unambiguous (ADR-029).
+            raise ProjectionError(
+                f"Graphiti {tool} reference_time must be a timezone-aware datetime"
+            )
         arguments = {
             "name": str(kwargs.pop("name", f"{kind}:{body[:80]}")),
             "episode_body": body,
@@ -460,6 +474,8 @@ class HttpMcpTransport:
             "source_description": source_description,
             "group_id": group_id,
         }
+        if reference_time is not None:
+            arguments["reference_time"] = reference_time.isoformat()
         if "uuid" in kwargs:
             # Graphiti reads a caller-supplied uuid as "update the existing
             # episode"; for a new one the queued write fails silently. Episodes
@@ -471,7 +487,10 @@ class HttpMcpTransport:
         if kwargs:
             rejected = ", ".join(sorted(kwargs))
             raise ProjectionError(f"Graphiti {tool} rejected unsupported arguments: {rejected}")
-        if set(arguments) != _ADD_MEMORY_ARGUMENTS:
+        if set(arguments) not in (
+            _ADD_MEMORY_ARGUMENTS,
+            _ADD_MEMORY_ARGUMENTS | _ADD_MEMORY_OPTIONAL_ARGUMENTS,
+        ):
             raise ProjectionError(f"Graphiti {tool} argument schema drifted: {sorted(arguments)}")
         result = self.call_tool(tool, arguments)
         if isinstance(result, dict) and result.get("error"):
