@@ -15,6 +15,7 @@ deletion wins over as-of, consent-bound exclusion, recorded-after exclusion),
 the digest binding (an edited bundle fails verification), the signed variant,
 and the ceiling that refuses rather than truncates.
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -140,9 +141,7 @@ def test_deletion_wins_over_as_of() -> None:
     assert current.exclusions.deleted == 1
     # The record was live before deletion, but verified deletion redacted its
     # canonical content; no as-of export reconstructs a tombstone.
-    past = service.export_bundle(
-        READER, ExportRequest(namespaces=("repo-a",), as_of=before)
-    )
+    past = service.export_bundle(READER, ExportRequest(namespaces=("repo-a",), as_of=before))
     assert past.record_count == 0
     assert past.exclusions.deleted == 1
 
@@ -151,9 +150,7 @@ def test_records_recorded_after_as_of_are_excluded() -> None:
     service = _service()
     _write(service, "too new")
     past = datetime.now(timezone.utc) - timedelta(days=1)
-    bundle = service.export_bundle(
-        READER, ExportRequest(namespaces=("repo-a",), as_of=past)
-    )
+    bundle = service.export_bundle(READER, ExportRequest(namespaces=("repo-a",), as_of=past))
     assert bundle.record_count == 0
     assert bundle.exclusions.recorded_after == 1
 
@@ -178,9 +175,7 @@ def test_selection_filters_by_class_and_tag() -> None:
     _write(service, "tagged", tags=("keep",))
     _write(service, "untagged")
     _write(service, "other class", memory_class=MemoryClass.PROCEDURAL)
-    by_tag = service.export_bundle(
-        READER, ExportRequest(namespaces=("repo-a",), tags=("keep",))
-    )
+    by_tag = service.export_bundle(READER, ExportRequest(namespaces=("repo-a",), tags=("keep",)))
     assert [record.content for record in by_tag.records] == ["tagged"]
     by_class = service.export_bundle(
         READER,
@@ -194,9 +189,7 @@ def test_ceiling_refuses_instead_of_truncating() -> None:
     _write(service, "one")
     _write(service, "two")
     with pytest.raises(ExportLimitExceeded):
-        service.export_bundle(
-            READER, ExportRequest(namespaces=("repo-a",), max_records=1)
-        )
+        service.export_bundle(READER, ExportRequest(namespaces=("repo-a",), max_records=1))
 
 
 def test_namespace_grant_is_required() -> None:

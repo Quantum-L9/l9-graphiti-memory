@@ -15,6 +15,7 @@ was not recorded at the requested ``as_of``. The store matrix runs the
 in-memory, SQLite and (when ``L9_MEMORY_TEST_POSTGRES_DSN`` is set) PostgreSQL
 stores against the same seeded world as the ``memory.list`` isolation suite.
 """
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -109,9 +110,7 @@ def test_export_excludes_quarantined_and_counts_it(world: World) -> None:
     ids = {record.record_id for record in bundle.records}
     assert _id(9) not in ids
     assert bundle.exclusions.quarantined == 1
-    assert all(
-        record.state_at_as_of is not MemoryState.QUARANTINED for record in bundle.records
-    )
+    assert all(record.state_at_as_of is not MemoryState.QUARANTINED for record in bundle.records)
 
 
 def test_export_includes_superseded_live_history(world: World) -> None:
@@ -119,9 +118,7 @@ def test_export_includes_superseded_live_history(world: World) -> None:
     # a list, which shows it only when asked.
     bundle = world.service.export_bundle(READER, ExportRequest(namespaces=("repo-a",)))
     superseded = [
-        record
-        for record in bundle.records
-        if record.state_at_as_of is MemoryState.SUPERSEDED
+        record for record in bundle.records if record.state_at_as_of is MemoryState.SUPERSEDED
     ]
     assert [record.record_id for record in superseded] == [_id(8)]
 

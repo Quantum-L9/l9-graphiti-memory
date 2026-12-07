@@ -71,45 +71,93 @@ import tempfile, pathlib, traceback
 from l9_graphite_memory.adapters import NullProjection, InMemoryRecordStore, SQLiteRecordStore
 from l9_graphite_memory.admission.engine import AdmissionEngine
 from l9_graphite_memory.admission.policy import AdmissionPolicy
-from l9_graphite_memory.contracts import EvidenceKind, EvidenceRef, MemoryPrincipal, MemoryWriteRequest, Provenance
+from l9_graphite_memory.contracts import (
+    EvidenceKind,
+    EvidenceRef,
+    MemoryPrincipal,
+    MemoryWriteRequest,
+    Provenance,
+)
 from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.services.memory_service import DRY_RUN_WARNING
 
-def svc(kind):
-    st = InMemoryRecordStore() if kind=="mem" else SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp())/"m.sqlite3")
-    s = MemoryService(st, NullProjection()); s.initialize(); return s, st
-P = lambda ns: MemoryPrincipal(principal_id="a", tenant_id="t", read_namespaces=(ns,), write_namespaces=(ns,))
-def req(ns, content="hello world fact", **kw):
-    return MemoryWriteRequest(namespace=ns, content=content, provenance=Provenance(source="test"),
-        evidence=(EvidenceRef(kind=EvidenceKind.EXPLICIT, description="t"),), **kw)
-def run(label, f):
-    try: print(label, "->", f())
-    except Exception as e: print(label, "-> RAISES", type(e).__name__, str(e).splitlines()[0][:150])
 
-for kind in ("mem","sqlite"):
+def svc(kind):
+    st = (
+        InMemoryRecordStore()
+        if kind == "mem"
+        else SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp()) / "m.sqlite3")
+    )
+    s = MemoryService(st, NullProjection())
+    s.initialize()
+    return s, st
+
+
+P = lambda ns: MemoryPrincipal(
+    principal_id="a", tenant_id="t", read_namespaces=(ns,), write_namespaces=(ns,)
+)
+
+
+def req(ns, content="hello world fact", **kw):
+    return MemoryWriteRequest(
+        namespace=ns,
+        content=content,
+        provenance=Provenance(source="test"),
+        evidence=(EvidenceRef(kind=EvidenceKind.EXPLICIT, description="t"),),
+        **kw,
+    )
+
+
+def run(label, f):
+    try:
+        print(label, "->", f())
+    except Exception as e:
+        print(label, "-> RAISES", type(e).__name__, str(e).splitlines()[0][:150])
+
+
+for kind in ("mem", "sqlite"):
     print("=== store", kind)
-    for n in (253,254,300):
-        ns = "n"*n; s,_ = svc(kind)
+    for n in (253, 254, 300):
+        ns = "n" * n
+        s, _ = svc(kind)
         run(f"L1-001 ns={n}", lambda: s.write(P(ns), req(ns)).status.value)
     s, st = svc(kind)
+
     def l2():
         r1 = s.write(P("repo-a"), req("repo-a", idempotency_key=""))
         r2 = s.write(P("repo-a"), req("repo-a", idempotency_key=""))
-        return (r1.status.value, r2.status.value, r1.idempotency_key_supplied, r1.idempotency_key != r2.idempotency_key)  # gitleaks:allow (field name, not a credential)
+        return (
+            r1.status.value,
+            r2.status.value,
+            r1.idempotency_key_supplied,
+            r1.idempotency_key != r2.idempotency_key,
+        )  # gitleaks:allow (field name, not a credential)
+
     run("L1-002 empty key x2 (status1,status2,supplied,keys_differ)", l2)
     s, st = svc(kind)
     s.admission = AdmissionEngine(AdmissionPolicy(policy_version="audit/custom"))
-    run("L1-003 decision policy_version", lambda: s.write(P("repo-a"), req("repo-a")).admission.policy_version)
+    run(
+        "L1-003 decision policy_version",
+        lambda: s.write(P("repo-a"), req("repo-a")).admission.policy_version,
+    )
     s, st = svc(kind)
+
     def l4():
         s.write(P("repo-a"), req("repo-a", idempotency_key="k1"))
         r = s.write(P("repo-a"), req("repo-a", idempotency_key="k1", dry_run=True))
         return (r.status.value, DRY_RUN_WARNING in r.warnings)
+
     run("L1-004 dup dry-run (status, has_warning)", l4)
     for c in ("   ", "\n\n", "​​"):
-        s,_ = svc(kind)
-        run(f"L1-005 content={c!r}", lambda: s.write(P("repo-a"), req("repo-a", content=c)).status.value)
-        run(f"L1-005 dry content={c!r}", lambda: s.write(P("repo-a"), req("repo-a", content=c, dry_run=True)).status.value)
+        s, _ = svc(kind)
+        run(
+            f"L1-005 content={c!r}",
+            lambda: s.write(P("repo-a"), req("repo-a", content=c)).status.value,
+        )
+        run(
+            f"L1-005 dry content={c!r}",
+            lambda: s.write(P("repo-a"), req("repo-a", content=c, dry_run=True)).status.value,
+        )
 ```
 ### repro_a3.py
 ```python
@@ -118,50 +166,119 @@ from datetime import datetime, timezone
 from l9_graphite_memory.adapters import NullProjection, SQLiteRecordStore
 from l9_graphite_memory.adapters.postgres_store import PostgresRecordStore
 from l9_graphite_memory.authz.policy import NamespacePolicy
-from l9_graphite_memory.contracts import EvidenceKind, EvidenceRef, MemoryPrincipal, MemoryWriteRequest, Provenance
+from l9_graphite_memory.contracts import (
+    EvidenceKind,
+    EvidenceRef,
+    MemoryPrincipal,
+    MemoryWriteRequest,
+    Provenance,
+)
 from l9_graphite_memory.contracts.enums import AuthorizationAction
 from l9_graphite_memory.services import MemoryService
-KV="host=127.0.0.1 port=55432 user=postgres dbname=audit"
-adm=psycopg2.connect(KV); adm.autocommit=True; A=adm.cursor()
-def run(l,f):
-    try: print(l,"->",f())
-    except Exception as e: print(l,"-> RAISES",type(e).__name__,str(e).splitlines()[0][:160])
+
+KV = "host=127.0.0.1 port=55432 user=postgres dbname=audit"
+adm = psycopg2.connect(KV)
+adm.autocommit = True
+A = adm.cursor()
+
+
+def run(l, f):
+    try:
+        print(l, "->", f())
+    except Exception as e:
+        print(l, "-> RAISES", type(e).__name__, str(e).splitlines()[0][:160])
+
+
 def schema():
-    s="a3_"+uuid.uuid4().hex[:8]; A.execute(f"CREATE SCHEMA {s}"); return s
-ev=(EvidenceRef(kind=EvidenceKind.EXPLICIT,description="t"),)
-W=lambda **k: MemoryWriteRequest(namespace="repo-a",provenance=Provenance(source="t"),evidence=ev,**k)
+    s = "a3_" + uuid.uuid4().hex[:8]
+    A.execute(f"CREATE SCHEMA {s}")
+    return s
+
+
+ev = (EvidenceRef(kind=EvidenceKind.EXPLICIT, description="t"),)
+W = lambda **k: MemoryWriteRequest(
+    namespace="repo-a", provenance=Provenance(source="t"), evidence=ev, **k
+)
 # F03 downgrade: newer version recorded
-s=schema(); st=PostgresRecordStore(KV+f" options=-csearch_path={s}"); st.initialize()
+s = schema()
+st = PostgresRecordStore(KV + f" options=-csearch_path={s}")
+st.initialize()
 A.execute(f"INSERT INTO {s}.schema_migrations VALUES (10, now())")
-st2=PostgresRecordStore(KV+f" options=-csearch_path={s}")
+st2 = PostgresRecordStore(KV + f" options=-csearch_path={s}")
 run("F03 init when db at v10 > binary v9", lambda: (st2.initialize(), "initialized, no refusal")[1])
 # F04 thread connections after close
-s=schema(); st=PostgresRecordStore(KV+f" options=-csearch_path={s} application_name=f04probe"); st.initialize()
-def touch(): st.get_record(uuid.uuid4())
-ts=[threading.Thread(target=touch) for _ in range(5)]; [t.start() for t in ts]; [t.join() for t in ts]
+s = schema()
+st = PostgresRecordStore(KV + f" options=-csearch_path={s} application_name=f04probe")
+st.initialize()
+
+
+def touch():
+    st.get_record(uuid.uuid4())
+
+
+ts = [threading.Thread(target=touch) for _ in range(5)]
+[t.start() for t in ts]
+[t.join() for t in ts]
 # threads ended; threading.local connections may linger until GC
-st.close(); import gc; gc.collect()
-A.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name='f04probe'"); print("F04 live conns after close (worker threads exited) ->",A.fetchone()[0])
-st=PostgresRecordStore(KV+f" options=-csearch_path={s} application_name=f04b"); st.initialize()
-stop=threading.Event(); ready=threading.Barrier(6)
-def worker(): st.get_record(uuid.uuid4()); ready.wait(); stop.wait()
-ts=[threading.Thread(target=worker) for _ in range(5)]; [t.start() for t in ts]; ready.wait()
-st.close(); A.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name='f04b'"); print("F04 live conns after close (worker threads alive) ->",A.fetchone()[0])
-stop.set(); [t.join() for t in ts]
+st.close()
+import gc
+
+gc.collect()
+A.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name='f04probe'")
+print("F04 live conns after close (worker threads exited) ->", A.fetchone()[0])
+st = PostgresRecordStore(KV + f" options=-csearch_path={s} application_name=f04b")
+st.initialize()
+stop = threading.Event()
+ready = threading.Barrier(6)
+
+
+def worker():
+    st.get_record(uuid.uuid4())
+    ready.wait()
+    stop.wait()
+
+
+ts = [threading.Thread(target=worker) for _ in range(5)]
+[t.start() for t in ts]
+ready.wait()
+st.close()
+A.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name='f04b'")
+print("F04 live conns after close (worker threads alive) ->", A.fetchone()[0])
+stop.set()
+[t.join() for t in ts]
 # F06 write-only supersede of archived record
-svc=MemoryService(SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp())/"m.db"),NullProjection()); svc.initialize()
-w=MemoryPrincipal(principal_id="w",tenant_id="t",read_namespaces=("repo-a",),write_namespaces=("repo-a",))
-r1=svc.write(w,W(content="old truth"))
-run("F06 write-only principal supersedes ACTIVE", lambda: svc.write(w,W(content="new truth",supersedes=(r1.record_id,))).status.value)
-run("F06 lifecycle table: WRITE-only may ACTIVE->SUPERSEDED via transition?", lambda: svc.namespace_policy.evaluate(w, AuthorizationAction.MAINTAIN, "repo-a").allowed)
+svc = MemoryService(SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp()) / "m.db"), NullProjection())
+svc.initialize()
+w = MemoryPrincipal(
+    principal_id="w", tenant_id="t", read_namespaces=("repo-a",), write_namespaces=("repo-a",)
+)
+r1 = svc.write(w, W(content="old truth"))
+run(
+    "F06 write-only principal supersedes ACTIVE",
+    lambda: svc.write(w, W(content="new truth", supersedes=(r1.record_id,))).status.value,
+)
+run(
+    "F06 lifecycle table: WRITE-only may ACTIVE->SUPERSEDED via transition?",
+    lambda: svc.namespace_policy.evaluate(w, AuthorizationAction.MAINTAIN, "repo-a").allowed,
+)
 # F12 denied writes persist receipts
-s=schema(); st=PostgresRecordStore(KV+f" options=-csearch_path={s}"); svc=MemoryService(st,NullProjection()); svc.initialize()
-nobody=MemoryPrincipal(principal_id="x",tenant_id="t",read_namespaces=(),write_namespaces=())
-for _ in range(50): svc.write(nobody,W(content="spam"))
-A.execute(f"SELECT count(*) FROM {s}.operation_receipts"); print("F12 receipt rows after 50 denied writes ->",A.fetchone()[0])
+s = schema()
+st = PostgresRecordStore(KV + f" options=-csearch_path={s}")
+svc = MemoryService(st, NullProjection())
+svc.initialize()
+nobody = MemoryPrincipal(principal_id="x", tenant_id="t", read_namespaces=(), write_namespaces=())
+for _ in range(50):
+    svc.write(nobody, W(content="spam"))
+A.execute(f"SELECT count(*) FROM {s}.operation_receipts")
+print("F12 receipt rows after 50 denied writes ->", A.fetchone()[0])
 # F14 glob spans separators
-p=NamespacePolicy()
-g=MemoryPrincipal(principal_id="g",tenant_id="t",read_namespaces=("team-*",),write_namespaces=("team-*",))
-for ns in ("team-a","team-a/secret","team-a:other","team-[x]"):
-    run(f"F14 grant team-* write {ns!r}", lambda: p.evaluate(g, AuthorizationAction.WRITE, ns).allowed)
+p = NamespacePolicy()
+g = MemoryPrincipal(
+    principal_id="g", tenant_id="t", read_namespaces=("team-*",), write_namespaces=("team-*",)
+)
+for ns in ("team-a", "team-a/secret", "team-a:other", "team-[x]"):
+    run(
+        f"F14 grant team-* write {ns!r}",
+        lambda: p.evaluate(g, AuthorizationAction.WRITE, ns).allowed,
+    )
 ```

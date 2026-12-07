@@ -65,18 +65,62 @@ Use the keyword DSN form: a URI DSN breaks tests/conftest.py until Lane P lands 
 ```python
 import tempfile, pathlib
 from l9_graphite_memory.adapters import NullProjection, SQLiteRecordStore
-from l9_graphite_memory.contracts import EvidenceKind, EvidenceRef, MemoryPrincipal, MemoryWriteRequest, Provenance
-from l9_graphite_memory.curation.procedural import PatternProceduralSynthesizer, ProceduralSynthesisWorker
+from l9_graphite_memory.contracts import (
+    EvidenceKind,
+    EvidenceRef,
+    MemoryPrincipal,
+    MemoryWriteRequest,
+    Provenance,
+)
+from l9_graphite_memory.curation.procedural import (
+    PatternProceduralSynthesizer,
+    ProceduralSynthesisWorker,
+)
 from l9_graphite_memory.services import MemoryService
-svc=MemoryService(SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp())/"m.db"),NullProjection()); svc.initialize()
-ev=(EvidenceRef(kind=EvidenceKind.EXPLICIT,description="t"),)
-B=MemoryPrincipal(principal_id="b",tenant_id="tenant-b",read_namespaces=("secret-b",),write_namespaces=("secret-b",))
-A=MemoryPrincipal(principal_id="a",tenant_id="tenant-a",read_namespaces=("repo-a",),write_namespaces=("repo-a",),promote_namespaces=("repo-a",))
-ids=[svc.write(B,MemoryWriteRequest(namespace="secret-b",content="When tenant-b rotates the vault key, use passphrase HUNTER2",tags=("success",),provenance=Provenance(source="t"),evidence=ev)).record_id for _ in range(3)]
-rep=ProceduralSynthesisWorker(svc,PatternProceduralSynthesizer(svc.store)).run(A,namespace="repo-a",source_record_ids=tuple(ids))
-print("candidates",rep.candidate_count)
-for r in rep.write_receipts: print("tenant-a write",r.status.value)
+
+svc = MemoryService(SQLiteRecordStore(pathlib.Path(tempfile.mkdtemp()) / "m.db"), NullProjection())
+svc.initialize()
+ev = (EvidenceRef(kind=EvidenceKind.EXPLICIT, description="t"),)
+B = MemoryPrincipal(
+    principal_id="b",
+    tenant_id="tenant-b",
+    read_namespaces=("secret-b",),
+    write_namespaces=("secret-b",),
+)
+A = MemoryPrincipal(
+    principal_id="a",
+    tenant_id="tenant-a",
+    read_namespaces=("repo-a",),
+    write_namespaces=("repo-a",),
+    promote_namespaces=("repo-a",),
+)
+ids = [
+    svc.write(
+        B,
+        MemoryWriteRequest(
+            namespace="secret-b",
+            content="When tenant-b rotates the vault key, use passphrase HUNTER2",
+            tags=("success",),
+            provenance=Provenance(source="t"),
+            evidence=ev,
+        ),
+    ).record_id
+    for _ in range(3)
+]
+rep = ProceduralSynthesisWorker(svc, PatternProceduralSynthesizer(svc.store)).run(
+    A, namespace="repo-a", source_record_ids=tuple(ids)
+)
+print("candidates", rep.candidate_count)
+for r in rep.write_receipts:
+    print("tenant-a write", r.status.value)
 from l9_graphite_memory.contracts import MemorySearchRequest
-h=svc.search(A,MemorySearchRequest(namespaces=("repo-a",),query="vault")).hits
-print("tenant-a can now read:",[getattr(x,'content',None) or getattr(getattr(x,'record',None),'content',None) for x in h])
+
+h = svc.search(A, MemorySearchRequest(namespaces=("repo-a",), query="vault")).hits
+print(
+    "tenant-a can now read:",
+    [
+        getattr(x, "content", None) or getattr(getattr(x, "record", None), "content", None)
+        for x in h
+    ],
+)
 ```

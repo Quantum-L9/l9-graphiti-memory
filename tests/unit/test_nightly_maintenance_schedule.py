@@ -288,9 +288,7 @@ def test_unattended_run_is_a_dry_run_and_apply_requires_a_backup(workflow) -> No
     assert "--group-id" not in body
     assert "for ns in" not in body
     assert "refusing to apply without a verified backup id" in body
-    assert body.index("refusing to apply without a verified backup id") < body.index(
-        "APPLY=true"
-    )
+    assert body.index("refusing to apply without a verified backup id") < body.index("APPLY=true")
     assert "L9_MEMORY_MAINTENANCE_GRANTS" in env["GRANTS"]
     assert "L9_MEMORY_MAINTENANCE_NAMESPACES" in env["NAMESPACE"]
     assert env["GRANTS"] != env["NAMESPACE"]
