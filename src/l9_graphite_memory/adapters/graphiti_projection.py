@@ -238,6 +238,7 @@ class GraphitiProjection:
             name=episode_name(record.record_id),
             source="json",
             source_description="l9-memory canonical outbox projection",
+            reference_time=record.temporal.valid_from,
             metadata={
                 "record_id": str(record.record_id),
                 "schema_version": record.schema_version,
@@ -268,6 +269,7 @@ class GraphitiProjection:
             name=episode_name(record.record_id),
             source="text",
             source_description=f"l9-memory canonical projection {rendered.template}",
+            reference_time=record.temporal.valid_from,
             metadata={
                 "record_id": str(record.record_id),
                 "schema_version": record.schema_version,

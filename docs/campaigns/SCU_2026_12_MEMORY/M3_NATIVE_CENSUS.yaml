@@ -54,14 +54,16 @@ priority_areas:
   reference_time_mapping:
     finding: >
       Canonical bi-temporality (valid_from/valid_to vs recorded_at,
-      contracts/temporal.py) is L9 authority and does not flow to the provider as
-      reference_time. graphiti-core's add_episode accepts reference_time, but the pinned
-      MCP add_memory does not: transport.py forbids it (_ADD_MEMORY_ARGUMENTS). The
-      projection payload embeds valid_from/valid_to/recorded_at inside the episode body
-      (graphiti_projection._projection_payload). Query-time as_of/recorded_before map to
-      Graphiti's edge valid_at/invalid_at/created_at/expired_at in the Neo4j templates
-      (neo4j_gds_templates._temporal, neo4j_graph_templates._EDGE_FILTER). Legacy Zep
-      reference_time is upcast to valid_from/source_observed_at in schema/upcasters.py.
+      contracts/temporal.py) is L9 authority and flows to the provider as the event
+      time: the pinned MCP server's v0.30.2 add_memory declares an optional
+      reference_time, and the projection forwards temporal.valid_from as reference_time
+      (graphiti_projection.project and project_rendered; transport.py admits it via
+      _ADD_MEMORY_OPTIONAL_ARGUMENTS). valid_from/valid_to/recorded_at also remain
+      inside the episode body (graphiti_projection._projection_payload). Query-time
+      as_of/recorded_before map to Graphiti's edge valid_at/invalid_at/created_at/
+      expired_at in the Neo4j templates (neo4j_gds_templates._temporal,
+      neo4j_graph_templates._EDGE_FILTER). Legacy Zep reference_time is upcast to
+      valid_from/source_observed_at in schema/upcasters.py.
     modules:
       - contracts/temporal.py
       - adapters/graphiti_projection.py
