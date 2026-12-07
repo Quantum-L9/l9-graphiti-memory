@@ -51,44 +51,58 @@ LIFECYCLE_CAPTURES: dict[str, tuple[str, str, str]] = {
     "verified discovery": (
         "verified-discovery",
         "repository_fact",
-        "The canonical durable write boundary of l9-graphiti-memory is "
-        "MemoryService.write; no adapter writes the record store directly.",
+        (
+            "The canonical durable write boundary of l9-graphiti-memory is "
+            "MemoryService.write; no adapter writes the record store directly."
+        ),
     ),
     "rejected approach": (
         "rejected-approach",
         "rejected_approach",
-        "A parallel generated-data store for learning-loop capture was rejected; "
-        "capture goes through MemoryService.write only.",
+        (
+            "A parallel generated-data store for learning-loop capture was rejected; "
+            "capture goes through MemoryService.write only."
+        ),
     ),
     "reusable audit finding": (
         "reusable-audit-finding",
         "dependency_finding",
-        "Audit finding: generated-data verifier scripts may import PyYAML only as a "
-        "development dependency, never as a runtime dependency of the memory service.",
+        (
+            "Audit finding: generated-data verifier scripts may import PyYAML only as a "
+            "development dependency, never as a runtime dependency of the memory service."
+        ),
     ),
     "successful intervention with applicability": (
         "successful-intervention",
         "context_requirement",
-        "Apply the rollback-first recovery procedure only when a generated-data "
-        "admission wrote to the canonical store; do not apply it to projection-only failures.",
+        (
+            "Apply the rollback-first recovery procedure only when a generated-data "
+            "admission wrote to the canonical store; do not apply it to projection-only failures."
+        ),
     ),
     "outcome evidence refs": (
         "outcome-evidence-refs",
         "artifact_lineage",
-        "The 3.4.5 admission receipt is the outcome evidence for source revision "
-        "e278403 and the G34-D live suite result.",
+        (
+            "The 3.4.5 admission receipt is the outcome evidence for source revision "
+            "e278403 and the G34-D live suite result."
+        ),
     ),
     "handoff discovery": (
         "handoff-discovery",
         "session_continuation",
-        "Handoff discovery: continue the M1 learning-loop capture from the "
-        "CANDIDATE_CLASS_MAP lifecycle-boundary mapping in this campaign.",
+        (
+            "Handoff discovery: continue the M1 learning-loop capture from the "
+            "CANDIDATE_CLASS_MAP lifecycle-boundary mapping in this campaign."
+        ),
     ),
     "reuse observation": (
         "reuse-observation",
         "dependency_finding",
-        "Reusing the M-H1 candidate-class mapping across tasks prevented a "
-        "re-derivation error and reduced discovery time.",
+        (
+            "Reusing the M-H1 candidate-class mapping across tasks prevented a "
+            "re-derivation error and reduced discovery time."
+        ),
     ),
 }
 
@@ -143,9 +157,7 @@ def test_each_lifecycle_candidate_satisfies_the_generated_data_contract(
     boundary: str,
 ) -> None:
     _slug, primary_class, statement = LIFECYCLE_CAPTURES[boundary]
-    model = GovernedMemoryCandidate.model_validate(
-        _candidate(primary_class, statement, slug=_slug)
-    )
+    model = GovernedMemoryCandidate.model_validate(_candidate(primary_class, statement, slug=_slug))
     assert memory_class_for(model.knowledge.primary_class) is CANDIDATE_CLASS_MAP[primary_class]
 
 
@@ -192,9 +204,7 @@ def _hook_settings() -> MemorySettings:
 
 
 def _hook_registry(binding: dict[str, Any] | None = None) -> HookPrincipalRegistry:
-    return HookPrincipalRegistry(
-        _hook_settings(), {HOOK_CLIENT_ID: binding or _hook_binding()}
-    )
+    return HookPrincipalRegistry(_hook_settings(), {HOOK_CLIENT_ID: binding or _hook_binding()})
 
 
 def test_record_reuse_is_forbidden_for_a_hook_principal_binding() -> None:
