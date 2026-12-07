@@ -1,7 +1,7 @@
 # L9_META
 #   l9_schema: 1
 #   repo: Quantum-L9/l9-graphiti-memory
-#   path: config/projections/facts-v10.candidate.yaml
+#   path: docs/campaigns/SCU_2026_12_MEMORY/facts-v10.candidate.yaml
 #   layer: configuration
 #   owner: memory-control-plane
 #   status: candidate
@@ -9,9 +9,9 @@
 #   updated: 2026-12-06
 #
 # CANDIDATE (not wired, not compiled): facts-v10 successor proposal to facts-v9.
-# The `.candidate.yaml` suffix keeps this file out of the `config/projections/*.yaml`
-# manifest glob (tools/assurance/validate_projection_manifests.py and the carrier
-# COPY), so it is a reviewed design artifact only; facts-v9 is untouched.
+# This file lives outside config/projections/, so the default projection-manifest
+# gate (tools/assurance/validate_projection_manifests.py) and the carrier COPY never
+# load it; it is a reviewed design artifact only; facts-v9 is untouched.
 #
 # Extraction-oriented render: the episode body carries only what Graphiti's LLM
 # extraction needs to derive entities and facts, nothing else. Scope identity is

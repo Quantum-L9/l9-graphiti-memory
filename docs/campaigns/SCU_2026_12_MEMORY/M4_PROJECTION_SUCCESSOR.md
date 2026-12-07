@@ -36,7 +36,7 @@ Three deliverables, all confined to the successor *design*:
    (`add_triplet` is deferred).
 
 `facts-v9` is untouched. The candidate is a new versioned file only:
-`config/projections/facts-v10.candidate.yaml`.
+`docs/campaigns/SCU_2026_12_MEMORY/facts-v10.candidate.yaml`.
 
 ## 1. Rendering comparison on representative CTO records
 
@@ -256,7 +256,7 @@ scope (recorded as a follow-on, not attempted here).
 
 ## 4. Candidate summary
 
-`config/projections/facts-v10.candidate.yaml`:
+`docs/campaigns/SCU_2026_12_MEMORY/facts-v10.candidate.yaml`:
 
 - `metadata.version: 10`, `status: shadow`, provider `mode: shadow` — the
   not-yet-active successor posture; promotion to `active` is a separate
@@ -278,16 +278,15 @@ scope (recorded as a follow-on, not attempted here).
   `{record_id, content, memory_class, assertion}`), so scope is conveyed by
   the derived group id rather than rendered fields. This is the single
   contract amendment the candidate implies.
-- **Migration impact.** None now: the `.candidate.yaml` suffix keeps the file
-  out of the `config/projections/*.yaml` manifest glob
-  (tools/assurance/validate_projection_manifests.py) and the carrier `COPY`,
-  so no runtime, no store, and no provider data change. A future facts-v10
-  promotion would introduce a new render digest and similarity space, and
-  would require a version bump (ADR-063) plus rebuild/retire of v9 copies.
+- **Migration impact.** None now: the file lives outside `config/projections/`,
+  so no manifest glob or carrier `COPY` loads it, and no runtime, no store, and
+  no provider data change. A future facts-v10 promotion would introduce a new
+  render digest and similarity space, and would require a version bump
+  (ADR-063) plus rebuild/retire of v9 copies.
 - **Exact wiring path.** None — candidate only; not bound in
   `projections/runtime.py`, not referenced by the carrier or factory.
 - **Tests / validation.** The acceptance probe for this milestone is
-  `test -s config/projections/facts-v10.candidate.yaml`. Contract-level
+  `test -s docs/campaigns/SCU_2026_12_MEMORY/facts-v10.candidate.yaml`. Contract-level
   validation of the successor would add a compiler case for the relaxed
   render-required set and a render test asserting `tenant_id`/`namespace` are
   absent from the manifest delivery while present in the legacy body inverse.
@@ -295,7 +294,7 @@ scope (recorded as a follow-on, not attempted here).
   ADR-063's render-required field list and ADR-085's scope identity note to
   record that manifest render no longer emits tenant/namespace. Deferred
   until promotion.
-- **Rollback condition.** Discard `config/projections/facts-v10.candidate.yaml`
+- **Rollback condition.** Discard `docs/campaigns/SCU_2026_12_MEMORY/facts-v10.candidate.yaml`
   and this milestone note; `facts-v9` is untouched, so nothing else reverts.
 
 ## 6. References
