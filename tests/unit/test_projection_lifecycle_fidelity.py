@@ -260,9 +260,7 @@ def test_error_beside_a_locator_is_refused_not_materialized() -> None:
     """An error carrying a locator is not provider acceptance (F-001)."""
 
     class _Erroneous(FakeGraphiti):
-        def write(
-            self, body: str, group_id: str, kind: str = "observation", **kwargs: Any
-        ) -> Any:
+        def write(self, body: str, group_id: str, kind: str = "observation", **kwargs: Any) -> Any:
             return {"locator": "episode-1", "error": "graph unavailable"}
 
     adapter = GraphitiProjection(_Erroneous(queued=False))
