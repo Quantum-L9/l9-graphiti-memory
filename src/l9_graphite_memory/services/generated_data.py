@@ -282,15 +282,25 @@ class GeneratedDataService:
         receipt = self.memory.write(principal, request)
         if receipt.status.value == "duplicate":
             status = MemoryReuseStatus.DUPLICATE
-        elif receipt.status.value not in {"rejected"}:
-            status = MemoryReuseStatus.RECORDED
-        else:
+        elif receipt.status.value == "quarantined":
+            # A quarantined write was held by admission policy, not admitted:
+            # reporting it as ``recorded`` would overstate what is durably
+            # available for reuse (the event awaits review, ADR-080).
+            status = MemoryReuseStatus.QUARANTINED
+        elif receipt.status.value == "rejected":
             status = MemoryReuseStatus.REJECTED
+        else:
+            status = MemoryReuseStatus.RECORDED
         return MemoryReuseReceipt(
             status=status,
             event_id=event.event_id,
             record_id=event.record_id,
             write_receipt_id=str(receipt.receipt_id),
+            reason=(
+                "reuse event quarantined by admission policy"
+                if status is MemoryReuseStatus.QUARANTINED
+                else None
+            ),
         )
 
     def invalidate_by_source(

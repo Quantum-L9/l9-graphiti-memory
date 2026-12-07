@@ -78,9 +78,7 @@ _EXPORT_STATES: tuple[MemoryState, ...] = (
     MemoryState.DELETION_PENDING,
     MemoryState.DELETED,
 )
-_INCLUDED_STATES = frozenset(
-    {MemoryState.ACTIVE, MemoryState.SUPERSEDED, MemoryState.ARCHIVED}
-)
+_INCLUDED_STATES = frozenset({MemoryState.ACTIVE, MemoryState.SUPERSEDED, MemoryState.ARCHIVED})
 #: The environment variable that carries an optional export signing key
 #: (operator data, never source). Unset means an unsigned digest envelope.
 EXPORT_SIGNING_KEY_VARIABLE = "L9_MEMORY_EXPORT_SIGNING_KEY"
@@ -351,9 +349,7 @@ def verify_export_bundle(
     """
 
     state = _checkpoint_state(bundle)
-    expected = CheckpointIntegrity.digest(
-        bundle.schema_version, str(bundle.bundle_id), state
-    )
+    expected = CheckpointIntegrity.digest(bundle.schema_version, str(bundle.bundle_id), state)
     if not hmac.compare_digest(expected, bundle.checkpoint.digest):
         return False
     if bundle.checkpoint.signature is not None and signing_key is None:

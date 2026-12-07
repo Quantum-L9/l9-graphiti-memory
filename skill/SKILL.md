@@ -10,8 +10,8 @@ path: skill/SKILL.md
 layer: skill
 owner: memory-control-plane
 status: active
-version: 2.2.0
-updated: 2026-07-22
+version: 2.3.0
+updated: 2026-12-06
 /L9_META -->
 
 
@@ -27,10 +27,15 @@ Treat accepted ADRs, `docs/harvest_coverage.yaml`, and executable contracts as a
    l9-memory health
    l9-memory resolve
    ```
-3. Retrieve bounded context before governed mutation:
+3. Before starting work, search every eligible namespace — the namespaces the principal holds a READ grant for — for applicable discoveries, not only the current group:
    ```bash
-   l9-memory search "<task>" --group-id <namespace>
-   l9-memory hydrate "<task>" --group-id <namespace>
+   l9-memory search "<task>" --namespace <namespace>
+   l9-memory hydrate "<task>" --namespace <namespace>
+   ```
+   For governed generated-data discoveries, search the generated-data context surface against the repository or campaign namespace:
+   ```bash
+   l9-memory search-context --file <json>
+   l9-memory hydrate-context --file <json>
    ```
 4. For governed repository work, check conflicts and obtain a task-bound lock:
    ```bash
@@ -39,7 +44,12 @@ Treat accepted ADRs, `docs/harvest_coverage.yaml`, and executable contracts as a
    l9-memory verify-phase-lock "<task>" --group-id <namespace>
    ```
 5. Write only through CLI, MCP, SDK, `MemoryService`, or an approved adapter.
-6. Run the applicable validation gates before claiming completion.
+6. After a discovery is used, record the reuse outcome through the existing generated-data operation:
+   ```bash
+   l9-memory record-reuse --file <json>
+   ```
+   Reuse telemetry persists a new record that references the reused record; it never mutates or deletes the source record.
+7. Run the applicable validation gates before claiming completion.
 
 ## Safe write pattern
 
@@ -55,6 +65,23 @@ l9-memory write "Always run contract tests before merge" \
 
 Identity and preference memory requires current purpose-bound consent. Never infer consent from behavior.
 
+## Reuse
+
+Search eligible namespaces for applicable discoveries before starting work.
+After a discovery is used, record the outcome with the existing reuse operation;
+never rewrite or delete the source record.
+
+```bash
+l9-memory record-reuse --file <json>
+```
+
+The reuse event names the record id and a short outcome string. Reuse recording
+persists a new `meta` observation that references the reused record; it is
+telemetry, not a lifecycle mutation. A negative outcome is an observation for
+the learning loop, not a deletion: route it through the governed
+`dependency_finding` candidate and the source-invalidation flow, never through
+a direct store or provider write.
+
 ## Source ingestion
 
 ```bash
@@ -67,6 +94,7 @@ Require source digests, exact ranges, candidate status, and idempotency evidence
 
 ## Retrieval rules
 
+- Before starting work, search every eligible namespace the principal holds a READ grant for, not only the current group.
 - Request only authorized namespaces.
 - Distinguish no hits from canonical or projection failure.
 - Use valid-time and recorded-time filters for historical questions.

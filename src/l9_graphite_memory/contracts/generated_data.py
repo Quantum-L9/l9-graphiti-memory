@@ -118,6 +118,10 @@ class MemoryCandidateIngestionStatus(str, Enum):
 class MemoryReuseStatus(str, Enum):
     RECORDED = "recorded"
     DUPLICATE = "duplicate"
+    #: The reuse event was written but held by admission policy for review
+    #: (ADR-080); it is not yet an admitted reuse record and must never be
+    #: reported as ``recorded``.
+    QUARANTINED = "quarantined"
     REJECTED = "rejected"
 
 

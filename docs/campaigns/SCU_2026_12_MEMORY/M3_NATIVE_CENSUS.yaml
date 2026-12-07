@@ -1,0 +1,491 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: docs/campaigns/SCU_2026_12_MEMORY/M3_NATIVE_CENSUS.yaml
+#   layer: campaign
+#   owner: memory-control-plane
+#   status: active
+#   version: 3.4.5
+#   updated: 2026-12-06
+
+l9_schema: 1
+repo: Quantum-L9/l9-graphiti-memory
+campaign: SCU-2026-12-MEMORY
+milestone: M3
+title: Native module census — extraction, retrieval, projection, lineage, graph, integration
+objective: >
+  Classify the L9 extraction, retrieval, projection, lineage, graph and integration
+  modules against graphiti-core 0.30.2 (core library), the getzep/graphiti v0.30.2 MCP
+  server tool surface, and the Neo4j 5.26 + GDS 2.13 baseline. Five dispositions:
+  irreducible_governance, thin_adaptation, resilience_compat, duplicate_provider_function,
+  unused.
+
+baseline:
+  graphiti_core: 0.30.2
+  graphiti_mcp_server: getzep/graphiti v0.30.2 (13 @mcp.tool handlers)
+  neo4j: "5.26.31"
+  gds: "2.13.13"
+  evidence:
+    - pyproject.toml pins graphiti-core==0.30.2 (uv.lock, python >= 3.12)
+    - src/l9_graphite_memory/adapters/neo4j_graph_intelligence.py reads the Graphiti Neo4j schema (Entity/Episodic, MENTIONS/RELATES_TO)
+
+taxonomy:
+  irreducible_governance: >
+    L9 control-plane authority that graphiti-core cannot own: canonical write admission,
+    evidence binding, scope/tenant identity derivation, policy gates, deterministic
+    digests and typed receipts, server-derived identity. Removing it would collapse the
+    canonical/projection boundary.
+  thin_adaptation: >
+    Maps L9 typed contracts onto a provider (graphiti MCP tools, neo4j/GDS, zep-cloud,
+    constellation-node-sdk) with no independent semantics. Any governance embedded here
+    is a seam check, not a reimplementation.
+  resilience_compat: >
+    Circuit breaking, rate limiting, cooperative deadlines, transport fault mapping,
+    session re-handshake, legacy import shims and schema upcasters. Exists to survive a
+    provider outage or preserve an old import path, never to add semantics.
+  duplicate_provider_function: >
+    L9 re-implements a capability graphiti-core 0.30.2 (or GDS) already provides and
+    should instead be delegating. A finding here is a consolidation candidate.
+  unused: >
+    Dead code with no live importer; a candidate for removal, kept only if a compatibility
+    obligation names it.
+
+priority_areas:
+  reference_time_mapping:
+    finding: >
+      Canonical bi-temporality (valid_from/valid_to vs recorded_at,
+      contracts/temporal.py) is L9 authority and flows to the provider as the event
+      time: the pinned MCP server's v0.30.2 add_memory declares an optional
+      reference_time, and the projection forwards temporal.valid_from as reference_time
+      (graphiti_projection.project and project_rendered; transport.py admits it via
+      _ADD_MEMORY_OPTIONAL_ARGUMENTS). valid_from/valid_to/recorded_at also remain
+      inside the episode body (graphiti_projection._projection_payload). Query-time
+      as_of/recorded_before map to Graphiti's edge valid_at/invalid_at/created_at/
+      expired_at in the Neo4j templates (neo4j_gds_templates._temporal,
+      neo4j_graph_templates._EDGE_FILTER). Legacy Zep reference_time is upcast to
+      valid_from/source_observed_at in schema/upcasters.py.
+    modules:
+      - contracts/temporal.py
+      - adapters/graphiti_projection.py
+      - adapters/neo4j_gds_templates.py
+      - adapters/neo4j_graph_templates.py
+      - schema/upcasters.py
+      - episode_contract.py
+  hybrid_search_and_rerankers:
+    finding: >
+      L9 does not reimplement Graphiti's hybrid search or its reranker. The provider's
+      search_nodes/search_memory_facts hybrid retrieval is consumed through
+      GraphitiProjection.search_strategy and its rank is mapped to a score
+      (_score: explicit relevance/score wins, else 1/(1+rank)). L9's deterministic
+      ranking (retrieval/ranking.py) ranks canonical MemoryRecords for memory.search /
+      memory.hydrate with separated evidence signals, a distinct object from provider
+      node/fact ranking. No duplicate_provider_function.
+    modules:
+      - retrieval/ranking.py
+      - retrieval/query_classifier.py
+      - adapters/graphiti_projection.py
+  entity_resolution:
+    finding: >
+      L9 does not reimplement Graphiti's entity resolution/deduplication. ADR-091 makes
+      canonical identity deliberately independent of the provider's resolution outcome;
+      the Neo4j adapter only resolves anchors to entities (episode_entities_v1,
+      entity_lookup_v1) and binds support through MENTIONS. No duplicate.
+    modules:
+      - adapters/neo4j_graph_intelligence.py
+      - adapters/neo4j_graph_templates.py
+      - graph/evidence.py
+  extraction_context:
+    finding: >
+      L9's deterministic atomic extraction (extraction/atomic.py) is the canonical record
+      source with exact source evidence; graphiti-core's LLM entity/edge extraction only
+      derives the projection. EvidenceBoundProviderExtractor validates provider
+      candidates against source evidence (X-05) and caps provider confidence below the
+      deterministic baseline. No duplicate.
+    modules:
+      - extraction/atomic.py
+      - extraction/distiller.py
+  episode_relationships:
+    finding: >
+      Episode identity and its MENTIONS/RELATES_TO relationships are provider-owned;
+      L9 only maps canonical record id to episode name (memory:<record_id>, ADR-091) and
+      binds observations back to canonical support (graph/evidence.py,
+      episode_entities_v1). Lineage (lineage/replay.py) is canonical supersession/
+      reference/conflict, a different object from Graphiti's episode graph.
+    modules:
+      - adapters/graphiti_projection.py
+      - graph/evidence.py
+      - adapters/neo4j_graph_templates.py
+      - lineage/replay.py
+
+findings:
+  total_modules: 39
+  irreducible_governance: 22
+  thin_adaptation: 11
+  resilience_compat: 5
+  duplicate_provider_function: 0
+  unused: 1
+
+duplicate_provider_function_audit:
+  result: none
+  note: >
+    Every provider-side capability (hybrid search, reranking, entity resolution,
+    extraction, episode relationships, GDS analytics) is delegated to graphiti-core or
+    GDS, not reimplemented. L9-side ranking, query classification, extraction and lineage
+    operate on canonical MemoryRecords, an object the provider does not own.
+
+unused_audit:
+  - path: src/l9_graphite_memory/episode_contract.py
+    disposition: unused
+    note: >
+      Legacy EpisodeContract model carrying reference_time. No Python importer outside
+      its own file; the reference_time mapping now lives in schema/upcasters.py
+      (episode_to_v2). Retained only as a documented legacy shape (ADR-002/ADR-003).
+
+modules:
+  - area: extraction
+    path: src/l9_graphite_memory/extraction/atomic.py
+    classification: irreducible_governance
+    priority: [extraction_context]
+    provider_counterpart: graphiti_core entity/edge LLM extraction (projection derivation only)
+    rationale: >
+      Deterministic sentence/clause extraction with exact source evidence is the canonical
+      record source. EvidenceBoundProviderExtractor validates provider candidates against
+      source evidence (X-05) and caps provider confidence at 0.80 below the 0.85
+      deterministic baseline, so a model never outranks the evidence-preserving path.
+
+  - area: extraction
+    path: src/l9_graphite_memory/extraction/distiller.py
+    classification: irreducible_governance
+    priority: [extraction_context]
+    provider_counterpart: none (canonical ingestion)
+    rationale: >
+      Distills atomic candidates into MemoryService.write with content-addressed
+      idempotency keys (ADR-048). Canonical write authority, not a provider path.
+
+  - area: retrieval
+    path: src/l9_graphite_memory/retrieval/query_classifier.py
+    classification: irreducible_governance
+    priority: [hybrid_search_and_rerankers]
+    provider_counterpart: none (graphiti MCP exposes no query-intent router)
+    rationale: >
+      Deterministic, LLM-free intent classification keeps routing reproducible. It
+      selects which L9 strategies run; the provider has no equivalent exposed tool.
+
+  - area: retrieval
+    path: src/l9_graphite_memory/retrieval/ranking.py
+    classification: irreducible_governance
+    priority: [hybrid_search_and_rerankers]
+    provider_counterpart: graphiti hybrid search + reranker (node/fact ranking, distinct object)
+    rationale: >
+      Deterministic, explainable ranking over canonical MemoryRecords with separated
+      relevance/confidence/trust/importance/recency signals. Provider hybrid hits enter
+      only as the projection signal; this never consumes Graphiti's reranker. Not a
+      duplicate: it ranks records the provider does not own.
+
+  - area: retrieval
+    path: src/l9_graphite_memory/retrieval/planner.py
+    classification: irreducible_governance
+    priority: [hybrid_search_and_rerankers]
+    provider_counterpart: none (fusion + canonical rehydration)
+    rationale: >
+      Fuses canonical store window with projection strategies and rehydrates every
+      projection hit under canonical filters (tenant, namespace, lifecycle, class,
+      valid/transaction time). The projection contributes identity only.
+
+  - area: retrieval
+    path: src/l9_graphite_memory/retrieval/budget.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (canonical hydration budget)
+    rationale: >
+      Class-aware context budget with per-class sections and explicit dropped-record
+      reporting (M-G). No provider equivalent.
+
+  - area: retrieval
+    path: src/l9_graphite_memory/retrieval/deadline.py
+    classification: resilience_compat
+    priority: []
+    provider_counterpart: none (latency control)
+    rationale: >
+      Cooperative retrieval deadline via ContextVar, per-query store timeouts and
+      SQLite/Postgres interrupt mapping. Exists to survive latency; never adds semantics
+      (L9-UNKNOWN-001: an expired deadline is never an empty success).
+
+  - area: projection
+    path: src/l9_graphite_memory/projections/contracts.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (manifest contracts)
+    rationale: Strict projection-manifest contracts (target, render, scope, replay, deletion, SLO).
+
+  - area: projection
+    path: src/l9_graphite_memory/projections/manifest.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none
+    rationale: Strict YAML manifest loading and validation; configuration errors fail closed.
+
+  - area: projection
+    path: src/l9_graphite_memory/projections/compiler.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none
+    rationale: >
+      Side-effect-free compile into an immutable, digest-bound artifact (manifest and
+      render-contract digests).
+
+  - area: projection
+    path: src/l9_graphite_memory/projections/render.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none
+    rationale: >
+      Deterministic canonical rendering; the provider receives the exact bytes the link's
+      render_contract_digest attests (ADR-063/ADR-084).
+
+  - area: projection
+    path: src/l9_graphite_memory/projections/runtime.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none
+    rationale: >
+      Target-to-adapter binding, retained-revision lifecycle bindings, and the single
+      graph-intelligence target selection (ADR-084). Owns no canonical state.
+
+  - area: projection
+    path: src/l9_graphite_memory/adapters/graphiti_projection.py
+    classification: thin_adaptation
+    priority: [reference_time_mapping, hybrid_search_and_rerankers, episode_relationships]
+    provider_counterpart: graphiti MCP add_memory/search_nodes/search_memory_facts/get_episodes/delete_episode
+    rationale: >
+      The one writer and the two search strategies, mapped onto the pinned MCP tools.
+      Embedded governance is seam-level only: positive acceptance (F-001), episode-name
+      locator (ADR-091), GraphScopeKey group scoping, record-id extraction (R-03), and
+      rank-to-score mapping (_score). Delegates entity resolution to the provider.
+
+  - area: projection
+    path: src/l9_graphite_memory/adapters/null_projection.py
+    classification: thin_adaptation
+    priority: []
+    provider_counterpart: none (explicit disabled adapter)
+    rationale: Explicit no-op adapter; a disabled projection never fakes zero results.
+
+  - area: projection
+    path: src/l9_graphite_memory/episode_contract.py
+    classification: unused
+    priority: [reference_time_mapping]
+    provider_counterpart: legacy Zep episode payload
+    rationale: >
+      Legacy EpisodeContract carrying reference_time with no live importer. The
+      reference_time mapping now lives in schema/upcasters.py.
+
+  - area: lineage
+    path: src/l9_graphite_memory/lineage/replay.py
+    classification: irreducible_governance
+    priority: [episode_relationships]
+    provider_counterpart: none (graphiti episode provenance is a different object)
+    rationale: >
+      Deterministic supersession/reference/conflict/derivation lineage over the canonical
+      store, with cycle/orphan detection. Distinct from Graphiti's episode->entity graph.
+
+  - area: graph
+    path: src/l9_graphite_memory/graph/contracts.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (provider-neutral contracts)
+    rationale: >
+      Three-layer provider-neutral contracts: caller request, provider request/result,
+      typed receipt. Scope authority is never in the request.
+
+  - area: graph
+    path: src/l9_graphite_memory/graph/ports.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none
+    rationale: >
+      Provider-neutral GraphIntelligencePort and UnservedOperations mixin (an unserved
+      capability refuses, never returns empty).
+
+  - area: graph
+    path: src/l9_graphite_memory/graph/scope.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (GraphScopeKey v1 derivation)
+    rationale: >
+      Tenant-safe provider group identity derived server-side from tenant_id+namespace
+      (ADR-085); callers never supply a group id.
+
+  - area: graph
+    path: src/l9_graphite_memory/graph/evidence.py
+    classification: irreducible_governance
+    priority: [entity_resolution, episode_relationships]
+    provider_counterpart: none (canonical evidence binding)
+    rationale: >
+      CanonicalEvidenceLinker rehydrates candidate support ids under tenant, namespace,
+      lifecycle, valid-time and transaction-time filters; unsupported observations are
+      reported, never served as authority (GI-025/GI-027).
+
+  - area: graph
+    path: src/l9_graphite_memory/graph/algorithm_policy.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (maturity gates)
+    rationale: >
+      Closed per-operation algorithm sets with maturity ceilings and a feature-gated,
+      alpha-capped link prediction (ADR-087). No silent substitution.
+
+  - area: graph
+    path: src/l9_graphite_memory/graph/service.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (governed orchestration)
+    rationale: >
+      Authorizes scope, refuses out-of-policy requests before any provider call, bounds
+      admission and runtime with worker pools, binds evidence, applies caps, returns a
+      deterministic receipt. Provider failure is never an empty COMPLETE (GI-029).
+
+  - area: graph
+    path: src/l9_graphite_memory/adapters/neo4j_query_policy.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (read-only template guard)
+    rationale: >
+      Static Cypher template registry plus a lexical mutation guard (invariant #6). No
+      query text by value; only named templates and bound parameters.
+
+  - area: graph
+    path: src/l9_graphite_memory/adapters/neo4j_graph_intelligence.py
+    classification: thin_adaptation
+    priority: [entity_resolution]
+    provider_counterpart: Neo4j + GDS (bounded read-only structural analytics)
+    rationale: >
+      Read-only Neo4j/GDS backend: bounded traversal/path/neighborhood, stream-only GDS
+      centrality/community/FastRP, and in-scope link prediction. Resolves anchors to
+      entities but never deduplicates entities (provider-owned).
+
+  - area: graph
+    path: src/l9_graphite_memory/adapters/neo4j_gds_templates.py
+    classification: thin_adaptation
+    priority: [reference_time_mapping]
+    provider_counterpart: GDS 2.13 stream procedures
+    rationale: >
+      Static GDS templates (stream mode only); _temporal maps as_of/recorded_before onto
+      Graphiti edge valid_at/invalid_at/created_at/expired_at.
+
+  - area: graph
+    path: src/l9_graphite_memory/adapters/neo4j_graph_templates.py
+    classification: thin_adaptation
+    priority: [reference_time_mapping, entity_resolution, episode_relationships]
+    provider_counterpart: Graphiti Neo4j schema (Entity/Episodic, MENTIONS/RELATES_TO)
+    rationale: >
+      Static structural Cypher over the Graphiti schema with the bi-temporal edge filter
+      (_EDGE_FILTER) and canonical support identity (_SUPPORT_ID).
+
+  - area: graph
+    path: src/l9_graphite_memory/adapters/null_graph_intelligence.py
+    classification: thin_adaptation
+    priority: []
+    provider_counterpart: none (explicit disabled adapter)
+    rationale: Explicit disabled backend that serves no structural capability and says so.
+
+  - area: integration
+    path: src/l9_graphite_memory/adapters/factory.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (wiring authority)
+    rationale: >
+      Constructs stores, projections and graph backends without silent fallback; the only
+      credentialed projection target is 'primary' (invariant #9 wiring path).
+
+  - area: integration
+    path: src/l9_graphite_memory/mcp_tools.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: L9's own memory.* surface (distinct from the provider's 13 tools)
+    rationale: >
+      L9's canonical MCP tool inventory and handlers; server-derived identity, server
+      surface stamps, and server-decided explicit evidence. Not a re-export of the
+      provider's tool set.
+
+  - area: integration
+    path: src/l9_graphite_memory/integrations/constellation.py
+    classification: irreducible_governance
+    priority: []
+    provider_counterpart: none (Gate boundary alignment)
+    rationale: >
+      Gate-only bridge expressing typed memory intents; validates native packet lineage
+      and receipt correlation (GATE-03/GATE-04/GATE-08).
+
+  - area: integration
+    path: src/l9_graphite_memory/integrations/gate_client.py
+    classification: thin_adaptation
+    priority: []
+    provider_counterpart: constellation-node-sdk GateClient
+    rationale: >
+      Production GateClientPort adapter. The embedded failure mapping (_raise_mapped,
+      GATE-05) is resilience_compat in service of the adapter.
+
+  - area: integration
+    path: src/l9_graphite_memory/integrations/transport_packet.py
+    classification: thin_adaptation
+    priority: []
+    provider_counterpart: constellation-node-sdk TransportPacket/create_transport_packet
+    rationale: >
+      Binds the authoritative SDK packet factory; assert_supported_sdk_version is a
+      fail-closed version gate (resilience_compat in service of the adapter).
+
+  - area: integration
+    path: src/l9_graphite_memory/integrations/session.py
+    classification: thin_adaptation
+    priority: []
+    provider_counterpart: none (session shape -> canonical write)
+    rationale: SessionEvent -> MemoryService.write and context restoration adapters.
+
+  - area: integration
+    path: src/l9_graphite_memory/transport.py
+    classification: thin_adaptation
+    priority: [reference_time_mapping]
+    provider_counterpart: graphiti MCP Streamable HTTP (JSON-RPC)
+    rationale: >
+      HttpMcpTransport JSON-RPC client. Circuit breaker, rate limiter and session
+      re-handshake are resilience_compat in service of the adapter; write() forbids
+      reference_time/uuid on add_memory (ADR-091).
+
+  - area: integration
+    path: src/l9_graphite_memory/zep_transport.py
+    classification: thin_adaptation
+    priority: []
+    provider_counterpart: zep-cloud SDK graph API
+    rationale: >
+      ZepCloudTransport over the zep-cloud SDK (write/search/delete). Circuit breaker and
+      rate limiter are resilience_compat in service of the adapter.
+
+  - area: integration
+    path: src/l9_graphite_memory/circuit_breaker.py
+    classification: resilience_compat
+    priority: []
+    provider_counterpart: none
+    rationale: Thread-safe circuit breaker for optional external projections.
+
+  - area: integration
+    path: src/l9_graphite_memory/rate_limiter.py
+    classification: resilience_compat
+    priority: []
+    provider_counterpart: none
+    rationale: Rate limiter for optional external projections.
+
+  - area: integration
+    path: src/l9_graphite_memory/graphiti_memory_client.py
+    classification: resilience_compat
+    priority: []
+    provider_counterpart: none (v1 CLI import path)
+    rationale: Compatibility shim re-exporting cli.main for the v1 import path.
+
+  - area: integration
+    path: src/l9_graphite_memory/graphiti_gate_lib.py
+    classification: resilience_compat
+    priority: []
+    provider_counterpart: none (deprecated hook import path)
+    rationale: >
+      Deprecated import shim over memory_guard for hook compatibility; owns no routing or
+      workflow state.
