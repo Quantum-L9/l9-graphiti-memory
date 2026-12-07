@@ -64,6 +64,7 @@ def test_write_time_default_is_distinct_never_a_synthesized_timestamp() -> None:
     transport = FakeHttpTransport()
     transport.write("{}", "repo-a")
     tool, arguments = transport.calls[0]
+    assert tool == "add_memory"
     assert "reference_time" not in arguments
     assert set(arguments) == ADD_MEMORY_ARGUMENTS
 
