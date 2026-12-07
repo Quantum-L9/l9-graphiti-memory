@@ -10,7 +10,7 @@
 # its order, so `make <phase>` and CI cannot drift apart silently:
 #
 #   setup    -> the job's "Sync locked environment" step
-#   check    -> ruff check, mypy, the active-memory public API gate, and the
+#   check    -> ruff check, ruff format --check, mypy, the active-memory public API gate, and the
 #               scripts/validate_release.sh assurance validators that need no
 #               external service
 #   test-fast -> the bounded selection the organization's required check runs
@@ -96,8 +96,9 @@ repo-setup: ## Sync the locked environment CI's validate job uses
 # script's order. The product-topology and ProductManifest checks are not here:
 # they need the pinned semantic authority checkout (L9_SEMANTIC_AUTHORITY_ROOT),
 # and scripts/validate_release.sh, run by repo-validate, owns that decision.
-repo-check: ## ruff check, mypy, active-memory public API, assurance validators
+repo-check: ## ruff check, ruff format --check, mypy, active-memory public API, assurance validators
 	ruff check .
+	ruff format --check .
 	mypy src/l9_graphite_memory
 	python tools/assurance/check_active_memory_public_api.py
 	python3 tools/assurance/validate_adrs.py

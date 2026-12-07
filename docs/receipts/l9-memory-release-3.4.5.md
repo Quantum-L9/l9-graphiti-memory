@@ -53,5 +53,6 @@ No response model gains a field, so the schema stays `MEMORY_SCHEMA_VERSION` 2.2
 - No `v3.4.5` tag exists at the time of writing. The tag names the admitted source above, not this receipt's commit.
 - Nothing is published yet. `release.yml` uploads only after this receipt is on the default branch, the tag names the admitted source, and the protected `release` environment approves the run.
 - The hosted service still runs 3.0.0. The C1 deploy is a separate run through `release-dispatch.yml` and l9-deploy's `production` approval.
+- Evidence correction (2026-12-06, CI evidence, not observed): l9-deploy Deploy Dispatch run 47231333997 deployed 3.4.5 (source e2784039bdd65c998af249dea46c3f91cd7ee08f, image ghcr.io/quantum-l9/l9-graphiti-memory@sha256:fa2124e4d63ad3ba14c50022269c536c2c259e2dd3d51b609392149ecd9e2daf, deployment request 84317e37-a3b3-43b4-89b7-ae1b8179a5ff) to production on 2026-12-04T00:09Z after a protected production approval. Deployment is not service admission: the running service is deployed but not service-admitted.
 - This receipt does not claim the production-composition proof, which needs the deployed carrier.
 - M-H3 remains a pending disposition.

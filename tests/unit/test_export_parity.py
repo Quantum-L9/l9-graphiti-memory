@@ -13,6 +13,7 @@ Both converge on ``MemoryService.export_bundle``; the CLI writes the sealed
 JSON to a file (or stdout), the MCP door answers the tool call with the same
 bundle model. The bundle must verify on both paths.
 """
+
 from __future__ import annotations
 
 import json
