@@ -90,3 +90,19 @@ now; a value that stays above 0 means cleanup failures), `projection_lag_events`
 Record the fingerprint from the live-qualified database and set
 `L9_MEMORY_GRAPH_SCHEMA_FINGERPRINT`; readiness then fails closed if required
 constructs disappear or the adapter is pointed at a different database.
+
+## Deployment note: Community reader credential (2026-12-08, MEM-GQ1)
+
+The hosted GRAPH-ON deployment runs Neo4j Community. It uses decision (d) of
+lane MEM-GQ1 (`docs/campaigns/memory-12-07-26/lanes/MEM-GQ1.md`, section 1):
+the graph-intelligence reader authenticates as its own native user,
+`l9_graph_reader`, on the same instance, and Graphiti keeps its own credential.
+That satisfies the Community paragraph above: the reader's credential is
+distinct from Graphiti's.
+
+On Community, least privilege is **not** enforced by the server, because
+every user is implicitly an administrator. It rests on the static template
+registry and READ access-mode sessions. The Enterprise grants in
+"Least-privilege reader" remain the path to server-enforced least privilege.
+The reader password lives only in the secret store and the rendered
+`runtime.env`, never in this repository.
