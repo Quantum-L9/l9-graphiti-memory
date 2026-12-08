@@ -288,6 +288,19 @@ class MemoryCandidateIngestionResult(BaseModel):
     superseded_record_ids: list[UUID] = Field(default_factory=list)
 
 
+#: The five reuse attribution dimensions (ADR-110), in ladder order. Each is an
+#: evidence reference (an id or URI), never a boolean claim; absent means "not
+#: established".
+REUSE_ATTRIBUTION_FIELDS: tuple[str, ...] = (
+    "retrieval_ref",
+    "delivery_ref",
+    "influence_ref",
+    "action_ref",
+    "benefit_ref",
+)
+_EVIDENCE_REF_MAX_LENGTH = 2048
+
+
 class MemoryReuseEvent(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -295,6 +308,33 @@ class MemoryReuseEvent(BaseModel):
     record_id: UUID
     outcome: str = Field(min_length=1)
     body: dict[str, Any] = Field(default_factory=dict)
+    # ADR-110 attribution dimensions. Optional; absent means not established.
+    #: The search or hydrate receipt that returned the record.
+    retrieval_ref: str | None = Field(
+        default=None, min_length=1, max_length=_EVIDENCE_REF_MAX_LENGTH
+    )
+    #: What put the record into the agent's context.
+    delivery_ref: str | None = Field(
+        default=None, min_length=1, max_length=_EVIDENCE_REF_MAX_LENGTH
+    )
+    #: The agent's stated use of the record.
+    influence_ref: str | None = Field(
+        default=None, min_length=1, max_length=_EVIDENCE_REF_MAX_LENGTH
+    )
+    #: The resulting change, such as a commit or pull request.
+    action_ref: str | None = Field(default=None, min_length=1, max_length=_EVIDENCE_REF_MAX_LENGTH)
+    #: Independent evidence of benefit from an actor other than the reusing
+    #: agent. Never recorded as established on the reusing principal's word.
+    benefit_ref: str | None = Field(default=None, min_length=1, max_length=_EVIDENCE_REF_MAX_LENGTH)
+
+    def attribution(self) -> dict[str, str]:
+        """The attribution fields present on this event, in ladder order."""
+
+        return {
+            name: value
+            for name in REUSE_ATTRIBUTION_FIELDS
+            if (value := getattr(self, name)) is not None
+        }
 
 
 class MemoryReuseReceipt(BaseModel):
