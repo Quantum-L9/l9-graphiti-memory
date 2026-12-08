@@ -35,7 +35,7 @@ release cut must confirm it against `tests/regression/test_l1_sto_f03_schema_ver
 
 | PR | Commit | Effect |
 |---|---|---|
-| #288 | `ce23acc6` | MEM-I6 authorization witnesses for issue #269 (`tests/unit/test_authz_witnesses_269.py`) and receipt `docs/receipts/issue-269-authz-witnesses-2026-12-08.md`. No `src/` change: every witness passed on the unmodified source. |
+| #288 | `ce23acc6` | MEM-I6 authorization witnesses for issue #269 (`tests/unit/test_authz_witnesses_269.py`) and receipt `docs/receipts/issue-269-authz-witnesses-2026-12-08.md`. No `src/` change: every witness passed on the unmodified source. The live #269 fix is the operator's hosted grant derivation plus a redeploy; it is not in the package (see *Not in this release*). |
 | #285 | `a378ffad` | MEM-I3 event-time witnesses for #282 (`tests/unit/test_event_time_witnesses.py`) and receipt `docs/receipts/event-time-witnesses-2026-12-08.md`. |
 | #279 | `80cf0327` | Lifecycle-fidelity and native-census tests (`tests/unit/test_projection_lifecycle_fidelity.py`, `test_projection_manifest_default_glob_audit.py`, additions to `test_transport_reference_time.py`), with lane-M docs (M2–M4, `facts-v10.candidate.yaml` candidate only, `NATIVE_FEATURE_CENSUS.md`). |
 
@@ -90,8 +90,10 @@ These change the release workflows themselves. The candidate's
   3.4.6, and operator decision MEM11 is pending. #282 changes what the
   projection sends to Graphiti. Whether a live GRAPH-ON carrier is qualified
   for 3.4.6 is not claimed here.
-- **Hosted grant derivation.** Deriving the hosted service's grants is an
-  operator action outside this package and is not part of this release.
+- **Hosted grant derivation (the live #269 fix).** Deriving the hosted
+  service's grants, then redeploying, is an operator action outside this
+  package. It is not part of this release. #288 only witnesses that the
+  package's authorization already does what #269 needs.
 - **Protected version carriers.** The `Dockerfile` and `.l9/deployment.yaml`
   carriers wait on operator decision MEM18 (APPROVED pending). See
   `CARRIER_EDITS.md`.
