@@ -35,6 +35,10 @@ from .ranking import RankingPolicy
 #: The ``stores_failed`` key that names rows the canonical store could not
 #: decode (MEM-I8b).
 REFUSED_ROWS_STORE_KEY = "canonical"
+#: The ``stores_failed`` key that says the candidate window was truncated and no
+#: match was found inside it (MEM-I9): absence is not proven, so the receipt is
+#: PARTIAL, never an empty COMPLETE (L9-UNKNOWN-001).
+TRUNCATED_WINDOW_STORE_KEY = "candidate-window"
 
 
 def _matches_tags(record: MemoryRecord, tags: tuple[str, ...]) -> bool:
@@ -414,6 +418,15 @@ class RetrievalPlanner:
             reverse=True,
         )
         hits = hits[: request.limit]
+        if window_truncated and not hits and status is OperationStatus.COMPLETE:
+            # A full window with no match does not prove there is none: a match
+            # may lie beyond it. Reported through the existing stores_failed
+            # path, as unreadable rows are (MEM-I8b), so the receipt is PARTIAL
+            # and a consumer never reads it as proven-empty memory (MEM-I9).
+            stores_failed[TRUNCATED_WINDOW_STORE_KEY] = (
+                "candidate window truncated: no match within it, and a match may lie beyond it"
+            )
+            status = OperationStatus.PARTIAL
         returned = {hit.record.record_id for hit in hits}
         projection_evidence = tuple(
             ProjectionStrategyEvidence(
