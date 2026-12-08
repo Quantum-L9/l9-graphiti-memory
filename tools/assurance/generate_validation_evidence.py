@@ -112,8 +112,9 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # Re-pinned 104 -> 105 for ADR-105 (reviewed remaining-proof classification).
         # Re-pinned 105 -> 106 for ADR-106 (public probe bodies, U-011).
         # Re-pinned 107 -> 108 for ADR-108 (envelope-bound hook principal).
-        "108 ADRs complete and indexed",
-        r"PASS: 108 ADRs",
+        # Re-pinned 108 -> 109 for ADR-109 (hook continuation supersession).
+        "109 ADRs complete and indexed",
+        r"PASS: 109 ADRs",
     ),
     CheckSpec(
         "V-004",

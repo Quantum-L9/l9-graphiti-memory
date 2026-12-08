@@ -132,6 +132,7 @@ This directory is the binding decision ledger for the v2 memory replatform. The 
 | ADR-106 | [Public Probe Bodies and Connection-Secret Redaction](ADR-106-public-probe-bodies-and-connection-secret-redaction.md) | Proposed; accepted when merged by the decision owner |
 | ADR-107 | [Derived L9 Repository Grant Token](ADR-107-derived-l9-repository-grant-token.md) | Proposed; accepted when merged by the decision owner |
 | ADR-108 | [Envelope-Bound Hook Principal Over Client Credentials](ADR-108-envelope-bound-hook-principal.md) | Proposed; accepted when merged by the decision owner |
+| ADR-109 | [Hook-Written Continuations Append; Supersession Stays With MAINTAIN](ADR-109-hook-continuation-supersession.md) | Proposed; accepted when merged by the decision owner |
 
 ## Pending target amendments (Memory 3.0.0)
 
@@ -185,4 +186,4 @@ Run:
 python tools/assurance/validate_adrs.py
 ```
 
-The validator requires a contiguous ADR-001 through ADR-108 ledger and all mandatory sections.
+The validator requires a contiguous ADR-001 through ADR-109 ledger and all mandatory sections.
