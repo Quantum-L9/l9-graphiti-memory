@@ -142,6 +142,13 @@ class ContextBudgetAllocator:
                 f"token budget truncated hydration: {dropped_for_budget} of {len(search.hits)} "
                 "matching memory record(s) did not fit and were omitted"
             )
+        if search.candidate_window_truncated:
+            # The search's candidate window was full; sections hold only what
+            # matched inside it (MEM-I9). Its PARTIAL status carries through.
+            warnings.append(
+                "candidate window truncated: matching memory may lie beyond the "
+                "records this hydration searched"
+            )
         status = OperationStatus.DEFERRED if deferred else search.status
         digest = sha256_text(
             canonical_json(
