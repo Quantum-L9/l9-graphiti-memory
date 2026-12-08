@@ -112,7 +112,7 @@ superseded, provided the search returned it. The service's own
 `MemoryService.hydrate` (lines 1596 onward) is a relevance-ranked search
 bounded by `max_records`; it does not choose a continuation.
 
-## Options
+## Alternatives Considered
 
 ### Option A — hooks append; supersession stays with the maintenance principal
 
@@ -182,9 +182,9 @@ writing principal).
   The conditions would also become a second lifecycle authority beside
   `_LIFECYCLE_TRANSITIONS` (lines 157–164).
 
-## Decision (proposed)
+## Decision
 
-**Option A.** Hook-written and relay-carried continuations append. They are
+Proposed: **Option A.** Hook-written and relay-carried continuations append. They are
 admitted under WRITE without `supersedes`. Retiring older continuations of a
 chain is a bounded maintenance operation under MAINTAIN (ADR-075), run inside
 the Memory deployment boundary (MEM1). No hook grant, agent-door grant or
@@ -195,6 +195,30 @@ MAINTAIN transition into WRITE, a grant widening and a new primitive. Option A
 reaches the same chain through authority that already exists. The only cost is
 the delay between write and consolidation, and hydrate's reader does not depend
 on that consolidation.
+
+## Rejected Alternatives
+
+- **Option B** (above): rejected because it moves the ACTIVE → SUPERSEDED
+  transition from MAINTAIN into WRITE and adds an admission primitive.
+- **Grant MAINTAIN to the hook principal** (a `maintain_namespaces` field on
+  `HookPrincipalBinding`, lines 113–125): not evaluated as an option. It widens
+  a hook grant, which operator decisions MEM3 and MEM9 forbid for this lane, and
+  it gives automatic callers the authority ADR-075 withholds from writers.
+- **Grant MAINTAIN through the OAuth or signed-assertion agent door:** rejected
+  for the same reason. The signed-assertion door refuses that key by design
+  (`signed_assertion.py` lines 73–76).
+
+## Invariants
+
+- Superseding a record requires MAINTAIN on its namespace
+  (`memory_service.py` lines 157–164, 474–510). Unchanged.
+- No hook principal and no agent door gains MAINTAIN, and no hook envelope
+  gains an operation, record class or namespace.
+- A continuation chain is ordered by the canonical record's `created_at`, never
+  by a capsule's own clock (CG `ops/memory/hydration.py` lines 250–337).
+- Consolidation is additive: superseded continuations keep their content,
+  evidence and history (ADR-075 *Consolidation is additive*).
+- No automatic Memory read is added (MEM3, MEM8).
 
 ## Consequences
 
@@ -208,6 +232,23 @@ on that consolidation.
 - The `local` carrier keeps its MAINTAIN over its own write namespace
   (`runtime.py` line 500) and may keep superseding locally. That is unchanged and
   outside §8.12 item 6's hosted chain.
+
+## Security Impact
+
+Neutral to positive. No grant, envelope or door gains authority. Option A keeps
+the rule that a writer cannot retire shared records. ADR-075 adopted that rule so
+that one writer's credentials cannot rewrite what others wrote. A hook
+principal, which has no actor and is shared by every hooked session, stays
+unable to retire any record.
+
+## Migration Impact
+
+None in this record. Today, on the hosted store, continuations that name a
+predecessor are rejected and were never stored, so there is nothing to migrate.
+Continuations that were admitted stay ACTIVE until the follow-up maintenance
+operation consolidates them. CG keeps its current behavior until follow-up 4
+ships. Until then, hosted and relay closes after a session's first continuation
+keep being rejected.
 
 ## Follow-up work (not in this lane)
 
@@ -239,7 +280,7 @@ Cursor-Governance (routed by the CTO; nothing here edits CG):
    is one chain ordered by `created_at`, and the Memory maintenance principal
    performs its supersession.
 
-## Validation requirements (for acceptance)
+## Validation Requirements
 
 - A hosted-door integration test shows that a hook principal's continuation
   naming a predecessor is `REJECTED` today with `SUPERSEDE_REQUIRES_MAINTAIN`,
@@ -249,6 +290,19 @@ Cursor-Governance (routed by the CTO; nothing here edits CG):
   unchanged in content.
 - No test, grant or envelope grants MAINTAIN to a hook principal or an agent
   door.
+
+## Rollback Conditions
+
+Reject or supersede this decision if any of these holds:
+- The Memory owner authorizes a hook or agent-door MAINTAIN grant by a separate
+  decision.
+- Consolidation cannot be scheduled inside the Memory deployment boundary, so
+  continuations would accumulate without bound.
+- Hydrate retrieval measurably misses the newest continuation because older
+  ACTIVE ones crowd the search.
+
+Rolling back this record changes no code. The follow-up work is where code
+would change.
 
 ## Supersedes / Superseded By
 
