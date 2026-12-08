@@ -5,9 +5,9 @@ Operator decision MEM17. This is preparation, not admission. No version carrier
 is bumped here, and nothing is tagged, published or deployed.
 
 **Range.** `v3.4.5` (`e2784039bdd65c998af249dea46c3f91cd7ee08f`) to `origin/main`
-`4013e932` as of 2026-12-08, from `git log v3.4.5..origin/main`: 22 commits. The
+`ce23acc6` as of 2026-12-08, from `git log v3.4.5..origin/main`: 23 commits. The
 release cut takes `main` at its head when the cut happens. Anything merged after
-`4013e932` must be added here before the receipt is filled.
+`ce23acc6` must be added here before the receipt is filled.
 
 ## Corrections (change package behavior)
 
@@ -35,6 +35,7 @@ release cut must confirm it against `tests/regression/test_l1_sto_f03_schema_ver
 
 | PR | Commit | Effect |
 |---|---|---|
+| #288 | `ce23acc6` | MEM-I6 authorization witnesses for issue #269 (`tests/unit/test_authz_witnesses_269.py`) and receipt `docs/receipts/issue-269-authz-witnesses-2026-12-08.md`. No `src/` change: every witness passed on the unmodified source. |
 | #285 | `a378ffad` | MEM-I3 event-time witnesses for #282 (`tests/unit/test_event_time_witnesses.py`) and receipt `docs/receipts/event-time-witnesses-2026-12-08.md`. |
 | #279 | `80cf0327` | Lifecycle-fidelity and native-census tests (`tests/unit/test_projection_lifecycle_fidelity.py`, `test_projection_manifest_default_glob_audit.py`, additions to `test_transport_reference_time.py`), with lane-M docs (M2–M4, `facts-v10.candidate.yaml` candidate only, `NATIVE_FEATURE_CENSUS.md`). |
 

@@ -9,7 +9,8 @@ below changes in one commit, the way `e2784039` ("…; release 3.4.5") changed
 (`git show e2784039 -U0`), checked against
 `git grep -n -E '3\.4\.5|3\\\.4\\\.5' origin/main` at `4013e932` (excluding
 `docs/receipts/`, `docs/campaigns/` and `docs/adr/`). Line numbers are
-`origin/main` `4013e932`.
+`origin/main` `4013e932`. They are unchanged at `ce23acc6` (#288 touched no carrier
+file: `git diff --quiet 4013e932 ce23acc6 -- <carrier paths>`).
 
 ## Protected (operator decision MEM18 — APPROVED pending)
 
@@ -64,6 +65,7 @@ Notes:
 | `docs/graph-intelligence/NATIVE_FEATURE_CENSUS.md:8` | L9_META `version:` stamp of that document, not the package version. |
 | `tests/unit/test_event_time_witnesses.py:8`, `tests/unit/test_projection_lifecycle_fidelity.py:8`, `tests/unit/test_readiness_offload.py:8`, `tests/unit/test_reuse_operation_result.py:8`, `tests/unit/test_transport_reference_time.py:8` | L9_META `version:` stamps of those test files. |
 | `tests/unit/test_learning_loop_capture.py:87` | Prose citing the 3.4.5 receipt as historical evidence. |
+| `tests/unit/test_authz_witnesses_269.py:8`, `:49` (from #288) | L9_META stamp, and a comment naming the grant the hosted subject held on 3.4.5. |
 | `docs/receipts/l9-memory-release-3.4.5.md` (whole file) | The 3.4.5 admission record. It is never edited for a later release. |
 
 ## Tests that bind the carriers

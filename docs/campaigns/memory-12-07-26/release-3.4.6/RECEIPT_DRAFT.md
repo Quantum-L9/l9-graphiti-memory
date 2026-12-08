@@ -31,7 +31,7 @@ branch (ADR-094). It does not move or recreate any earlier tag.
 | Package | `l9-graphite-memory` `3.4.6` |
 | Admitted source | `<to fill at cut: 40-hex commit of the carrier commit>` |
 | Admitted source tree | `<to fill at cut: git rev-parse <admitted source>^{tree}>` |
-| Merged pull requests | #274, #282 and #286 (corrections); #276, #277, #278, #279, #280, #281, #283, #284, #285 and #287; dependency updates #270, #271, #272 and #273; and the pull request carrying this receipt (3.4.6 version carriers). Add any pull request merged after `4013e932` before the cut |
+| Merged pull requests | #274, #282 and #286 (corrections); #276, #277, #278, #279, #280, #281, #283, #284, #285, #287 and #288; dependency updates #270, #271, #272 and #273; and the pull request carrying this receipt (3.4.6 version carriers). Add any pull request merged after `ce23acc6` before the cut |
 | Schema | `MEMORY_SCHEMA_VERSION` `2.2.0` (to confirm at cut; see Compatibility) |
 | Control plane | `memory-control-plane/v1` (unchanged) |
 | Admission policy | `memory-admission/v4` (unchanged) |
