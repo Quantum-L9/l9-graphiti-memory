@@ -124,13 +124,17 @@ def test_every_unbound_receipt_is_refused(mutate, expected) -> None:
     assert any(expected in item for item in found), found
 
 
-def test_a_recorded_exception_admits_a_shared_credential_only_by_reference() -> None:
+def test_a_recorded_exception_never_admits_a_shared_credential() -> None:
+    """Decision (d) (CTO ANSWER MEM-Q29, lane spec section 1) did not choose the
+    shared-credential exception (c): an exception_ref must not bind a receipt whose
+    reader shares Graphiti's credential (auditor, memory#300)."""
+
     def shared(receipt: dict) -> None:
         receipt["credential_separation"].update(
             writer_user="l9_graph_reader", exception_ref="docs/graph-intelligence/NEO4J_BINDING.md"
         )
 
-    assert _mutated(shared) == []
+    assert _mutated(shared), "a shared reader/writer credential bound despite decision (d)"
 
 
 @pytest.mark.parametrize(
@@ -157,3 +161,41 @@ def test_the_command_exits_nonzero_on_a_violation(tmp_path, capsys) -> None:
     assert main([str(receipt), "--commit", COMMIT, "--profile", str(profile)]) == 0
     assert main([str(receipt), "--commit", "e" * 40, "--profile", str(profile)]) == 1
     assert "not the commit being admitted" in capsys.readouterr().err
+
+
+# --- Auditor findings (memory#300 @60febf6, CTO MEM-A42) ---------------------
+# Criteria: the binder accepts only separated credentials and no credential
+# field. Every value below is a scanner-safe sentinel, never credential-shaped.
+
+
+def test_audit_mem_gq1_a_shared_credential_is_refused_even_with_an_exception_ref() -> None:
+    """``graph_on_receipt.py:139-144`` binds reader_user == writer_user whenever
+    ``exception_ref`` is any non-empty string, so a receipt for the rejected
+    option (c) binds and can gate activation."""
+
+    def shared(receipt: dict) -> None:
+        receipt["credential_separation"] = {
+            "reader_user": "neo4j",
+            "writer_user": "neo4j",
+            "exception_ref": "docs/graph-intelligence/NEO4J_BINDING.md",
+        }
+
+    assert _mutated(shared), "a shared reader/writer credential bound despite decision (d)"
+
+
+@pytest.mark.parametrize(
+    ("place", "key"),
+    [("substrate", "neo4j_auth"), ("credential_separation", "neo4j_auth"), (None, "NEO4J_AUTH")],
+)
+def test_audit_mem_gq1_a_neo4j_auth_field_is_refused(place: str | None, key: str) -> None:
+    """``NEO4J_AUTH`` carries the substrate's credential
+    (``tools/ci/c1_graph_ops.sh:166-177``); the credential-field pattern
+    (``graph_on_receipt.py:65-67``) has no ``auth`` term, so a receipt carrying
+    it binds. The value is a redaction sentinel: the field name is the finding."""
+
+    def carry(receipt: dict) -> None:
+        target = receipt if place is None else receipt[place]
+        target[key] = "redacted-sentinel"
+
+    found = _mutated(carry)
+    assert any("credential-shaped field" in item for item in found), found
