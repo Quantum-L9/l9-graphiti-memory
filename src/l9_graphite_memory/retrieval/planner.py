@@ -32,6 +32,10 @@ from .deadline import DeadlineExceeded, deadline_expired, is_deadline_interrupt
 from .query_classifier import QueryClassifier
 from .ranking import RankingPolicy
 
+#: The ``stores_failed`` key that names rows the canonical store could not
+#: decode (MEM-I8b).
+REFUSED_ROWS_STORE_KEY = "canonical"
+
 
 def _matches_tags(record: MemoryRecord, tags: tuple[str, ...]) -> bool:
     """True when every requested tag is on the record (tags are a selector)."""
@@ -216,6 +220,14 @@ class RetrievalPlanner:
         try:
             window = self.store.search_record_window(tenant_id, request, namespaces)
             window_truncated = window.truncated
+            if window.refused:
+                # A stored row the schema registry could not decode is reported,
+                # never silently dropped; it makes the receipt PARTIAL through the
+                # existing stores_failed path (MEM-I8b, CTO answer MEM-Q20).
+                stores_failed[REFUSED_ROWS_STORE_KEY] = (
+                    f"{len(window.refused)} unreadable stored row(s): "
+                    + ", ".join(row.record_id for row in window.refused)
+                )
             records = [record for record in window.records if _matches_selectors(record, request)]
             stores_succeeded.append(self.store.name)
             if temporal_selector and "temporal-filter" in classification.strategies:

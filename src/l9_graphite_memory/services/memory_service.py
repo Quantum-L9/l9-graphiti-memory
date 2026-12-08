@@ -120,7 +120,7 @@ from l9_graphite_memory.ports import (
     SystemClock,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
-from l9_graphite_memory.ports.record_store import REFERENCE_LOOKUP_MAX_IDS
+from l9_graphite_memory.ports.record_store import REFERENCE_LOOKUP_MAX_IDS, refused_rows
 from l9_graphite_memory.projections.runtime import (
     ProjectionRuntime,
     ProjectionTargetBinding,
@@ -129,6 +129,7 @@ from l9_graphite_memory.projections.runtime import (
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
 from l9_graphite_memory.retrieval import ContextBudgetAllocator, RetrievalPlanner
 from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
+from l9_graphite_memory.retrieval.planner import REFUSED_ROWS_STORE_KEY
 from l9_graphite_memory.services.corrections import (
     STABLE_KEY_PREFIXES,
     correction_distances,
@@ -1670,6 +1671,11 @@ class MemoryService:
             for hit in search.hits
             if hit.record.record_id in served and (pending := pending_corrections(hit.matched_by))
         ]
+        # A canonical row the store could not decode (MEM-I8b): the search is
+        # already PARTIAL, and hydrate says why in its existing warnings.
+        refused = search.stores_failed.get(REFUSED_ROWS_STORE_KEY)
+        if refused is not None:
+            notes.append(f"canonical store: {refused}")
         if not notes:
             return result
         return result.model_copy(update={"warnings": (*result.warnings, *notes)})
@@ -1686,8 +1692,9 @@ class MemoryService:
     def _snapshot_digest(records: tuple[MemoryRecord, ...] | list[MemoryRecord]) -> str:
         # Delegates so the service and every store adapter digest a namespace
         # identically; the stores re-verify this value inside their own
-        # committing transaction (ADR-079).
-        return snapshot_digest(records)
+        # committing transaction (ADR-079). Rows the store could not decode
+        # are digested by their stored JSON on both sides (MEM-I8b).
+        return snapshot_digest(records, refused_rows(records))
 
     def conflicts(self, principal: MemoryPrincipal, namespace: str) -> ConflictReport:
         self.namespace_policy.require(principal, AuthorizationAction.READ, namespace)
@@ -2612,6 +2619,10 @@ class MemoryService:
             else None
         )
         return MemoryListReceipt(
+            # A page holding a row the store could not decode is incomplete,
+            # never a silent COMPLETE (MEM-I8b). The list receipt has no detail
+            # field, so PARTIAL is the whole report.
+            status=OperationStatus.PARTIAL if page.refused else OperationStatus.COMPLETE,
             namespaces_authorized=namespaces,
             states=states,
             memory_classes=request.memory_classes,

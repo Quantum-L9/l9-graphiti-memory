@@ -60,6 +60,7 @@ from l9_graphite_memory.errors import (
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
     REFERENCE_LOOKUP_LIMIT,
+    RecordList,
     SearchCandidateWindow,
     require_reference_lookup,
     search_candidate_window,
@@ -417,7 +418,8 @@ class InMemoryRecordStore:
             and (not state_set or record.state in state_set)
         ]
         ordered = sorted(records, key=lambda item: item.temporal.recorded_at, reverse=True)
-        return ordered if limit is None else ordered[:limit]
+        # This store holds decoded records, so no row is ever refused (MEM-I8b).
+        return RecordList(ordered if limit is None else ordered[:limit])
 
     def list_record_page(
         self,
