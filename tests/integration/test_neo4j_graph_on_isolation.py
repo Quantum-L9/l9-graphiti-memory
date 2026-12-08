@@ -73,7 +73,8 @@ MANIFEST = ROOT / "config" / "projections" / "facts-v9.yaml"
 
 # Sentinels, not credentials: each is asserted to stay on its own side.
 GRAPH_PASSWORD = "graph-reader-sentinel-6b1f"
-CANONICAL_DSN = "postgresql://canonical:canonical-sentinel-93ad@canonical-db:5432/memory"
+# Host and database only: a userinfo part would be a credential-shaped literal.
+CANONICAL_DSN = "postgresql://canonical-sentinel-93ad.invalid:5432/canonical_sentinel_db"
 NAMESPACE = "graph-on-isolation"
 
 
@@ -206,7 +207,7 @@ def test_only_the_reader_sees_the_graph_credential_and_never_the_canonical_one(g
     assert construction["auth"] == (environment["L9_MEMORY_GRAPH_NEO4J_USER"], GRAPH_PASSWORD)
     flattened = json.dumps(construction, default=str)
     assert "canonical-sentinel" not in flattened
-    assert "canonical-db" not in flattened
+    assert "canonical_sentinel_db" not in flattened
 
 
 def test_graph_failure_degrades_truthfully_and_canonical_stays_online(graph_on) -> None:
