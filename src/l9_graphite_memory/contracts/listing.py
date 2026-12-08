@@ -212,15 +212,38 @@ def decode_list_cursor(token: str, *, filter_digest: str) -> ListPosition:
 
 
 @dataclass(frozen=True)
+class RefusedRow:
+    """A stored row that ``SchemaRegistry.read_record`` refused (MEM-I8b).
+
+    Internal to the store port: no MCP or CLI response schema carries it.
+    ``record_id`` is the row's stored ``record_id`` column; ``stored_digest``
+    is the SHA-256 of the row's stored ``record_json`` text, so a change to
+    the stored row changes the digest even though it cannot be decoded.
+    """
+
+    record_id: str
+    stored_digest: str
+
+    @classmethod
+    def of(cls, record_id: object, record_json: str) -> RefusedRow:
+        return cls(
+            record_id=str(record_id),
+            stored_digest=hashlib.sha256(record_json.encode("utf-8")).hexdigest(),
+        )
+
+
+@dataclass(frozen=True)
 class RecordPage:
     """One page read by a store, and whether another page follows.
 
     A store proves ``has_more`` by reading one row past the limit; it never
-    guesses.
+    guesses. ``refused`` names rows of the page that could not be decoded;
+    they are reported, never silently dropped (MEM-I8b).
     """
 
     records: tuple[MemoryRecord, ...]
     has_more: bool
+    refused: tuple[RefusedRow, ...] = ()
 
 
 class MemoryListReceipt(BaseModel):
@@ -254,6 +277,7 @@ __all__ = [
     "MemoryListReceipt",
     "MemoryListRequest",
     "RecordPage",
+    "RefusedRow",
     "decode_list_cursor",
     "encode_list_cursor",
     "list_order_key",

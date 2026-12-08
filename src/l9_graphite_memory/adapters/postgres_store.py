@@ -22,6 +22,8 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
+from pydantic import ValidationError
+
 from l9_graphite_memory.contracts import (
     LEGACY_PROVIDER_TYPE,
     ArchiveReceipt,
@@ -55,6 +57,7 @@ from l9_graphite_memory.contracts.listing import (
     ListPosition,
     ListSelectors,
     RecordPage,
+    RefusedRow,
 )
 from l9_graphite_memory.errors import (
     ConfigurationError,
@@ -63,10 +66,12 @@ from l9_graphite_memory.errors import (
     ProjectionLinkConflict,
     StoreConnectionError,
     StoreError,
+    UnsupportedSchemaVersion,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
     REFERENCE_LOOKUP_LIMIT,
+    RecordList,
     SearchCandidateWindow,
     require_reference_lookup,
     search_candidate_window,
@@ -100,7 +105,7 @@ log = logging.getLogger("l9.memory.store.postgres")
 # fragments below, so no value is ever formatted into a statement: every value
 # travels as a bound parameter.
 _SEARCH_RECORDS_PREDICATES = (
-    "SELECT record_json FROM memory_records "
+    "SELECT record_id, record_json FROM memory_records "
     "WHERE tenant_id = %s AND namespace IN %s AND state IN %s "
     "AND confidence_score >= %s AND valid_from <= %s "
     "AND (valid_to IS NULL OR valid_to > %s) AND recorded_at <= %s"
@@ -224,7 +229,7 @@ def _compose_search(request: MemorySearchRequest) -> tuple[str, list[Any]]:
 # compared and sorted under the "C" collation so its order is the byte order of
 # the canonical UUID text on every database, as in the other stores.
 _LIST_PAGE_PREDICATES = (
-    "SELECT record_json FROM memory_records "
+    "SELECT record_id, record_json FROM memory_records "
     "WHERE tenant_id = %s AND namespace IN %s AND state IN %s"
 )
 _LIST_PAGE_AFTER = ' AND (recorded_at > %s OR (recorded_at = %s AND record_id COLLATE "C" > %s))'
@@ -269,7 +274,7 @@ def _compose_list(selectors: ListSelectors) -> tuple[str, list[Any]]:
 
 
 _LIST_RECORDS_PREDICATES = (
-    "SELECT record_json FROM memory_records WHERE tenant_id = %s AND namespace = %s"
+    "SELECT record_id, record_json FROM memory_records WHERE tenant_id = %s AND namespace = %s"
 )
 _LIST_RECORDS_SQL = _LIST_RECORDS_PREDICATES + _SEARCH_RECORDS_ORDER
 _LIST_RECORDS_BY_STATE_SQL = _LIST_RECORDS_PREDICATES + " AND state IN %s" + _SEARCH_RECORDS_ORDER
@@ -935,6 +940,25 @@ class PostgresRecordStore:
     def _row_to_record(row: Any) -> MemoryRecord:
         return schema_registry.read_record(json.loads(str(row["record_json"])))
 
+    @staticmethod
+    def _decode_rows(rows: list[Any]) -> tuple[list[MemoryRecord], tuple[RefusedRow, ...]]:
+        """Decode rows one at a time; a refused row is reported, not fatal (MEM-I8b).
+
+        ``SchemaRegistry.read_record`` refuses a row it cannot upcast or
+        validate (``UnsupportedSchemaVersion``, or a validation error). That
+        row is returned as a ``RefusedRow`` so the rest of the namespace still
+        reads; any other failure still propagates.
+        """
+
+        records: list[MemoryRecord] = []
+        refused: list[RefusedRow] = []
+        for row in rows:
+            try:
+                records.append(PostgresRecordStore._row_to_record(row))
+            except (UnsupportedSchemaVersion, ValidationError):
+                refused.append(RefusedRow.of(row["record_id"], str(row["record_json"])))
+        return records, tuple(refused)
+
     def _require_phase_lock_snapshot(self, tx: Any, expected: PhaseLockPrecondition) -> None:
         """Serialize on the namespace, then re-verify the snapshot in-transaction.
 
@@ -954,7 +978,10 @@ class PostgresRecordStore:
             _PHASE_LOCK_SNAPSHOT_SQL,
             (expected.tenant_id, expected.namespace, MemoryState.ACTIVE.value),
         )
-        current = snapshot_digest([self._row_to_record(row) for row in tx.fetchall()])
+        # The same representation the service digests (MEM-I8b): decoded
+        # records plus each refused row's stored-JSON digest.
+        records, refused = self._decode_rows(tx.fetchall())
+        current = snapshot_digest(records, refused)
         if current != expected.expected_snapshot_digest:
             raise PhaseLockSnapshotConflict(
                 "namespace changed after phase-lock verification: "
@@ -1273,10 +1300,12 @@ class PostgresRecordStore:
         with self._cursor() as cursor:
             cursor.execute(statement, params)
             rows = cursor.fetchall()
+        records, refused = self._decode_rows(rows[:window])
         return SearchCandidateWindow(
-            records=tuple(self._row_to_record(row) for row in rows[:window]),
+            records=tuple(records),
             window=window,
             truncated=len(rows) > window,
+            refused=refused,
         )
 
     def list_records(
@@ -1302,7 +1331,8 @@ class PostgresRecordStore:
         with self._cursor() as cursor:
             cursor.execute(statement, params)
             rows = cursor.fetchall()
-        return [self._row_to_record(row) for row in rows]
+        records, refused = self._decode_rows(rows)
+        return RecordList(records, refused)
 
     def list_record_page(
         self,
@@ -1332,9 +1362,11 @@ class PostgresRecordStore:
         with self._cursor() as cursor:
             cursor.execute(statement, params)
             rows = cursor.fetchall()
+        records, refused = self._decode_rows(rows[:limit])
         return RecordPage(
-            records=tuple(self._row_to_record(row) for row in rows[:limit]),
+            records=tuple(records),
             has_more=len(rows) > limit,
+            refused=refused,
         )
 
     def list_expired(

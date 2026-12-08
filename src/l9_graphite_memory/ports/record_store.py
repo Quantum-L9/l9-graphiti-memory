@@ -48,6 +48,7 @@ from l9_graphite_memory.contracts.listing import (
     ListPosition,
     ListSelectors,
     RecordPage,
+    RefusedRow,
 )
 
 from .phase_lock import PhaseLockPrecondition
@@ -120,6 +121,30 @@ class SearchCandidateWindow:
     records: tuple[MemoryRecord, ...]
     window: int
     truncated: bool
+    #: Rows in the window that could not be decoded (MEM-I8b): reported,
+    #: never silently dropped.
+    refused: tuple[RefusedRow, ...] = ()
+
+
+class RecordList(list[MemoryRecord]):
+    """``list_records`` result: the decoded records plus any refused rows.
+
+    A ``list`` so every existing caller is unchanged; ``refused`` names the
+    rows of the namespace that ``SchemaRegistry.read_record`` refused
+    (MEM-I8b). Internal to the store port.
+    """
+
+    def __init__(
+        self, records: Sequence[MemoryRecord] = (), refused: Sequence[RefusedRow] = ()
+    ) -> None:
+        super().__init__(records)
+        self.refused: tuple[RefusedRow, ...] = tuple(refused)
+
+
+def refused_rows(records: Sequence[MemoryRecord]) -> tuple[RefusedRow, ...]:
+    """The refused rows a store read reported alongside *records*, if any."""
+
+    return tuple(getattr(records, "refused", ()))
 
 
 class RecordStore(Protocol):
@@ -258,6 +283,10 @@ class RecordStore(Protocol):
         limit: int | None = 1_000,
     ) -> list[MemoryRecord]:
         """Most-recent-first records in one namespace.
+
+        A store returns a :class:`RecordList`: a row ``SchemaRegistry`` refuses
+        is reported in ``refused`` and the rest of the namespace still reads
+        (MEM-I8b).
 
         ``limit=None`` returns every matching record. The phase-lock snapshot
         digest is computed over the complete active set, so the service must be

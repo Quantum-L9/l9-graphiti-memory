@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+from pydantic import ValidationError
+
 from l9_graphite_memory.contracts import (
     LEGACY_PROVIDER_TYPE,
     ArchiveReceipt,
@@ -56,16 +58,19 @@ from l9_graphite_memory.contracts.listing import (
     ListPosition,
     ListSelectors,
     RecordPage,
+    RefusedRow,
 )
 from l9_graphite_memory.errors import (
     IdempotencyConflict,
     PhaseLockSnapshotConflict,
     ProjectionLinkConflict,
     StoreError,
+    UnsupportedSchemaVersion,
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
     REFERENCE_LOOKUP_LIMIT,
+    RecordList,
     SearchCandidateWindow,
     require_reference_lookup,
     search_candidate_window,
@@ -767,11 +772,14 @@ class SQLiteRecordStore:
         self, tx: sqlite3.Connection, expected: PhaseLockPrecondition
     ) -> None:
         rows = tx.execute(
-            "SELECT record_json FROM memory_records "
+            "SELECT record_id, record_json FROM memory_records "
             "WHERE tenant_id = ? AND namespace = ? AND state = ?",
             (expected.tenant_id, expected.namespace, MemoryState.ACTIVE.value),
         ).fetchall()
-        current = snapshot_digest([self._row_to_record(row) for row in rows])
+        # The same representation the service digests (MEM-I8b): decoded
+        # records plus each refused row's stored-JSON digest.
+        records, refused = self._decode_rows(rows)
+        current = snapshot_digest(records, refused)
         if current != expected.expected_snapshot_digest:
             raise PhaseLockSnapshotConflict(
                 "namespace changed after phase-lock verification: "
@@ -791,6 +799,32 @@ class SQLiteRecordStore:
     def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
         raw = json.loads(SQLiteRecordStore._named_cell(row, "record_json"))
         return schema_registry.read_record(raw)
+
+    @staticmethod
+    def _decode_rows(
+        rows: list[sqlite3.Row],
+    ) -> tuple[list[MemoryRecord], tuple[RefusedRow, ...]]:
+        """Decode rows one at a time; a refused row is reported, not fatal (MEM-I8b).
+
+        ``SchemaRegistry.read_record`` refuses a row it cannot upcast or
+        validate (``UnsupportedSchemaVersion``, or a validation error). That
+        row is returned as a ``RefusedRow`` so the rest of the namespace still
+        reads; any other failure still propagates.
+        """
+
+        records: list[MemoryRecord] = []
+        refused: list[RefusedRow] = []
+        for row in rows:
+            try:
+                records.append(SQLiteRecordStore._row_to_record(row))
+            except (UnsupportedSchemaVersion, ValidationError):
+                refused.append(
+                    RefusedRow.of(
+                        SQLiteRecordStore._named_cell(row, "record_id"),
+                        SQLiteRecordStore._named_cell(row, "record_json"),
+                    )
+                )
+        return records, tuple(refused)
 
     def get_record(self, record_id: UUID) -> MemoryRecord | None:
         row = (
@@ -977,14 +1011,16 @@ class SQLiteRecordStore:
                 "NOT IN (SELECT held.value FROM json_each(memory_records.tags_json) AS held))"
             )
             params.append(json.dumps(list(request.tags)))
-        sql = f"SELECT record_json FROM memory_records WHERE {' AND '.join(where)} ORDER BY recorded_at DESC LIMIT ?"
+        sql = f"SELECT record_id, record_json FROM memory_records WHERE {' AND '.join(where)} ORDER BY recorded_at DESC LIMIT ?"
         # One row past the window proves whether the window was exhausted.
         params.append(window + 1)
         rows = self._connection().execute(sql, params).fetchall()
+        records, refused = self._decode_rows(rows[:window])
         return SearchCandidateWindow(
-            records=tuple(self._row_to_record(row) for row in rows[:window]),
+            records=tuple(records),
             window=window,
             truncated=len(rows) > window,
+            refused=refused,
         )
 
     def list_records(
@@ -996,7 +1032,10 @@ class SQLiteRecordStore:
         limit: int | None = 1_000,
     ) -> list[MemoryRecord]:
         params: list[Any] = [tenant_id, namespace]
-        sql = "SELECT record_json FROM memory_records WHERE tenant_id = ? AND namespace = ?"
+        sql = (
+            "SELECT record_id, record_json FROM memory_records "
+            "WHERE tenant_id = ? AND namespace = ?"
+        )
         if states:
             marks = ",".join("?" for _ in states)
             sql += f" AND state IN ({marks})"
@@ -1006,7 +1045,8 @@ class SQLiteRecordStore:
             sql += " LIMIT ?"
             params.append(limit)
         rows = self._connection().execute(sql, params).fetchall()
-        return [self._row_to_record(row) for row in rows]
+        records, refused = self._decode_rows(rows)
+        return RecordList(records, refused)
 
     def list_record_page(
         self,
@@ -1055,14 +1095,16 @@ class SQLiteRecordStore:
             position = _dt(after.recorded_at)
             params.extend([position, position, after.record_id])
         sql = (
-            f"SELECT record_json FROM memory_records WHERE {' AND '.join(where)} "
+            f"SELECT record_id, record_json FROM memory_records WHERE {' AND '.join(where)} "
             "ORDER BY recorded_at ASC, record_id ASC LIMIT ?"
         )
         params.append(limit + 1)
         rows = self._connection().execute(sql, params).fetchall()
+        records, refused = self._decode_rows(rows[:limit])
         return RecordPage(
-            records=tuple(self._row_to_record(row) for row in rows[:limit]),
+            records=tuple(records),
             has_more=len(rows) > limit,
+            refused=refused,
         )
 
     def transition_state(

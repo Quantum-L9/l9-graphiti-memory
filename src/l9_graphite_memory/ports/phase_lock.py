@@ -31,30 +31,40 @@ from dataclasses import dataclass
 
 from l9_graphite_memory.admission.normalization import canonical_json, sha256_text
 from l9_graphite_memory.contracts import MemoryRecord
+from l9_graphite_memory.contracts.listing import RefusedRow
 
 
-def snapshot_digest(records: Sequence[MemoryRecord]) -> str:
+def snapshot_digest(
+    records: Sequence[MemoryRecord], refused: Sequence[RefusedRow] = ()
+) -> str:
     """Digest a namespace's records, stable under store iteration order.
 
     Sorting by ``record_id`` keeps the value independent of the order a given
     backend happens to return rows in, so the service and every adapter agree.
+
+    ``refused`` (MEM-I8b) are active rows the schema registry could not decode.
+    Each contributes ``{"record_id", "refused_record_json_sha256"}``, sorted
+    with the decoded entries by ``record_id``, so changing a refused row changes
+    the digest. With no refused rows the input list, and so the digest, is
+    byte-identical to the digest before MEM-I8b.
     """
 
-    return sha256_text(
-        canonical_json(
-            [
-                {
-                    "record_id": str(record.record_id),
-                    "digest": record.normalized_digest,
-                    "state": record.state.value,
-                    "valid_from": record.temporal.valid_from,
-                    "valid_to": record.temporal.valid_to,
-                    "recorded_at": record.temporal.recorded_at,
-                }
-                for record in sorted(records, key=lambda item: str(item.record_id))
-            ]
-        )
+    entries: list[dict[str, object]] = [
+        {
+            "record_id": str(record.record_id),
+            "digest": record.normalized_digest,
+            "state": record.state.value,
+            "valid_from": record.temporal.valid_from,
+            "valid_to": record.temporal.valid_to,
+            "recorded_at": record.temporal.recorded_at,
+        }
+        for record in records
+    ]
+    entries.extend(
+        {"record_id": row.record_id, "refused_record_json_sha256": row.stored_digest}
+        for row in refused
     )
+    return sha256_text(canonical_json(sorted(entries, key=lambda entry: str(entry["record_id"]))))
 
 
 @dataclass(frozen=True)
