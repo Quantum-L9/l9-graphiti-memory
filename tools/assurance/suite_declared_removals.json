@@ -98,6 +98,10 @@
 		{
 			"node_id": "tests/unit/test_event_time_witnesses.py::test_d_legacy_v1_flat_event_time_is_refused_never_replaced[valid_from]",
 			"reason": "MEM15 Q2: flat v1 valid_from is now readable (MEM-I8, upcasters.V1_FLAT_KEYS), so the refusal this case asserted no longer holds. Replaced by tests/unit/test_v1_reader_shape.py::test_each_flat_v1_key_now_reads[valid_from] and tests/unit/test_v1_reader_shape.py::test_a_full_flat_v1_row_maps_every_key, which assert a flat valid_from becomes temporal.valid_from. The reference_time and timestamp cases of this test are unchanged and still assert refusal."
+		},
+		{
+			"node_id": "tests/regression/test_l1_sto_f01_search_window.py::test_search_receipt_truncation_defaults_to_not_truncated",
+			"reason": "MEM-Q27: renamed to test_search_receipt_truncation_defaults_to_not_reported; default became None (F2, ADR-039 amendment 2026-12-08). Covered by tests/regression/test_l1_sto_f01_search_window.py::test_search_receipt_truncation_defaults_to_not_reported plus tests/unit/test_mem_i9_truncated_window.py."
 		}
 	]
 }
