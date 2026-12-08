@@ -167,8 +167,8 @@ def test_tag_selector_requires_every_tag(
         store.close()
 
 
-def test_search_receipt_truncation_defaults_to_not_truncated() -> None:
+def test_search_receipt_truncation_defaults_to_not_reported() -> None:
     receipt = SearchReceipt.model_validate(
         {"status": "complete", "query": "q", "namespaces_authorized": (), "result_digest": "d"}
     )
-    assert receipt.candidate_window_truncated is False
+    assert receipt.candidate_window_truncated is None

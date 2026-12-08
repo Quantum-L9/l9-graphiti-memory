@@ -120,3 +120,44 @@ untagged records. All stores use one window for one request.
 
 **Validation.** `tests/regression/test_l1_sto_f01_search_window.py`, on the
 in-memory, SQLite and PostgreSQL stores.
+
+## Amendment 2026-12-08 — A truncated window is never proven-empty (MEM-I9)
+
+**Status: Proposed.**
+
+**Context.** Two gaps in the 2026-11-22 amendment, found by the memory-12-07-26
+audit (MEM-AUDIT F1, F2):
+
+- A search whose candidate window was full and that found no match ended
+  `COMPLETE` with no hit. Consumers read that as proven-empty memory, although
+  a match may lie beyond the window. Hydrate inherited the same status.
+- `SearchReceipt.candidate_window_truncated` defaulted to `False`. So `False`
+  meant either "the window was not full" or "nothing was reported".
+
+**Decision.**
+
+- When the window was truncated and the search returns no hit, the planner
+  records `stores_failed["candidate-window"]` and reports `PARTIAL`. This is
+  the existing `stores_failed` path that unreadable rows use (MEM-I8b). No new
+  status or field. A truncated window that served hits keeps its status; the
+  field still flags it.
+- Hydrate carries that `PARTIAL` through and adds a warning naming the
+  truncation to its existing `warnings`.
+- `candidate_window_truncated` becomes `bool | None`, default `None`, meaning
+  "not reported". The planner, the only producer, stamps an explicit `True` or
+  `False` on every receipt, including `FAILED` and `DEFERRED` ones, whose
+  status already says there is no answer.
+
+**Compatibility.** The change is additive and backward-readable:
+
+- Every receipt the planner produces carries a boolean on the wire, so a
+  client built against `bool` still validates it.
+- A receipt that lacks the field now reads as `None`, not `False`.
+- A receipt that carries `False` still reads as `False`.
+
+The one test that pinned the old default
+(`test_search_receipt_truncation_defaults_to_not_truncated`, now
+`..._not_reported`) was changed under CTO answer MEM-Q27.
+
+**Validation.** `tests/unit/test_mem_i9_truncated_window.py`, on the in-memory,
+SQLite and PostgreSQL stores.

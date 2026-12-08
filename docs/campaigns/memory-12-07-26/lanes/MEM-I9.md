@@ -68,9 +68,31 @@ Your launch brief's decision block still binds, plus MEM11–MEM24.
 - `retrieval/budget.py`: hydrate already carries the search status, so it is `PARTIAL` too; it adds a warning naming the truncation to its existing `warnings`. `HydrationResult` can express this with existing fields, so `services/memory_service.py` is unchanged.
 - Witnesses: `tests/unit/test_mem_i9_truncated_window.py` (search and hydrate, truncated and complete windows, every store backend). Four fail with the planner change reverted.
 
-## F2 status
+## F2 resolution (CTO answer MEM-Q27)
 
-Pending CTO answer: changing the default from `False` to `None` breaks the existing test `tests/regression/test_l1_sto_f01_search_window.py:168-174` (`test_search_receipt_truncation_defaults_to_not_truncated`), which pins the default this finding retires. A grant to update that one assertion was requested.
+- **Readers of the field:**
+  - `retrieval/planner.py`, the only producer: it builds every `SearchReceipt` (`planner.py:467`).
+  - `retrieval/budget.py` (new MEM-I9 warning).
+  - `remote_client.py:1130`, which parses `SearchReceipt` from the wire with the pydantic model.
+  - The tests `tests/regression/test_l1_sto_f01_search_window.py`, `tests/regression/test_l1_svc2_tenant_reads_truncation_deletion.py:363,376` and `tests/conformance/test_store_contract.py:335`.
+  - ADR-039 and ADR-007.
+  - There is no checked-in JSON or MCP schema; the wire schema is the pydantic model.
+- **Contract change:** `candidate_window_truncated: bool | None = None`, where `None` means "not reported". Recorded as an ADR-039 amendment (2026-12-08, status Proposed).
+- **Stamp:** the planner stamps an explicit `True` or `False` on every receipt, `FAILED` and `DEFERRED` included. So the wire never carries `null` from it, and an older client whose field is plain `bool` still validates every receipt.
+- **What a consumer sees for an old receipt:** a receipt without the field reads as `None` ("not reported"); one with `False` reads as `False`. Cursor-Governance already treats a missing value as unknown and accepts only an explicit `False` as proven-complete (MEM-G1).
+- **The one granted test change:** in `test_l1_sto_f01_search_window.py`, `test_search_receipt_truncation_defaults_to_not_truncated` became `test_search_receipt_truncation_defaults_to_not_reported`. Its assertion changed from `assert receipt.candidate_window_truncated is False` to `assert receipt.candidate_window_truncated is None`.
+- **Witnesses** (`tests/unit/test_mem_i9_truncated_window.py`):
+  - every planner receipt carries a boolean, on the complete, partial and failed paths and in its JSON form;
+  - an unstamped receipt reads `None`;
+  - a stamped `False` reads `False`.
+
+## Pre-existing finding (not this lane)
+
+In a combined run of `tests/unit tests/regression tests/conformance tests/integration -k "search or receipt or remote or mcp or contract or hydrat or schema or cli"`, two tests fail with `JSONDecodeError`:
+- `tests/integration/test_remote_consumer.py::test_every_lifecycle_command_reaches_the_hosted_service`
+- `::test_another_agent_sees_the_record_but_keeps_its_own_grant`
+
+The same two fail with main's source restored, and both pass when the file runs alone (21/21). The failure depends on test order: state leaks from an earlier test. It was reported to the CTO and not changed here.
 
 ## Consumer change routed elsewhere (non-goal)
 

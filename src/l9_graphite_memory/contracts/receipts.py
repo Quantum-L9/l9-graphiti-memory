@@ -254,9 +254,13 @@ class SearchReceipt(BaseModel):
     # ADR-039 amendment 2026-11-22: True when the canonical store's recency window held fewer
     # records than matched the store-side selectors, so a match that only
     # post-store selection (lexical relevance) would admit may lie beyond it.
-    # False means the window was not proven full -- the default, and the only
-    # value a receipt built without the store's window report can carry.
-    candidate_window_truncated: bool = False
+    # False means the window was not full. MEM-I9 (ADR-039 note 2026-12-08,
+    # Proposed): ``None`` means not reported -- the default, so a receipt
+    # serialized before the planner stamped this field, or built without the
+    # store's window report, no longer reads as "not truncated". The planner
+    # stamps an explicit True or False on every receipt it produces, so the
+    # wire never carries ``null`` from it.
+    candidate_window_truncated: bool | None = None
     # The reader (#204): server-derived agent id and surface reference of the
     # principal this read was served to. None when the door carries neither.
     reader_agent_id: str | None = None

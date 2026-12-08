@@ -138,3 +138,53 @@ def test_hydrate_over_a_complete_window_with_no_hit_stays_complete(service) -> N
     )
     assert result.status is OperationStatus.COMPLETE
     assert not any("candidate window truncated" in warning for warning in result.warnings)
+
+
+# --- F2: "not reported" is distinguishable from "not truncated" -------------
+
+
+def test_every_planner_receipt_stamps_an_explicit_boolean(service) -> None:
+    for index in range(3):
+        _write(service, f"unrelated routine status line {index}")
+    complete = _search(service)
+    _bury_the_match(service)
+    partial = _search(service)
+    assert complete.status is OperationStatus.COMPLETE
+    assert partial.status is OperationStatus.PARTIAL
+    for receipt in (complete, partial):
+        assert type(receipt.candidate_window_truncated) is bool
+        # The wire form carries the explicit value, never null.
+        dumped = receipt.model_dump(mode="json")
+        assert type(dumped["candidate_window_truncated"]) is bool
+
+
+def test_a_failed_store_read_still_stamps_a_boolean(service, monkeypatch) -> None:
+    """A FAILED receipt keeps an explicit value; its status says there is no answer."""
+
+    def _boom(*_a: object, **_k: object) -> object:
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(service.store, "search_record_window", _boom)
+    receipt = _search(service)
+    assert receipt.status is OperationStatus.FAILED
+    assert type(receipt.candidate_window_truncated) is bool
+
+
+def test_an_unstamped_receipt_reads_as_not_reported() -> None:
+    from l9_graphite_memory.contracts import SearchReceipt
+
+    unstamped = SearchReceipt.model_validate(
+        {"status": "complete", "query": "q", "namespaces_authorized": (), "result_digest": "d"}
+    )
+    assert unstamped.candidate_window_truncated is None
+    # An old receipt that did carry False still reads as False.
+    stamped = SearchReceipt.model_validate(
+        {
+            "status": "complete",
+            "query": "q",
+            "namespaces_authorized": (),
+            "result_digest": "d",
+            "candidate_window_truncated": False,
+        }
+    )
+    assert stamped.candidate_window_truncated is False
