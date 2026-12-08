@@ -203,3 +203,21 @@ key. Records already written keep the key, which then reads as inert history.
 
 Supersedes nothing. Builds on ADR-080 (quarantine review), ADR-108 (hooks
 cannot record reuse) and the M6 signal-linkage findings.
+
+## Note (2026-12-08): offline reuse-value report
+
+**Status:** Proposed. Campaign memory-12-07-26, lane MEM-I7
+(`docs/campaigns/memory-12-07-26/lanes/MEM-I7.md`).
+
+Decision 5 says the attribution fields are stored, not read. This note narrows
+that, and changes nothing else:
+
+1. An offline report may read the attribution fields. The report is
+   `tools/assurance/reuse_value_report.py`. Its input is saved
+   `l9-memory list` results or synthetic fixtures. It makes no live call and
+   writes nothing to memory.
+2. Ranking and retrieval never read them. No search, hydrate, planner or
+   admission path consults `metadata.attribution`.
+3. V-6 (established benefit) stays 0 until an independent verifier exists. A
+   stored `benefit_ref_unverified` is reported apart as V-6u, labelled
+   "asserted, not established", and never added to V-6.

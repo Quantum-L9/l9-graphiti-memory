@@ -199,3 +199,72 @@ retrieval, hooks, grants, namespaces or admission.
 
 The alternative is no ADR note, if the CTO reads decision 5 as being about the
 retrieval paths only.
+
+## 6. Future lane: the Cursor-Governance producer gap
+
+Cursor-Governance sends none of the five attribution fields today, so
+attribution coverage is 0% in practice: every CG reuse event counts in V-1 and
+in no stage (§4). This is a gap on the CG producer side. The CTO has recorded
+it as a future lane. It is not in this lane's scope, and nothing here changes
+a producer.
+
+---
+
+# PHASE 2: realization (approved by CTO ANSWER MEM-Q24)
+
+The CTO approved §3 as proposed, with these conditions:
+
+- **Write paths.** Exactly the five in §3:
+  - this note;
+  - `tools/assurance/reuse_value_report.py`;
+  - `tests/unit/test_reuse_value_report.py`;
+  - `tests/fixtures/reuse_value/` (synthetic only);
+  - an appended ADR-110 note.
+- **ADR-110 note.** Status Proposed. It says three things:
+  - an offline report may read the attribution fields;
+  - ranking and retrieval never do;
+  - V-6 stays 0 until an independent verifier exists.
+- **Metrics.** V-1 to V-9, plus V-6u.
+  - Ratios are taken over V-1 and never chained.
+  - V-6u is labelled "asserted, not established" and never added to V-6.
+  - V-7 records outcomes as they are, with no value judgement.
+- **Inputs.** Only saved `l9-memory list` results or synthetic fixtures.
+  - No live call, and no writes.
+  - No change to `src/`, the CLI, MCP, hooks, grants or admission.
+- **Cannot measure.** The §4 list stays here verbatim. The report prints each
+  item as UNKNOWN, never as zero.
+- **Tests.**
+  - A synthetic fixture for each metric.
+  - One test proves the script makes no network or service call.
+  - One test proves V-6u never enters V-6.
+
+## What was built
+
+- **`tools/assurance/reuse_value_report.py`.** Reads one or more saved list
+  results and validates every record with `MemoryRecord.model_validate`.
+  - It counts records tagged `reuse` that carry a `reuse_event_id`, one per
+    `(namespace, reuse_event_id)`. That pair is the writer's idempotency
+    scope, so an event read from two saved pages is counted once.
+  - V-1 breaks the count down by state (ACTIVE and QUARANTINED apart),
+    namespace, referenced record and outcome.
+  - With no events, every share is `null`, not 0.
+  - Output: JSON with the metrics, each input's SHA-256 and record count, and
+    the `unknown` list. Each `unknown` entry carries the §4 item and its text
+    verbatim, with value `"UNKNOWN"`.
+- **`tests/fixtures/reuse_value/`.** Two synthetic `MemoryListReceipt` files
+  in the shape `record_reuse` writes:
+  - `list_active.json`: one event with no attribution (the CG shape), the
+    same event repeated, events with partial and full attribution plus an
+    asserted benefit, a second namespace, and one non-reuse record.
+  - `list_quarantined.json`: one quarantined event with an asserted benefit.
+- **`tests/unit/test_reuse_value_report.py`.**
+  - Per-metric tests for V-1 to V-9 and V-6u.
+  - A test that ties the printed UNKNOWN items to §4 of this file word for
+    word.
+  - A subprocess test that runs the script with sockets refused, the client,
+    transport, server, store and driver modules unavailable, and
+    `MemoryService` construction refused.
+
+Not changed: `src/`, the CLI, MCP tools, hooks, grants, namespaces, admission,
+retrieval and ranking.
+

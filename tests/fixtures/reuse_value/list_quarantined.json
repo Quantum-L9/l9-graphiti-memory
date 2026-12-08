@@ -1,0 +1,88 @@
+{
+  "author": null,
+  "idempotency_key": null,
+  "limit": 100,
+  "list_canonicalization": "memory.list/v1",
+  "memory_classes": [],
+  "namespaces_authorized": [
+    "synthetic-a",
+    "synthetic-b"
+  ],
+  "next_cursor": null,
+  "recorded_after": null,
+  "records": [
+    {
+      "assertion": null,
+      "confidence": {
+        "calibrated_at": "2026-12-08T08:48:03.749652Z",
+        "evidence_count": 1,
+        "method": "explicit",
+        "policy_version": "confidence/v1",
+        "score": 1.0
+      },
+      "conflicts_with": [],
+      "consent": null,
+      "content": "reuse:harmful:00000000-0000-4000-8000-00000000000a",
+      "created_at": "2026-12-01T00:00:00Z",
+      "created_by": "synthetic:fixture",
+      "evidence": [],
+      "idempotency_key": "generated-data-reuse:ev-4",
+      "memory_class": "meta",
+      "metadata": {
+        "attribution": {
+          "benefit_ref_unverified": "claim:b-4"
+        },
+        "body": {},
+        "outcome": "harmful",
+        "referenced_record_id": "00000000-0000-4000-8000-00000000000a",
+        "reuse_event_id": "ev-4"
+      },
+      "namespace": "synthetic-a",
+      "normalized_digest": "49119033e6d7353be1cd3e7ff3a491ea6690b679f89dbe13f8b6dc16a49af6ef",
+      "original_digest": "49119033e6d7353be1cd3e7ff3a491ea6690b679f89dbe13f8b6dc16a49af6ef",
+      "provenance": {
+        "extraction_method": "reuse-event/v1",
+        "model": null,
+        "repository": null,
+        "session_id": null,
+        "source": "synthetic-fixture",
+        "source_agent_id": null,
+        "source_digest": null,
+        "source_id": "ev-4",
+        "source_locator": null,
+        "source_range": null,
+        "source_trust": 1.0,
+        "tool": "generated-data.record-reuse",
+        "transformed_at": "2026-12-01T00:00:00Z"
+      },
+      "record_id": "00000000-0000-4000-9000-000000000007",
+      "references": [
+        "00000000-0000-4000-8000-00000000000a"
+      ],
+      "schema_version": "2.2.0",
+      "state": "quarantined",
+      "supersedes": [],
+      "tags": [
+        "generated-data",
+        "harmful",
+        "reuse"
+      ],
+      "temporal": {
+        "recorded_at": "2026-12-08T08:48:03.749650Z",
+        "source_observed_at": null,
+        "superseded_at": null,
+        "valid_from": "2026-12-08T08:48:03.749650Z",
+        "valid_to": null
+      },
+      "tenant_id": "synthetic"
+    }
+  ],
+  "states": [
+    "active",
+    "quarantined"
+  ],
+  "status": "complete",
+  "tags": [
+    "reuse"
+  ]
+}
