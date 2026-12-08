@@ -41,6 +41,59 @@ are constraints the envelope must keep satisfying.
 | R4 | Never grant record class `identity` or `preference`; the hook envelope refuses both at startup regardless. | — | Identity and preference require purpose-bound consent and evidence the hook lane never carries (ADR-108). |
 | R5 | Grant `write_namespaces` over the capture namespaces and `read_namespaces` over the search namespaces without widening: no `*`, `main`, `default`, `test`, or empty namespace. | `MemoryService` namespace decision | The envelope is a bound, never a grant; `MemoryService` remains the namespace decision (ADR-108). |
 
+### R1 status 2026-12-08 (lane MEM-C1): CONFLICTS WITH CG §8.9 AND OPERATOR DECISION MEM3
+
+R1 is kept above as written. It is not to be implemented in that form.
+
+- **Conflict 1: Cursor-Governance CANONICAL_LAW §8.9** ("SessionStart is memory
+  health-only (2026-10-13)", `CANONICAL_LAW.md` line 1396 at Quantum-L9/Cursor-Governance
+  `main` `ea11dc917e8a1e8579760b6d77c078310efdd067`). SessionStart makes one bounded
+  `health` call. It does not hydrate or search, and the `claude-session-start`
+  hook envelope admits only `resolve`, `health` and `capabilities` (§8.9 item 1).
+  Retrieval is on demand (§8.9 item 2). R1's rationale, "the SessionStart read
+  must reach the same eligible namespaces", asks for a read that §8.9 removed.
+- **Conflict 2: operator decision MEM3 (2026-12-08, CG#1541).** Automatic
+  retrieve-before-work hooks stay a dormant candidate only. All automatic Memory
+  I/O stays disabled until separately qualified and authorized. An explicit,
+  authorized agent Memory search through the existing hosted service is
+  distinct from automatic hook retrieval.
+- **Permitted form.** The "Before work" step in section 2 runs only as an
+  explicit, authorized agent-lane call to `memory.search` / `memory.hydrate`
+  (or `l9-memory search` / `l9-memory hydrate`) through the existing hosted
+  service, under the agent's own grants. It is not a hook binding and it is not
+  automatic.
+- **Not granted.** No hook principal gains `search` or `hydrate`, and no hook
+  `read_namespaces` grant is added or widened. `search` and `hydrate` remain
+  defined hook operations in `src/l9_graphite_memory/authz/hook_principal.py`
+  lines 66–67 (`HOOK_OPERATION_TOOLS`). Binding them to a hook principal is
+  the widening this status refuses; the code is unchanged.
+- R5's `read_namespaces` clause depends on R1 and falls with it. R5's write
+  bound stands.
+
+### R2 note 2026-12-08 (lane MEM-C1): hook bindings use stored MemoryClass names
+
+A hook binding's `record_classes` are resolved and stored as `MemoryClass`
+values when the server starts:
+
+- `src/l9_graphite_memory/authz/hook_principal.py` lines 173–182: each spelling
+  goes through `resolve_memory_class`. An unknown spelling refuses the binding
+  (lines 177–178). The envelope keeps only the resolved value (lines 181–182, 193).
+- `src/l9_graphite_memory/authz/hook_principal.py` lines 363–376: a call is
+  checked against the stored class. For `ingest_candidate`, that is the class
+  the candidate type maps to (`_candidate_class`, lines 322–334).
+
+R2's list (`semantic`, `decision`, `observation`, `constraint`, `meta`) already
+uses stored names. Section 4 is narrower than written. Checked with
+`resolve_memory_class` at `655e54c` on 2026-12-08:
+
+| Spelling in a hook binding | Result |
+| --- | --- |
+| `session_continuation` | **refused**: not a `MemoryClass` and not an alias (`ValueError: unknown memory class`), so the binding fails at startup (hook_principal.py lines 177–178) |
+| `session_summary` | **accepted, stored as `episodic`**: alias in `src/l9_graphite_memory/contracts/class_vocabulary.py` line 54; the envelope holds `episodic`, not `session_summary` |
+
+Write stored names (`episodic`, `semantic`, …) in hook bindings, not envelope
+spellings.
+
 ## 4. Envelope class-vocabulary note
 
 Cursor-Governance envelope class names `session_continuation` and
