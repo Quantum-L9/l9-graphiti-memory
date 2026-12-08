@@ -1095,16 +1095,26 @@ class SQLiteRecordStore:
             position = _dt(after.recorded_at)
             params.extend([position, position, after.record_id])
         sql = (
-            f"SELECT record_id, record_json FROM memory_records WHERE {' AND '.join(where)} "
+            f"SELECT record_id, recorded_at, record_json FROM memory_records "
+            f"WHERE {' AND '.join(where)} "
             "ORDER BY recorded_at ASC, record_id ASC LIMIT ?"
         )
         params.append(limit + 1)
         rows = self._connection().execute(sql, params).fetchall()
-        records, refused = self._decode_rows(rows[:limit])
+        page_rows = rows[:limit]
+        records, refused = self._decode_rows(page_rows)
         return RecordPage(
             records=tuple(records),
             has_more=len(rows) > limit,
             refused=refused,
+            scanned_position=(
+                ListPosition.from_row(
+                    self._named_cell(page_rows[-1], "recorded_at"),
+                    self._named_cell(page_rows[-1], "record_id"),
+                )
+                if page_rows
+                else None
+            ),
         )
 
     def transition_state(
