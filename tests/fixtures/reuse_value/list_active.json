@@ -1,0 +1,399 @@
+{
+  "author": null,
+  "idempotency_key": null,
+  "limit": 100,
+  "list_canonicalization": "memory.list/v1",
+  "memory_classes": [],
+  "namespaces_authorized": [
+    "synthetic-a",
+    "synthetic-b"
+  ],
+  "next_cursor": null,
+  "recorded_after": null,
+  "records": [
+    {
+      "assertion": null,
+      "confidence": {
+        "calibrated_at": "2026-12-08T08:48:03.749181Z",
+        "evidence_count": 1,
+        "method": "explicit",
+        "policy_version": "confidence/v1",
+        "score": 1.0
+      },
+      "conflicts_with": [],
+      "consent": null,
+      "content": "reuse:helpful:00000000-0000-4000-8000-00000000000a",
+      "created_at": "2026-12-01T00:00:00Z",
+      "created_by": "synthetic:fixture",
+      "evidence": [],
+      "idempotency_key": "generated-data-reuse:ev-1",
+      "memory_class": "meta",
+      "metadata": {
+        "body": {},
+        "outcome": "helpful",
+        "referenced_record_id": "00000000-0000-4000-8000-00000000000a",
+        "reuse_event_id": "ev-1"
+      },
+      "namespace": "synthetic-a",
+      "normalized_digest": "006d91b2639c91f00d31102e8dea4d4c57924f31a56d1ac8efdc332983054ae3",
+      "original_digest": "006d91b2639c91f00d31102e8dea4d4c57924f31a56d1ac8efdc332983054ae3",
+      "provenance": {
+        "extraction_method": "reuse-event/v1",
+        "model": null,
+        "repository": null,
+        "session_id": null,
+        "source": "synthetic-fixture",
+        "source_agent_id": null,
+        "source_digest": null,
+        "source_id": "ev-1",
+        "source_locator": null,
+        "source_range": null,
+        "source_trust": 1.0,
+        "tool": "generated-data.record-reuse",
+        "transformed_at": "2026-12-01T00:00:00Z"
+      },
+      "record_id": "00000000-0000-4000-9000-000000000001",
+      "references": [
+        "00000000-0000-4000-8000-00000000000a"
+      ],
+      "schema_version": "2.2.0",
+      "state": "active",
+      "supersedes": [],
+      "tags": [
+        "generated-data",
+        "helpful",
+        "reuse"
+      ],
+      "temporal": {
+        "recorded_at": "2026-12-08T08:48:03.749173Z",
+        "source_observed_at": null,
+        "superseded_at": null,
+        "valid_from": "2026-12-08T08:48:03.749168Z",
+        "valid_to": null
+      },
+      "tenant_id": "synthetic"
+    },
+    {
+      "assertion": null,
+      "confidence": {
+        "calibrated_at": "2026-12-08T08:48:03.749506Z",
+        "evidence_count": 1,
+        "method": "explicit",
+        "policy_version": "confidence/v1",
+        "score": 1.0
+      },
+      "conflicts_with": [],
+      "consent": null,
+      "content": "reuse:helpful:00000000-0000-4000-8000-00000000000a",
+      "created_at": "2026-12-01T00:00:00Z",
+      "created_by": "synthetic:fixture",
+      "evidence": [],
+      "idempotency_key": "generated-data-reuse:ev-1",
+      "memory_class": "meta",
+      "metadata": {
+        "body": {},
+        "outcome": "helpful",
+        "referenced_record_id": "00000000-0000-4000-8000-00000000000a",
+        "reuse_event_id": "ev-1"
+      },
+      "namespace": "synthetic-a",
+      "normalized_digest": "006d91b2639c91f00d31102e8dea4d4c57924f31a56d1ac8efdc332983054ae3",
+      "original_digest": "006d91b2639c91f00d31102e8dea4d4c57924f31a56d1ac8efdc332983054ae3",
+      "provenance": {
+        "extraction_method": "reuse-event/v1",
+        "model": null,
+        "repository": null,
+        "session_id": null,
+        "source": "synthetic-fixture",
+        "source_agent_id": null,
+        "source_digest": null,
+        "source_id": "ev-1",
+        "source_locator": null,
+        "source_range": null,
+        "source_trust": 1.0,
+        "tool": "generated-data.record-reuse",
+        "transformed_at": "2026-12-01T00:00:00Z"
+      },
+      "record_id": "00000000-0000-4000-9000-000000000002",
+      "references": [
+        "00000000-0000-4000-8000-00000000000a"
+      ],
+      "schema_version": "2.2.0",
+      "state": "active",
+      "supersedes": [],
+      "tags": [
+        "generated-data",
+        "helpful",
+        "reuse"
+      ],
+      "temporal": {
+        "recorded_at": "2026-12-08T08:48:03.749503Z",
+        "source_observed_at": null,
+        "superseded_at": null,
+        "valid_from": "2026-12-08T08:48:03.749501Z",
+        "valid_to": null
+      },
+      "tenant_id": "synthetic"
+    },
+    {
+      "assertion": null,
+      "confidence": {
+        "calibrated_at": "2026-12-08T08:48:03.749559Z",
+        "evidence_count": 1,
+        "method": "explicit",
+        "policy_version": "confidence/v1",
+        "score": 1.0
+      },
+      "conflicts_with": [],
+      "consent": null,
+      "content": "reuse:not_helpful:00000000-0000-4000-8000-00000000000a",
+      "created_at": "2026-12-01T00:00:00Z",
+      "created_by": "synthetic:fixture",
+      "evidence": [],
+      "idempotency_key": "generated-data-reuse:ev-2",
+      "memory_class": "meta",
+      "metadata": {
+        "attribution": {
+          "delivery_ref": "hydrate:d-2",
+          "retrieval_ref": "search:r-2"
+        },
+        "body": {},
+        "outcome": "not_helpful",
+        "referenced_record_id": "00000000-0000-4000-8000-00000000000a",
+        "reuse_event_id": "ev-2"
+      },
+      "namespace": "synthetic-a",
+      "normalized_digest": "2949c38dc9e1a32d3ddd9d253879c3a6215d0bddbc08fb68991d23c8a67d63b4",
+      "original_digest": "2949c38dc9e1a32d3ddd9d253879c3a6215d0bddbc08fb68991d23c8a67d63b4",
+      "provenance": {
+        "extraction_method": "reuse-event/v1",
+        "model": null,
+        "repository": null,
+        "session_id": null,
+        "source": "synthetic-fixture",
+        "source_agent_id": null,
+        "source_digest": null,
+        "source_id": "ev-2",
+        "source_locator": null,
+        "source_range": null,
+        "source_trust": 1.0,
+        "tool": "generated-data.record-reuse",
+        "transformed_at": "2026-12-01T00:00:00Z"
+      },
+      "record_id": "00000000-0000-4000-9000-000000000003",
+      "references": [
+        "00000000-0000-4000-8000-00000000000a"
+      ],
+      "schema_version": "2.2.0",
+      "state": "active",
+      "supersedes": [],
+      "tags": [
+        "generated-data",
+        "not_helpful",
+        "reuse"
+      ],
+      "temporal": {
+        "recorded_at": "2026-12-08T08:48:03.749556Z",
+        "source_observed_at": null,
+        "superseded_at": null,
+        "valid_from": "2026-12-08T08:48:03.749555Z",
+        "valid_to": null
+      },
+      "tenant_id": "synthetic"
+    },
+    {
+      "assertion": null,
+      "confidence": {
+        "calibrated_at": "2026-12-08T08:48:03.749589Z",
+        "evidence_count": 1,
+        "method": "explicit",
+        "policy_version": "confidence/v1",
+        "score": 1.0
+      },
+      "conflicts_with": [],
+      "consent": null,
+      "content": "reuse:helpful:00000000-0000-4000-8000-00000000000b",
+      "created_at": "2026-12-01T00:00:00Z",
+      "created_by": "synthetic:fixture",
+      "evidence": [],
+      "idempotency_key": "generated-data-reuse:ev-3",
+      "memory_class": "meta",
+      "metadata": {
+        "attribution": {
+          "action_ref": "pr:a-3",
+          "benefit_ref_unverified": "claim:b-3",
+          "delivery_ref": "hydrate:d-3",
+          "influence_ref": "note:i-3",
+          "retrieval_ref": "search:r-3"
+        },
+        "body": {},
+        "outcome": "helpful",
+        "referenced_record_id": "00000000-0000-4000-8000-00000000000b",
+        "reuse_event_id": "ev-3"
+      },
+      "namespace": "synthetic-a",
+      "normalized_digest": "965ae7e6f4b2714c27b0945835f2c070f21f607a44c9e1d81893bf4b26503206",
+      "original_digest": "965ae7e6f4b2714c27b0945835f2c070f21f607a44c9e1d81893bf4b26503206",
+      "provenance": {
+        "extraction_method": "reuse-event/v1",
+        "model": null,
+        "repository": null,
+        "session_id": null,
+        "source": "synthetic-fixture",
+        "source_agent_id": null,
+        "source_digest": null,
+        "source_id": "ev-3",
+        "source_locator": null,
+        "source_range": null,
+        "source_trust": 1.0,
+        "tool": "generated-data.record-reuse",
+        "transformed_at": "2026-12-01T00:00:00Z"
+      },
+      "record_id": "00000000-0000-4000-9000-000000000004",
+      "references": [
+        "00000000-0000-4000-8000-00000000000b"
+      ],
+      "schema_version": "2.2.0",
+      "state": "active",
+      "supersedes": [],
+      "tags": [
+        "generated-data",
+        "helpful",
+        "reuse"
+      ],
+      "temporal": {
+        "recorded_at": "2026-12-08T08:48:03.749586Z",
+        "source_observed_at": null,
+        "superseded_at": null,
+        "valid_from": "2026-12-08T08:48:03.749586Z",
+        "valid_to": null
+      },
+      "tenant_id": "synthetic"
+    },
+    {
+      "assertion": null,
+      "confidence": {
+        "calibrated_at": "2026-12-08T08:48:03.749610Z",
+        "evidence_count": 1,
+        "method": "explicit",
+        "policy_version": "confidence/v1",
+        "score": 1.0
+      },
+      "conflicts_with": [],
+      "consent": null,
+      "content": "reuse:helpful:00000000-0000-4000-8000-00000000000c",
+      "created_at": "2026-12-01T00:00:00Z",
+      "created_by": "synthetic:fixture",
+      "evidence": [],
+      "idempotency_key": "generated-data-reuse:ev-5",
+      "memory_class": "meta",
+      "metadata": {
+        "attribution": {
+          "retrieval_ref": "search:r-5"
+        },
+        "body": {},
+        "outcome": "helpful",
+        "referenced_record_id": "00000000-0000-4000-8000-00000000000c",
+        "reuse_event_id": "ev-5"
+      },
+      "namespace": "synthetic-b",
+      "normalized_digest": "ebb107436b93b02cb41fc619ad4a820bae341aa26e5d0f0eb87b67af37476b2f",
+      "original_digest": "ebb107436b93b02cb41fc619ad4a820bae341aa26e5d0f0eb87b67af37476b2f",
+      "provenance": {
+        "extraction_method": "reuse-event/v1",
+        "model": null,
+        "repository": null,
+        "session_id": null,
+        "source": "synthetic-fixture",
+        "source_agent_id": null,
+        "source_digest": null,
+        "source_id": "ev-5",
+        "source_locator": null,
+        "source_range": null,
+        "source_trust": 1.0,
+        "tool": "generated-data.record-reuse",
+        "transformed_at": "2026-12-01T00:00:00Z"
+      },
+      "record_id": "00000000-0000-4000-9000-000000000005",
+      "references": [
+        "00000000-0000-4000-8000-00000000000c"
+      ],
+      "schema_version": "2.2.0",
+      "state": "active",
+      "supersedes": [],
+      "tags": [
+        "generated-data",
+        "helpful",
+        "reuse"
+      ],
+      "temporal": {
+        "recorded_at": "2026-12-08T08:48:03.749609Z",
+        "source_observed_at": null,
+        "superseded_at": null,
+        "valid_from": "2026-12-08T08:48:03.749608Z",
+        "valid_to": null
+      },
+      "tenant_id": "synthetic"
+    },
+    {
+      "assertion": null,
+      "confidence": {
+        "calibrated_at": "2026-12-08T08:48:03.749631Z",
+        "evidence_count": 1,
+        "method": "explicit",
+        "policy_version": "confidence/v1",
+        "score": 1.0
+      },
+      "conflicts_with": [],
+      "consent": null,
+      "content": "synthetic non-reuse record",
+      "created_at": "2026-12-01T00:00:00Z",
+      "created_by": "synthetic:fixture",
+      "evidence": [],
+      "idempotency_key": "generated-data-reuse:6",
+      "memory_class": "meta",
+      "metadata": {},
+      "namespace": "synthetic-a",
+      "normalized_digest": "fa069ae5cdc386df33df3ed1f1176c9e09783aef297c0e6d0ec47aee36d41d6f",
+      "original_digest": "fa069ae5cdc386df33df3ed1f1176c9e09783aef297c0e6d0ec47aee36d41d6f",
+      "provenance": {
+        "extraction_method": "reuse-event/v1",
+        "model": null,
+        "repository": null,
+        "session_id": null,
+        "source": "synthetic-fixture",
+        "source_agent_id": null,
+        "source_digest": null,
+        "source_id": null,
+        "source_locator": null,
+        "source_range": null,
+        "source_trust": 1.0,
+        "tool": "generated-data.record-reuse",
+        "transformed_at": "2026-12-01T00:00:00Z"
+      },
+      "record_id": "00000000-0000-4000-9000-000000000006",
+      "references": [],
+      "schema_version": "2.2.0",
+      "state": "active",
+      "supersedes": [],
+      "tags": [
+        "generated-data"
+      ],
+      "temporal": {
+        "recorded_at": "2026-12-08T08:48:03.749629Z",
+        "source_observed_at": null,
+        "superseded_at": null,
+        "valid_from": "2026-12-08T08:48:03.749629Z",
+        "valid_to": null
+      },
+      "tenant_id": "synthetic"
+    }
+  ],
+  "states": [
+    "active"
+  ],
+  "status": "complete",
+  "tags": [
+    "reuse"
+  ]
+}
