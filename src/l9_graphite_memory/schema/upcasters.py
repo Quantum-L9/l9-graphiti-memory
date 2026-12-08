@@ -125,6 +125,26 @@ def episode_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: The flat v1 keys ``v1_to_v2`` reads and maps into the current record. None
+#: is a ``MemoryRecord`` field, so each is consumed once read (MEM-I8).
+V1_FLAT_KEYS: tuple[str, ...] = (
+    "body",
+    "group_id",
+    "kind",
+    "valid_from",
+    "valid_to",
+    "recorded_at",
+    "source_observed_at",
+    "superseded_at",
+    "source",
+    "source_id",
+    "agent_id",
+    "session_id",
+    "repository",
+    "confidence_score",
+)
+
+
 @schema_registry.register("1.0.0", MEMORY_SCHEMA_VERSION)
 def v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
     content = str(raw.get("content") or raw.get("body") or "")
@@ -207,6 +227,16 @@ def v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
     raw.setdefault("conflicts_with", [])
     raw.setdefault("created_by", "legacy-migration")
     raw.setdefault("created_at", anchor)
+    # Consume the flat v1 keys read above (MEM-I8). They are not MemoryRecord
+    # fields, so leaving them made every flat v1 row unreadable. Their raw
+    # values are retained in migration metadata (ADR-029). A key not listed
+    # here, ``reference_time`` and ``timestamp`` included, is not a v1 field:
+    # it stays in place and the row is refused, never silently reinterpreted.
+    consumed = {key: raw.pop(key) for key in V1_FLAT_KEYS if key in raw}
+    if consumed:
+        metadata = dict(raw["metadata"]) if isinstance(raw.get("metadata"), dict) else {}
+        metadata.setdefault("legacy_payload", consumed)
+        raw["metadata"] = metadata
     return raw
 
 
