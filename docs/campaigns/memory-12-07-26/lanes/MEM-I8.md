@@ -81,7 +81,7 @@ Your launch brief's decision block still binds, plus MEM11–MEM22.
   fallback label for a row with neither `schema_version` nor `episode_body`
   (`schema/registry.py:46-55`).
 - **The legacy source.** ADR-033 and `docs/HARVEST_MAP.md:24` name
-  `Quantum-L9/L9_Original_Repo`. Its `1.0.0` is a `PacketEnvelope` version, not
+  `Quantum-L9/L9_Original_Repo`. Its `1.0.0` is a packet-envelope schema version (the legacy inter-node message format), not
   a memory record (`core/schemas/schema_registry.py:99-160` there, read
   read-only under MEM20), and the field `source_observed_at` appears nowhere in
   that repository.
