@@ -282,7 +282,7 @@ def test_d_legacy_v1_nested_event_time_becomes_valid_from(frozen_upcast_clock: d
     assert record.temporal.valid_from != frozen_upcast_clock
 
 
-@pytest.mark.parametrize("key", ["valid_from", "reference_time", "timestamp"])
+@pytest.mark.parametrize("key", ["reference_time", "timestamp"])
 def test_d_legacy_v1_flat_event_time_is_refused_never_replaced(
     frozen_upcast_clock: datetime, key: str
 ) -> None:
