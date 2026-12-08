@@ -1,39 +1,52 @@
 Brief-Kind: builder
 
-# CTO ASSIGN MEM-I8 to pool slot P1 (MEM-CAMPAIGN): v1 reader-shape repair and per-row read isolation
+# MEM-I8 (part 1): v1 reader-shape repair
+
+Assigned to pool slot P1 (MEM-CAMPAIGN). CTO ANSWER MEM-Q15 split the original
+MEM-I8 assignment. Part 1, this lane, is the v1 reader shape only. Part 2,
+per-row read isolation, is lane MEM-I8b, assigned after this lane merges.
 
 Authority:
-- MEM15 Q2: flat v1 records are unreadable. Your own finding from MEM-I3, which you restated.
-- The auditor's residual on #291 (comment 7506081703). Every list and search maps rows through `_row_to_record` with no per-row handling: `adapters/sqlite_store.py:774`, `:870`, `:985`, `:1009`, `:1064`; `adapters/postgres_store.py:957`, `:1200`. So one refused legacy row fails every list, search and snapshot-digest read of its namespace.
+- MEM15 Q2: flat v1 records are unreadable. This was the builder's own
+  finding in MEM-I3, which the builder restated.
 - MEM5: no new semantic primitive and no weakened verification.
+- MEM-Q15 (Q4): drop `"valid_from"` from the parametrize list in
+  `test_d_legacy_v1_flat_event_time_is_refused_never_replaced`, and declare that
+  one removed node.
 
-Base: fresh main. It now contains #291 (8dfbdba), the deterministic upcasters with refusal (c).
+Base: fresh main. It contains #291 (`8dfbdba`), the deterministic upcasters
+with refusal (c).
 
-## WORK
+## WORK (part 1, from the original assignment, step 1)
 1. **Reader shape (MEM15 Q2).**
-   - Write down the exact flat v1 row shape(s) that are unreadable today. Use real field names, with `file:line` for the v1 writer that produced them, and put this in the lane spec.
-   - Repair the v1 reader in `SchemaRegistry` / `upcasters.py` so those rows upcast through the existing ADR-029 path. Keep #291's guarantees: no clock, no random source, refusal (c) for a row with no persisted timestamp.
-   - A flat `reference_time` / `timestamp` stays NOT an event time unless ADR-029 says otherwise. If you believe it should be one, ask a CTO-QUESTION; don't decide it yourself.
-2. **Per-row read isolation (auditor residual).** A row that `SchemaRegistry.read_record` refuses must not fail the whole list, search or snapshot read of its namespace.
-   - Use the store's EXISTING mechanism for reporting an unreadable or quarantined record, if there is one (look at how quarantine and `isError` are already surfaced: #286, `generated_data.py`, `server.py`). A refused row is reported truthfully in the result, never silently dropped.
-   - Snapshot digest: the digest must still cover the refused row (for example, by its stored digest). Otherwise a namespace that changed would read as unchanged. Spell out the exact rule in the spec.
-   - If no existing mechanism can carry a per-row refusal, STOP and ask a CTO-QUESTION naming the smallest option. Do not invent a new result field or a new status.
-3. **Witnesses.**
-   - Each unreadable v1 shape now reads.
-   - A namespace with one refused row plus N good rows: list and search return the N good rows and report the one refusal.
-   - The snapshot digest changes when the refused row changes.
-   - Both SQLite and Postgres, or the Postgres-gated equivalent, matching the existing pattern.
-4. If ADR-029 needs a note, append it (status Proposed), as #291 did.
-5. Commit this lane text verbatim as the spec at `docs/campaigns/memory-12-07-26/lanes/MEM-I8.md`, together with the shape table from step 1.
+   - Write down the exact flat v1 row shape(s) that are unreadable today. Use
+     real field names, with `file:line` for the v1 writer that produced them,
+     and put this in the lane spec.
+   - Repair the v1 reader in `SchemaRegistry` / `upcasters.py` so those rows
+     upcast through the existing ADR-029 path. Keep #291's guarantees: no
+     clock, no random source, refusal (c) for a row with no persisted
+     timestamp.
+   - A flat `reference_time` / `timestamp` stays NOT an event time unless
+     ADR-029 says otherwise. If you believe it should be one, ask a
+     CTO-QUESTION; don't decide it yourself.
+2. **Q4 (MEM-Q15).**
+   - Drop `"valid_from"` from the parametrize list in
+     `tests/unit/test_event_time_witnesses.py::test_d_legacy_v1_flat_event_time_is_refused_never_replaced`.
+     Do not repurpose the case. The `reference_time` and `timestamp` cases
+     stay unchanged.
+   - Add exactly one `tools/assurance/suite_declared_removals.json` entry for
+     that node id: reason "MEM15 Q2: flat v1 valid_from is now readable", with
+     `tests/unit/test_v1_reader_shape.py` as the replacement coverage.
 
 ## WRITE PATHS
 - `docs/campaigns/memory-12-07-26/lanes/MEM-I8.md`
 - `src/l9_graphite_memory/schema/upcasters.py` and the `SchemaRegistry` module
-- `src/l9_graphite_memory/adapters/sqlite_store.py`, `adapters/postgres_store.py` (only the read loops named above)
-- ADR-029 (append only)
-- new test files under `tests/unit/` and `tests/integration/`; existing tests unchanged (if one must change, ask first)
+- new test files under `tests/unit/`
+- `tests/unit/test_event_time_witnesses.py` (the Q4 parametrize edit only)
+- `tools/assurance/suite_declared_removals.json` (the one Q4 entry only)
 
 ## NON-GOALS
+- Per-row read isolation and the snapshot digest. That is lane MEM-I8b.
 - No storage schema change and no migration.
 - No data rewrite of stored rows.
 - No change to write-time defaults, grants, namespaces or admission.
@@ -42,17 +55,14 @@ Base: fresh main. It now contains #291 (8dfbdba), the deterministic upcasters wi
 ## SPEC
 - `docs/campaigns/memory-12-07-26/lanes/MEM-I8.md`
 - Every flat v1 shape listed in the spec reads through the upcaster without the clock or a random source, proven by tests.
-- A namespace holding one refused row still lists and searches its good rows. The refusal is reported through an existing mechanism, never dropped silently, and this is proven for SQLite and Postgres (or Postgres-gated).
-- The snapshot digest changes when a refused row changes, proven by a test.
-- No existing test changed without a CTO grant. The PR diff touches only the WRITE PATHS.
+- The only existing-test change is the Q4 parametrize edit, and it is declared in `suite_declared_removals.json`. The PR diff touches only the WRITE PATHS.
 
 ## PUBLISH
-When done, publish without asking anyone:
-1. Make a scoped commit.
-2. Run `l4_local.py begin`, then `authorize-release`, as separate calls.
-3. Run `PR_REMEDIATE=0 make pr` (or `make -C "$GOV" pr WS="$PWD"` from the memory checkout). Base: main.
-4. Subscribe to the PR, repair CI at the root, and resolve every thread.
-5. Write `CTO-STATUS: ready-to-merge <pr> <head>` and go idle. Never merge.
+When done, publish without asking anyone. Run `l4_local.py begin`, then
+`authorize-release`, then `PR_REMEDIATE=0 make pr`, each as a separate call.
+Base: main. Subscribe to the PR, repair CI at the root, and resolve every
+thread. Then write `CTO-STATUS: ready-to-merge <pr> <head>` and go idle. Never
+merge.
 
 ## OPERATOR DECISIONS (binding)
 Your launch brief's decision block still binds, plus MEM11–MEM22.

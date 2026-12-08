@@ -94,6 +94,10 @@
 		{
 			"node_id": "tests/unit/test_transport_reference_time.py::test_write_refuses_a_caller_supplied_reference_time",
 			"reason": "Test defect, replaced (M8 REFTIME): it encoded the false contract that any reference_time is refused; v0.30.2 add_memory accepts one (graphiti_mcp_server.py L366-L373, L481). The same ISO-string input is still refused before any tool call by tests/unit/test_transport_reference_time.py::test_write_refuses_string_reference_time_before_any_tool_call; naive datetimes by tests/unit/test_transport_reference_time.py::test_write_refuses_naive_reference_time_before_any_tool_call."
+		},
+		{
+			"node_id": "tests/unit/test_event_time_witnesses.py::test_d_legacy_v1_flat_event_time_is_refused_never_replaced[valid_from]",
+			"reason": "MEM15 Q2: flat v1 valid_from is now readable (MEM-I8, upcasters.V1_FLAT_KEYS), so the refusal this case asserted no longer holds. Replaced by tests/unit/test_v1_reader_shape.py::test_each_flat_v1_key_now_reads[valid_from] and tests/unit/test_v1_reader_shape.py::test_a_full_flat_v1_row_maps_every_key, which assert a flat valid_from becomes temporal.valid_from. The reference_time and timestamp cases of this test are unchanged and still assert refusal."
 		}
 	]
 }
