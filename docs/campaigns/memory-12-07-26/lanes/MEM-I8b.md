@@ -29,6 +29,7 @@ Base: fresh main. #294 (MEM-I8 part 1) has merged.
 - `contracts/listing.py`, `ports/record_store.py`, `ports/phase_lock.py`, `adapters/sqlite_store.py`, `adapters/postgres_store.py`, `adapters/in_memory_store.py`, `services/memory_service.py` (all under src/l9_graphite_memory)
 - ADR-029 (append only)
 - New test files under tests/unit and tests/integration. Existing tests stay unchanged; ask before changing any.
+- `src/l9_graphite_memory/retrieval/planner.py`, for the search mapping only (added by CTO answer MEM-Q20).
 
 ## NON-GOALS
 - No change to any MCP or CLI response schema. RefusedRow is an internal port type only.
@@ -115,9 +116,16 @@ All entries are sorted by `str(record_id)`, and the digest is
   `ConflictReport.status` stays COMPLETE, because `phase_lock` grants only on
   COMPLETE (`memory_service.py`, `phase_lock`). Marking it PARTIAL would refuse
   every governed write beside a refused row, against constraint 3.
-- `memory.search` and `memory.hydrate`: pending CTO-QUESTION 6. The search
-  receipt is built in `retrieval/planner.py`, which is outside this lane's
-  write paths.
+- `memory.search` (CTO answer MEM-Q20): right after `search_record_window`
+  (`retrieval/planner.py`), a non-empty `window.refused` sets
+  `stores_failed["canonical"]` (`REFUSED_ROWS_STORE_KEY`) to
+  `"<n> unreadable stored row(s): <id>, …"`.
+  - The receipt becomes PARTIAL through the existing `stores_failed` path.
+  - The store itself stays in `stores_succeeded`, because the key is not the
+    store's name.
+- `memory.hydrate`: hydrate already takes the inner search's status, so it is
+  PARTIAL. `MemoryService._warn_pending` adds one warning,
+  `"canonical store: <that text>"`.
 
 ### Residual (not in this lane's port list)
 

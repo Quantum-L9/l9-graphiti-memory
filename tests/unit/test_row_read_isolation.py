@@ -35,6 +35,7 @@ import pytest
 from l9_graphite_memory.adapters import NullProjection, SQLiteRecordStore
 from l9_graphite_memory.admission.normalization import canonical_json, sha256_text
 from l9_graphite_memory.contracts import (
+    HydrationRequest,
     MemoryPrincipal,
     MemoryRecord,
     MemorySearchRequest,
@@ -48,6 +49,7 @@ from l9_graphite_memory.contracts import (
 from l9_graphite_memory.contracts.listing import MemoryListRequest, RefusedRow
 from l9_graphite_memory.ports.phase_lock import snapshot_digest
 from l9_graphite_memory.ports.record_store import refused_rows
+from l9_graphite_memory.retrieval.planner import REFUSED_ROWS_STORE_KEY
 from l9_graphite_memory.services import MemoryService
 from tests.conftest import make_postgres_store
 
@@ -252,3 +254,40 @@ def test_a_governed_write_after_the_refused_row_changed_is_refused(backend) -> N
             ),
             task_signature=signature,
         )
+
+
+# -- search and hydrate report the refusal through existing fields (MEM-Q20) --
+
+
+def test_search_returns_the_good_rows_and_names_the_refused_id(backend) -> None:
+    kind, store = backend
+    service, good, refused_id = _namespace_with_one_refused(kind, store)
+    receipt = service.search(
+        PRINCIPAL, MemorySearchRequest(query="falcon", namespaces=(NAMESPACE,))
+    )
+    assert receipt.status is OperationStatus.PARTIAL
+    assert {hit.record.record_id for hit in receipt.hits} == set(good)
+    assert receipt.stores_failed[REFUSED_ROWS_STORE_KEY] == (
+        f"1 unreadable stored row(s): {refused_id}"
+    )
+    assert store.name in receipt.stores_succeeded
+    assert store.name not in receipt.stores_failed
+
+
+def test_a_clean_search_stays_complete(backend) -> None:
+    _, store = backend
+    service = _service(store)
+    _write(service, "a falcon fact that reads")
+    receipt = service.search(
+        PRINCIPAL, MemorySearchRequest(query="falcon", namespaces=(NAMESPACE,))
+    )
+    assert receipt.status is OperationStatus.COMPLETE
+    assert REFUSED_ROWS_STORE_KEY not in receipt.stores_failed
+
+
+def test_hydrate_is_partial_and_warns_about_the_refused_row(backend) -> None:
+    kind, store = backend
+    service, _, refused_id = _namespace_with_one_refused(kind, store)
+    result = service.hydrate(PRINCIPAL, HydrationRequest(task="falcon", namespaces=(NAMESPACE,)))
+    assert result.status is OperationStatus.PARTIAL
+    assert f"canonical store: 1 unreadable stored row(s): {refused_id}" in result.warnings

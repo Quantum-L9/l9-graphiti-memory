@@ -34,9 +34,7 @@ from l9_graphite_memory.contracts import MemoryRecord
 from l9_graphite_memory.contracts.listing import RefusedRow
 
 
-def snapshot_digest(
-    records: Sequence[MemoryRecord], refused: Sequence[RefusedRow] = ()
-) -> str:
+def snapshot_digest(records: Sequence[MemoryRecord], refused: Sequence[RefusedRow] = ()) -> str:
     """Digest a namespace's records, stable under store iteration order.
 
     Sorting by ``record_id`` keeps the value independent of the order a given

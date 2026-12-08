@@ -129,6 +129,7 @@ from l9_graphite_memory.projections.runtime import (
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
 from l9_graphite_memory.retrieval import ContextBudgetAllocator, RetrievalPlanner
 from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
+from l9_graphite_memory.retrieval.planner import REFUSED_ROWS_STORE_KEY
 from l9_graphite_memory.services.corrections import (
     STABLE_KEY_PREFIXES,
     correction_distances,
@@ -1670,6 +1671,11 @@ class MemoryService:
             for hit in search.hits
             if hit.record.record_id in served and (pending := pending_corrections(hit.matched_by))
         ]
+        # A canonical row the store could not decode (MEM-I8b): the search is
+        # already PARTIAL, and hydrate says why in its existing warnings.
+        refused = search.stores_failed.get(REFUSED_ROWS_STORE_KEY)
+        if refused is not None:
+            notes.append(f"canonical store: {refused}")
         if not notes:
             return result
         return result.model_copy(update={"warnings": (*result.warnings, *notes)})
