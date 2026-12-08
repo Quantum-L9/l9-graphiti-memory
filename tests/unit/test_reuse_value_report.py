@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -30,6 +31,13 @@ ACTIVE = FIXTURES / "list_active.json"
 QUARANTINED = FIXTURES / "list_quarantined.json"
 SPEC = ROOT / "docs" / "campaigns" / "memory-12-07-26" / "lanes" / "MEM-I7.md"
 STAGES = ("V-2", "V-3", "V-4", "V-5", "V-6")
+#: The script runs from a source checkout, where the package may not be
+#: installed (CI): point its interpreter at ``src``, as the other subprocess
+#: tests do.
+SUBPROCESS_ENV = {
+    **{key: value for key, value in os.environ.items() if key != "PYTHONPATH"},
+    "PYTHONPATH": str(ROOT / "src"),
+}
 
 
 def _load_module() -> ModuleType:
@@ -304,6 +312,7 @@ def test_cli_writes_report_with_input_digests(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
+        env=SUBPROCESS_ENV,
         cwd=tmp_path,
     )
 
@@ -324,6 +333,7 @@ def test_cli_refuses_a_file_that_is_not_a_list_result(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
+        env=SUBPROCESS_ENV,
     )
 
     assert result.returncode == 2
@@ -382,6 +392,7 @@ def test_script_makes_no_network_or_service_call(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
+        env=SUBPROCESS_ENV,
         cwd=tmp_path,
     )
 
