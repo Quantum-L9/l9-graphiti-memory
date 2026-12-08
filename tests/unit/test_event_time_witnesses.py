@@ -32,7 +32,7 @@ import pytest
 from l9_graphite_memory.adapters import GraphitiProjection, InMemoryRecordStore
 from l9_graphite_memory.config import MemorySettings
 from l9_graphite_memory.contracts import MemoryPrincipal, MemoryWriteRequest, Provenance
-from l9_graphite_memory.errors import ProjectionError
+from l9_graphite_memory.errors import ProjectionError, UnsupportedSchemaVersion
 from l9_graphite_memory.schema import schema_registry, upcasters
 from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.services.outbox_worker import OutboxWorker
@@ -239,7 +239,10 @@ UPCAST_NOW = "2026-12-08T09:45:00+00:00"
 
 @pytest.fixture
 def frozen_upcast_clock(monkeypatch: pytest.MonkeyPatch) -> datetime:
-    monkeypatch.setattr(upcasters, "_now_iso", lambda: UPCAST_NOW)
+    # MEM15 (ADR-029 amendment 2026-12-08): upcasters read no clock, so there
+    # is nothing left to freeze. The value is kept as a sentinel that must
+    # never appear in an upcast record.
+    monkeypatch.setattr(upcasters, "_now_iso", lambda: UPCAST_NOW, raising=False)
     return datetime.fromisoformat(UPCAST_NOW)
 
 
@@ -291,7 +294,9 @@ def test_d_legacy_v1_flat_event_time_is_refused_never_replaced(
     place of the event time it carried.
     """
 
-    with pytest.raises(ValueError, match=key):
+    # MEM15: a flat reference_time/timestamp is not a v1 field and the row has
+    # no persisted timestamp, so it is now refused before validation.
+    with pytest.raises((ValueError, UnsupportedSchemaVersion), match=f"{key}|no event time"):
         schema_registry.read_record(
             {"content": "a legacy v1 fact", "namespace": NAMESPACE, key: HISTORICAL.isoformat()}
         )
@@ -340,8 +345,9 @@ def test_d_legacy_record_with_no_event_time_takes_the_upcast_clock_explicitly(
     raw legacy payload is retained and shows no time was asserted.
     """
 
-    record = schema_registry.read_record(dict(raw))
-    assert record.temporal.valid_from == frozen_upcast_clock
-    legacy = record.metadata.get("legacy_payload") if "episode_body" in raw else None
-    if legacy is not None:
-        assert not {"reference_time", "timestamp"} & set(legacy)
+    # MEM15 (ADR-029 amendment 2026-12-08) changed the stated behaviour: a
+    # legacy row with no event time and no persisted timestamp is refused on
+    # read, never given the read clock.
+    with pytest.raises(UnsupportedSchemaVersion, match="no event time"):
+        schema_registry.read_record(dict(raw))
+    assert frozen_upcast_clock.isoformat() == UPCAST_NOW

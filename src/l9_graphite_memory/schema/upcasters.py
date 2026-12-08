@@ -8,34 +8,73 @@
 #   version: 2.2.0
 #   updated: 2026-07-22
 
-"""Built-in migrations from legacy episode and v1 memory records."""
+"""Built-in migrations from legacy episode and v1 memory records.
+
+Upcasters are pure (ADR-035) and deterministic (ADR-029 amendment
+2026-12-08, "Read-time fallback for legacy rows"): they run on every store
+read of a legacy row, so they read neither the clock nor a random source. The
+same raw row always upcasts to the same record.
+"""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid5
 
 from l9_graphite_memory.admission.normalization import normalize_candidate
+from l9_graphite_memory.errors import UnsupportedSchemaVersion
 from l9_graphite_memory.schema.registry import schema_registry
 from l9_graphite_memory.version import MEMORY_SCHEMA_VERSION
 
+#: Fixed namespace for deriving the identity of a legacy row that carries no
+#: ``record_id``: ``uuid5(NAMESPACE_URL,
+#: "https://github.com/Quantum-L9/l9-graphiti-memory/schema/legacy-record-id")``.
+#: Never change it: every derived legacy id depends on it.
+LEGACY_RECORD_ID_NAMESPACE = UUID("1c2e358b-8a4e-5959-ae68-38478964c9be")
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+
+def legacy_record_id(group_id: str, original_digest: str) -> str:
+    """The stable identity of an id-less legacy row: its namespace and content."""
+
+    return str(uuid5(LEGACY_RECORD_ID_NAMESPACE, f"{group_id}\n{original_digest}"))
+
+
+def _persisted_timestamp(raw: dict[str, Any]) -> Any:
+    """The row's own persisted creation time, if it carries one."""
+
+    return raw.get("created_at") or raw.get("recorded_at")
+
+
+def _refuse_untimed(kind: str) -> UnsupportedSchemaVersion:
+    return UnsupportedSchemaVersion(
+        f"legacy {kind} row carries no event time and no persisted timestamp; "
+        "it cannot be upcast without fabricating one (ADR-029 amendment 2026-12-08)"
+    )
 
 
 @schema_registry.register("0.2.0-episode", MEMORY_SCHEMA_VERSION)
 def episode_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
     content = str(raw.get("episode_body") or raw.get("body") or raw.get("content") or "")
     normalization = normalize_candidate(content)
-    reference_time = raw.get("reference_time") or raw.get("timestamp") or _now_iso()
+    event_time = raw.get("reference_time") or raw.get("timestamp")
+    persisted = _persisted_timestamp(raw)
+    if not event_time and not persisted:
+        raise _refuse_untimed("episode")
+    # Valid time is the event time; without one, the row's own creation time.
+    # Transaction time is the persisted creation time; without one, the event
+    # time. Nothing is observed at read, so source_observed_at is the event
+    # time or null (never the fallback).
+    valid_from = event_time or persisted
+    anchor = persisted or event_time
     source = str(raw.get("source") or "legacy-episode")
     source_description = str(raw.get("source_description") or "legacy episode migration")
     group_id = str(raw.get("group_id") or "legacy")
-    name = str(raw.get("name") or f"legacy-{uuid4()}")
+    record_id = str(
+        raw.get("record_id") or legacy_record_id(group_id, normalization.original_digest)
+    )
+    name = str(raw.get("name") or f"legacy-{record_id}")
     return {
-        "record_id": str(raw.get("record_id") or uuid4()),
+        "record_id": record_id,
         "schema_version": MEMORY_SCHEMA_VERSION,
         "tenant_id": str(raw.get("tenant_id") or "legacy"),
         "namespace": group_id,
@@ -43,10 +82,10 @@ def episode_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
         "content": normalization.redacted_content,
         "assertion": None,
         "temporal": {
-            "valid_from": reference_time,
+            "valid_from": valid_from,
             "valid_to": None,
-            "recorded_at": raw.get("created_at") or _now_iso(),
-            "source_observed_at": reference_time,
+            "recorded_at": anchor,
+            "source_observed_at": event_time or None,
             "superseded_at": None,
         },
         "provenance": {
@@ -61,7 +100,7 @@ def episode_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
             "model": None,
             "extraction_method": source_description,
             "source_trust": 1.0,
-            "transformed_at": _now_iso(),
+            "transformed_at": anchor,
         },
         "evidence": [],
         "confidence": {
@@ -69,7 +108,7 @@ def episode_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
             "method": "explicit",
             "evidence_count": 0,
             "policy_version": "legacy-migration/v1",
-            "calibrated_at": _now_iso(),
+            "calibrated_at": anchor,
         },
         "state": "active",
         "tags": ["legacy"],
@@ -82,7 +121,7 @@ def episode_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
         "consent": None,
         "conflicts_with": [],
         "created_by": "legacy-migration",
-        "created_at": raw.get("created_at") or _now_iso(),
+        "created_at": anchor,
     }
 
 
@@ -90,23 +129,41 @@ def episode_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
 def v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
     content = str(raw.get("content") or raw.get("body") or "")
     normalization = normalize_candidate(content)
-    raw.setdefault("record_id", str(uuid4()))
+    nested = raw.get("temporal") if isinstance(raw.get("temporal"), dict) else None
+    event_time = (nested or {}).get("valid_from") or raw.get("valid_from")
+    persisted = raw.get("created_at") or (nested or {}).get("recorded_at") or raw.get("recorded_at")
+    if not event_time and not persisted:
+        raise _refuse_untimed("v1")
+    valid_from = event_time or persisted
+    anchor = persisted or event_time
     raw["schema_version"] = MEMORY_SCHEMA_VERSION
     raw.setdefault("tenant_id", "legacy")
     raw.setdefault("namespace", str(raw.get("group_id") or "legacy"))
+    raw.setdefault(
+        "record_id", legacy_record_id(str(raw["namespace"]), normalization.original_digest)
+    )
     raw.setdefault("memory_class", str(raw.get("kind") or "observation"))
     raw["content"] = normalization.redacted_content
     raw.setdefault("assertion", None)
-    raw.setdefault(
-        "temporal",
-        {
-            "valid_from": raw.get("valid_from") or _now_iso(),
+    if nested is not None:
+        # A nested record keeps every coordinate it carries; a missing one is
+        # filled from the row, never left to a read-time model default.
+        temporal = dict(nested)
+        temporal.setdefault("valid_from", valid_from)
+        temporal.setdefault("recorded_at", anchor)
+        if not temporal.get("valid_from"):
+            temporal["valid_from"] = valid_from
+        if not temporal.get("recorded_at"):
+            temporal["recorded_at"] = anchor
+        raw["temporal"] = temporal
+    else:
+        raw["temporal"] = {
+            "valid_from": valid_from,
             "valid_to": raw.get("valid_to"),
-            "recorded_at": raw.get("recorded_at") or raw.get("created_at") or _now_iso(),
+            "recorded_at": anchor,
             "source_observed_at": raw.get("source_observed_at"),
             "superseded_at": raw.get("superseded_at"),
-        },
-    )
+        }
     raw.setdefault(
         "provenance",
         {
@@ -121,7 +178,7 @@ def v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
             "model": None,
             "extraction_method": "legacy-v1-upcast",
             "source_trust": 1.0,
-            "transformed_at": _now_iso(),
+            "transformed_at": anchor,
         },
     )
     raw.setdefault("evidence", [])
@@ -132,7 +189,7 @@ def v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
             "method": "explicit",
             "evidence_count": len(raw.get("evidence") or []),
             "policy_version": "legacy-migration/v1",
-            "calibrated_at": _now_iso(),
+            "calibrated_at": anchor,
         },
     )
     raw.setdefault("state", "active")
@@ -149,7 +206,7 @@ def v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
     raw.setdefault("consent", None)
     raw.setdefault("conflicts_with", [])
     raw.setdefault("created_by", "legacy-migration")
-    raw.setdefault("created_at", _now_iso())
+    raw.setdefault("created_at", anchor)
     return raw
 
 
