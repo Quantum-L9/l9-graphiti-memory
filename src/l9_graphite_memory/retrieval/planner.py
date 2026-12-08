@@ -202,8 +202,11 @@ class RetrievalPlanner:
         strategies_failed: dict[str, str] = {}
         # The store reports whether its recency window was full; a truncated
         # window means an older lexical match may lie beyond it, and the
-        # receipt must say so (F01, ADR-039 amendment 2026-11-22).
-        window_truncated = False
+        # receipt must say so (F01, ADR-039 amendment 2026-11-22). ``None``
+        # means the window was never read -- a store error or a deadline
+        # interrupt -- so the receipt makes no claim about truncation
+        # (MEM-Q32).
+        window_truncated: bool | None = None
         # temporal-filter is reported only when the request carried a temporal
         # selector: an explicit ``valid_at``, or a ``recorded_before`` other
         # than the ``now`` the service defaults it to. The store applies both
