@@ -267,4 +267,3 @@ The CTO approved §3 as proposed, with these conditions:
 
 Not changed: `src/`, the CLI, MCP tools, hooks, grants, namespaces, admission,
 retrieval and ranking.
-
