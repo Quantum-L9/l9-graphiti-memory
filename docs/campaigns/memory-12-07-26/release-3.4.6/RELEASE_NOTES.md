@@ -1,13 +1,15 @@
 # l9-graphite-memory 3.4.6 — release notes (candidate)
 
-Campaign memory-12-07-26, lane MEM-REL-PREP (`../lanes/MEM-REL-PREP.md`).
-Operator decision MEM17. This is preparation, not admission. No version carrier
-is bumped here, and nothing is tagged, published or deployed.
+Campaign memory-12-07-26: prepared in lane MEM-REL-PREP (`../lanes/MEM-REL-PREP.md`,
+operator decision MEM17) and refreshed at the cut in lane MEM-REL-CUT
+(`../lanes/MEM-REL-CUT.md`, operator decisions MEM18/MEM22). This is not
+admission: the admission receipt follows the cut in lane MEM-REL-RECEIPT, and
+nothing is tagged, published or deployed here.
 
 **Range.** `v3.4.5` (`e2784039bdd65c998af249dea46c3f91cd7ee08f`) to `origin/main`
-`ce23acc6` as of 2026-12-08, from `git log v3.4.5..origin/main`: 23 commits. The
-release cut takes `main` at its head when the cut happens. Anything merged after
-`ce23acc6` must be added here before the receipt is filled.
+`6e84ea26` as of the cut on 2026-12-08, from `git log v3.4.5..origin/main`
+fetched fresh: 25 commits. Anything merged after `6e84ea26` must be added here
+before the receipt is filled.
 
 ## Corrections (change package behavior)
 
@@ -31,6 +33,12 @@ of every other tool are unchanged. `MEMORY_SCHEMA_VERSION` stays `2.2.0`:
 **UNKNOWN:** whether the schema-version policy counts a new enum value. The
 release cut must confirm it against `tests/regression/test_l1_sto_f03_schema_version.py`.
 
+## Feature (additive)
+
+| PR | Commit | Effect for users |
+|---|---|---|
+| #290 | `f16fbbed` | **Reuse attribution dimensions (ADR-110, Proposed).** `MemoryReuseEvent`, the `memory.record_reuse` input, gains five optional evidence-reference fields: `retrieval_ref`, `delivery_ref`, `influence_ref`, `action_ref` and `benefit_ref`. An absent field means "not established" and is never defaulted. `record_reuse` stores the fields that are present, verbatim, under one `attribution` metadata key. The outcome, body and `extra="allow"` behaviour are unchanged, so existing callers are unaffected. The service cannot verify that a `benefit_ref` names an actor other than the reusing principal, so a supplied benefit is stored as `benefit_ref_unverified`, never as established. No retrieval or ranking changes. It also registers ADR-110 in the ADR ledger (index row, validator range, V-003 pin 109 → 110). |
+
 ## Test witnesses (no package behavior change)
 
 | PR | Commit | Effect |
@@ -43,6 +51,7 @@ release cut must confirm it against `tests/regression/test_l1_sto_f03_schema_ver
 
 | PR | Commit | Effect |
 |---|---|---|
+| #289 | `6e84ea26` | MEM-REL-PREP: this release's preparation docs (these notes, the carrier list, the receipt draft and the verification plan). |
 | #287 | `4013e932` | ADR-109 (Proposed): hook-written continuations append, and supersession stays with MAINTAIN. It registers ADR-109 in the ADR ledger and its validators (`validate_adrs.py` range, V-003 evidence pin). Release tooling only; nothing in the package changes. |
 | #283 | `405639f4` | MEM-C1: SCU_2026_12_MEMORY M0/M1 corrections (live 3.4.5 healthz; R1 conflicts with CG §8.9 and MEM3). |
 | #284 | `94a7fc01` | MEM-I2 receipt: graph-substrate credential necessity. |

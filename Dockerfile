@@ -6,7 +6,7 @@
 #   layer: deployment
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.4.5
+#   version: 3.4.6
 #   updated: 2026-12-02
 #
 # The one OCI carrier for the hosted Memory 3.0 service (ADR-098): the existing
@@ -59,7 +59,7 @@ FROM python@sha256:e32be0e55814a08977501ca863271d9bd02443710db8f2afaf8372e2c4508
 
 ARG L9_SOURCE_REVISION
 LABEL org.opencontainers.image.title="l9-graphite-memory" \
-      org.opencontainers.image.version="3.4.5" \
+      org.opencontainers.image.version="3.4.6" \
       org.opencontainers.image.revision="${L9_SOURCE_REVISION}" \
       org.opencontainers.image.source="https://github.com/Quantum-L9/l9-graphiti-memory"
 
