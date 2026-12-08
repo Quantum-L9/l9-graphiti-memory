@@ -229,7 +229,7 @@ def _compose_search(request: MemorySearchRequest) -> tuple[str, list[Any]]:
 # compared and sorted under the "C" collation so its order is the byte order of
 # the canonical UUID text on every database, as in the other stores.
 _LIST_PAGE_PREDICATES = (
-    "SELECT record_id, record_json FROM memory_records "
+    "SELECT record_id, recorded_at, record_json FROM memory_records "
     "WHERE tenant_id = %s AND namespace IN %s AND state IN %s"
 )
 _LIST_PAGE_AFTER = ' AND (recorded_at > %s OR (recorded_at = %s AND record_id COLLATE "C" > %s))'
@@ -1362,11 +1362,17 @@ class PostgresRecordStore:
         with self._cursor() as cursor:
             cursor.execute(statement, params)
             rows = cursor.fetchall()
-        records, refused = self._decode_rows(rows[:limit])
+        page_rows = rows[:limit]
+        records, refused = self._decode_rows(page_rows)
         return RecordPage(
             records=tuple(records),
             has_more=len(rows) > limit,
             refused=refused,
+            scanned_position=(
+                ListPosition.from_row(page_rows[-1]["recorded_at"], page_rows[-1]["record_id"])
+                if page_rows
+                else None
+            ),
         )
 
     def list_expired(

@@ -52,7 +52,6 @@ from l9_graphite_memory.contracts import (
     LegacyProjectionReleaseReceipt,
     LifecycleTransition,
     LifecycleTransitionReceipt,
-    ListPosition,
     MemoryClass,
     MemoryListReceipt,
     MemoryListRequest,
@@ -2611,11 +2610,10 @@ class MemoryService:
             after=request.position(),
             limit=request.limit,
         )
+        scanned = page.scanned_position
         next_cursor = (
-            encode_list_cursor(
-                ListPosition.of(page.records[-1]), filter_digest=request.filter_digest()
-            )
-            if page.has_more and page.records
+            encode_list_cursor(scanned, filter_digest=request.filter_digest())
+            if page.has_more and scanned is not None
             else None
         )
         return MemoryListReceipt(

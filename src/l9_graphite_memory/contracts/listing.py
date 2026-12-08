@@ -60,6 +60,25 @@ class ListPosition:
     def of(cls, record: MemoryRecord) -> ListPosition:
         return cls(recorded_at=record.temporal.recorded_at, record_id=str(record.record_id))
 
+    @classmethod
+    def from_row(cls, recorded_at: datetime | str, record_id: object) -> ListPosition:
+        """A position from a store row's ``recorded_at`` and ``record_id`` columns.
+
+        SQLite returns the stored ISO text; PostgreSQL returns an aware
+        ``datetime``. Both are normalized to UTC exactly as a persisted datetime
+        is read back (``coerce_utc``), so this equals :meth:`of` for the decoded
+        record that owns the row.
+        """
+
+        at = (
+            recorded_at
+            if isinstance(recorded_at, datetime)
+            else datetime.fromisoformat(str(recorded_at))
+        )
+        normalized = coerce_utc(at)
+        assert normalized is not None
+        return cls(recorded_at=normalized, record_id=str(record_id))
+
     def precedes(self, record: MemoryRecord) -> bool:
         """Whether ``record`` lies strictly after this position."""
 
@@ -238,12 +257,16 @@ class RecordPage:
 
     A store proves ``has_more`` by reading one row past the limit; it never
     guesses. ``refused`` names rows of the page that could not be decoded;
-    they are reported, never silently dropped (MEM-I8b).
+    they are reported, never silently dropped (MEM-I8b). ``scanned_position``
+    is the position of the last row of the page -- decoded or refused -- and is
+    ``None`` for an empty page, so a page whose rows are all refused still
+    yields a cursor that advances past them.
     """
 
     records: tuple[MemoryRecord, ...]
     has_more: bool
     refused: tuple[RefusedRow, ...] = ()
+    scanned_position: ListPosition | None = None
 
 
 class MemoryListReceipt(BaseModel):
