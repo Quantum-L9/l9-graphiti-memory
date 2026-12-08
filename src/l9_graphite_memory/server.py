@@ -61,6 +61,7 @@ from l9_graphite_memory.authz.signed_assertion import (
 )
 from l9_graphite_memory.config import MemorySettings
 from l9_graphite_memory.contracts import MemoryPrincipal
+from l9_graphite_memory.contracts.generated_data import MemoryReuseReceipt, MemoryReuseStatus
 from l9_graphite_memory.contracts.identity import OAUTH_AUTH_METHOD
 from l9_graphite_memory.errors import (
     AuthenticationError,
@@ -96,6 +97,16 @@ SERVER_INFO = {
     "description": "Contract-governed bi-temporal memory service",
 }
 CAPABILITIES = {"tools": {"listChanged": False}}
+
+#: Reuse outcomes that are not a recorded reuse (MEM-I4). Duplicate is not one:
+#: the event is already recorded.
+_REUSE_NOT_RECORDED = frozenset({MemoryReuseStatus.QUARANTINED, MemoryReuseStatus.REJECTED})
+
+
+def _reuse_not_recorded(result: Any) -> bool:
+    """True only for a ``memory.record_reuse`` receipt held or refused by admission."""
+
+    return isinstance(result, MemoryReuseReceipt) and result.status in _REUSE_NOT_RECORDED
 
 
 class MCPServer:
@@ -216,23 +227,28 @@ class MCPServer:
                     "internal error",
                     data={"type": type(exc).__name__},
                 )
-            return self.response(
-                request_id,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(
-                                result.model_dump(mode="json")
-                                if hasattr(result, "model_dump")
-                                else result,
-                                indent=2,
-                                default=str,
-                            ),
-                        }
-                    ]
-                },
-            )
+            tool_result: dict[str, Any] = {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            result.model_dump(mode="json")
+                            if hasattr(result, "model_dump")
+                            else result,
+                            indent=2,
+                            default=str,
+                        ),
+                    }
+                ]
+            }
+            if _reuse_not_recorded(result):
+                # memory.record_reuse only (MEM-I4, CTO answer MEM-Q3): a
+                # quarantined or rejected reuse is the tool's own truthful
+                # outcome, not a success, so the result carries isError while
+                # the full receipt stays in content. It is not a tool failure
+                # and is not shaped like one; every other tool is unchanged.
+                tool_result["isError"] = True
+            return self.response(request_id, tool_result)
         if method == "ping":
             return self.response(request_id, {})
         return self.error(request_id, -32601, f"method not found: {method}")

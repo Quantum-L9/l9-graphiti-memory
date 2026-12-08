@@ -41,6 +41,19 @@ from l9_graphite_memory.services.memory_service import MemoryService
 
 WRITE_PATH = "l9_graphite_memory.services.MemoryService.write"
 
+#: The only write statuses a reuse event maps from. A recorded reuse is a
+#: committed, active record: ``admitted``, or ``superseded`` (admitted and
+#: superseding; the same committing pair as ``extraction/distiller.py`` and
+#: ``maintenance/service.py``). A status absent from this table is never
+#: reported as recorded.
+_REUSE_STATUS_BY_WRITE_STATUS: dict[str, MemoryReuseStatus] = {
+    "admitted": MemoryReuseStatus.RECORDED,
+    "superseded": MemoryReuseStatus.RECORDED,
+    "duplicate": MemoryReuseStatus.DUPLICATE,
+    "quarantined": MemoryReuseStatus.QUARANTINED,
+    "rejected": MemoryReuseStatus.REJECTED,
+}
+
 
 class GeneratedDataService:
     def __init__(self, memory: MemoryService) -> None:
@@ -280,27 +293,25 @@ class GeneratedDataService:
             references=(event.record_id,),
         )
         receipt = self.memory.write(principal, request)
-        if receipt.status.value == "duplicate":
-            status = MemoryReuseStatus.DUPLICATE
-        elif receipt.status.value == "quarantined":
-            # A quarantined write was held by admission policy, not admitted:
-            # reporting it as ``recorded`` would overstate what is durably
-            # available for reuse (the event awaits review, ADR-080).
-            status = MemoryReuseStatus.QUARANTINED
-        elif receipt.status.value == "rejected":
+        # Allowlist, never a fallthrough: only a committed, active write is a
+        # recorded reuse. A quarantined write was held by admission policy, not
+        # admitted, so reporting it as ``recorded`` would overstate what is
+        # durably available for reuse (the event awaits review, ADR-080). A
+        # write status absent from the table (a future status cannot be
+        # assumed to be an admission) is refused as REJECTED and named.
+        status = _REUSE_STATUS_BY_WRITE_STATUS.get(receipt.status.value)
+        reason: str | None = None
+        if status is None:
             status = MemoryReuseStatus.REJECTED
-        else:
-            status = MemoryReuseStatus.RECORDED
+            reason = f"unrecognized write status {receipt.status.value!r} is not a recorded reuse"
+        elif status is MemoryReuseStatus.QUARANTINED:
+            reason = "reuse event quarantined by admission policy"
         return MemoryReuseReceipt(
             status=status,
             event_id=event.event_id,
             record_id=event.record_id,
             write_receipt_id=str(receipt.receipt_id),
-            reason=(
-                "reuse event quarantined by admission policy"
-                if status is MemoryReuseStatus.QUARANTINED
-                else None
-            ),
+            reason=reason,
         )
 
     def invalidate_by_source(
