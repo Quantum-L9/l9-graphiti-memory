@@ -55,6 +55,29 @@ _REUSE_STATUS_BY_WRITE_STATUS: dict[str, MemoryReuseStatus] = {
 }
 
 
+#: Where an asserted benefit is kept (ADR-110). The service cannot verify that
+#: a ``benefit_ref`` names an actor other than the authenticated principal:
+#: the reference is an opaque id or URI, and nothing in the request or the
+#: store binds it to an actor. So it is never recorded as established
+#: ``benefit_ref``; it is kept, honestly labelled, until a verifier exists.
+UNVERIFIED_BENEFIT_KEY = "benefit_ref_unverified"
+
+
+def _attribution_metadata(event: MemoryReuseEvent) -> dict[str, Any]:
+    """The ADR-110 ``attribution`` metadata entry, or nothing when none is present.
+
+    Present fields are kept verbatim; absent ones stay absent (never defaulted).
+    """
+
+    attribution: dict[str, str] = event.attribution()
+    if not attribution:
+        return {}
+    benefit = attribution.pop("benefit_ref", None)
+    if benefit is not None:
+        attribution[UNVERIFIED_BENEFIT_KEY] = benefit
+    return {"attribution": attribution}
+
+
 class GeneratedDataService:
     def __init__(self, memory: MemoryService) -> None:
         self.memory = memory
@@ -288,6 +311,7 @@ class GeneratedDataService:
                 "referenced_record_id": str(event.record_id),
                 "outcome": event.outcome,
                 "body": event.body,
+                **_attribution_metadata(event),
             },
             idempotency_key=f"generated-data-reuse:{event.event_id}",
             references=(event.record_id,),
