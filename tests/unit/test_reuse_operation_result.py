@@ -147,3 +147,35 @@ def test_the_caller_never_receives_recorded_for_a_non_admitted_write(
     _, body = _envelope(write_status)
     assert body["status"] == expected
     assert body["status"] != "recorded"
+
+
+@pytest.mark.parametrize(
+    ("write_status", "expected"),
+    [("quarantined", "quarantined"), ("rejected", "rejected"), ("pending_review", "rejected")],
+)
+def test_a_quarantined_or_rejected_reuse_is_not_success(write_status: str, expected: str) -> None:
+    """isError marks the outcome; the full receipt stays in content (CTO answer MEM-Q3)."""
+
+    result, body = _envelope(write_status)
+    assert result["isError"] is True
+    assert body["status"] == expected
+    assert body["event_id"] == "reuse-event-mem-i4"
+    assert body["write_receipt_id"] is not None
+    # Not shaped like a tool failure (server.tool_error): the body is the receipt.
+    assert "failure" not in body and "error" not in body
+
+
+def test_a_duplicate_reuse_is_not_flagged_an_error() -> None:
+    result, body = _envelope("duplicate")
+    assert result.get("isError") in (None, False)
+    assert body["status"] == "duplicate"
+
+
+def test_no_other_tool_result_gains_is_error() -> None:
+    """The flag is keyed to the reuse receipt; another tool's result is unchanged."""
+
+    from l9_graphite_memory.server import _reuse_not_recorded
+
+    rejected_write = SimpleNamespace(status=SimpleNamespace(value="rejected"))
+    assert _reuse_not_recorded(rejected_write) is False
+    assert _reuse_not_recorded({"status": "rejected"}) is False
