@@ -102,6 +102,18 @@
 		{
 			"node_id": "tests/regression/test_l1_sto_f01_search_window.py::test_search_receipt_truncation_defaults_to_not_truncated",
 			"reason": "MEM-Q27: renamed to test_search_receipt_truncation_defaults_to_not_reported; default became None (F2, ADR-039 amendment 2026-12-08). Covered by tests/regression/test_l1_sto_f01_search_window.py::test_search_receipt_truncation_defaults_to_not_reported plus tests/unit/test_mem_i9_truncated_window.py."
+		},
+		{
+			"node_id": "tests/unit/test_mem_i9_truncated_window.py::test_a_failed_store_read_still_stamps_a_boolean[memory]",
+			"reason": "Reversed expectation (MEM-I9b, CTO answer MEM-Q32): a FAILED store read observed nothing about the candidate window, so the receipt now carries candidate_window_truncated=None instead of a bool. Renamed to tests/unit/test_mem_i9_truncated_window.py::test_a_failed_store_read_stamps_no_window_claim[memory], which keeps the FAILED-status assertion and asserts None in the receipt and its JSON dump."
+		},
+		{
+			"node_id": "tests/unit/test_mem_i9_truncated_window.py::test_a_failed_store_read_still_stamps_a_boolean[sqlite]",
+			"reason": "Reversed expectation (MEM-I9b, CTO answer MEM-Q32): a FAILED store read observed nothing about the candidate window, so the receipt now carries candidate_window_truncated=None instead of a bool. Renamed to tests/unit/test_mem_i9_truncated_window.py::test_a_failed_store_read_stamps_no_window_claim[sqlite], which keeps the FAILED-status assertion and asserts None in the receipt and its JSON dump."
+		},
+		{
+			"node_id": "tests/unit/test_mem_i9_truncated_window.py::test_a_failed_store_read_still_stamps_a_boolean[postgres]",
+			"reason": "Reversed expectation (MEM-I9b, CTO answer MEM-Q32): a FAILED store read observed nothing about the candidate window, so the receipt now carries candidate_window_truncated=None instead of a bool. Renamed to tests/unit/test_mem_i9_truncated_window.py::test_a_failed_store_read_stamps_no_window_claim[postgres], which keeps the FAILED-status assertion and asserts None in the receipt and its JSON dump."
 		}
 	]
 }
