@@ -96,6 +96,7 @@ ALLOWED_TOP_LEVEL = {
     "semantics.lock.yaml",
     "contracts",
     "authority",
+    "CHANGELOG.md",
     "pyproject.toml",
     "release-work",
     "ruff.toml",
