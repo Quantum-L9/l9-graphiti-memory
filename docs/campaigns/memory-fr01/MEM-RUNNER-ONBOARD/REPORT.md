@@ -79,7 +79,7 @@ make: Entering directory '/root/.cursor-governance'
 python3 ops/scripts/l9_release.py \
 	--workspace "/tmp/claude-0/s/809858404659/scratchpad/cleanws2" \
 	--dry-run \
-	
+
 l9 release: Quantum-L9/l9-ci-core@499268ce2b26 plan
 {
   "advance_major": "false",
