@@ -6,10 +6,11 @@ admission: the receipt follows as lane MEM-REL-347-RECEIPT at this PR's merge
 commit, and nothing is tagged, published or deployed here.
 
 **Range.** The 3.4.6 admitted commit `69862f2c` (#292, the 3.4.6 version
-carriers) to `origin/main` `b3d8e1cb` as of the cut on 2026-12-08, from
-`git log --first-parent 69862f2c..origin/main` fetched fresh: 6 commits.
-Anything merged after `b3d8e1cb` must be added here before the receipt is
-filled.
+carriers) to `origin/main` `e547b1c1` as of 2026-12-09, from
+`git log --first-parent 69862f2c..origin/main` fetched fresh: 9 commits. The
+cut was taken at `b3d8e1cb` (6 commits); `origin/main` was merged into this
+branch on 2026-12-09, adding #301, #303 and #304 below. Anything merged after
+`e547b1c1` must be added here before the receipt is filled.
 
 ## Corrections (change package behavior; all on the read path)
 
@@ -19,6 +20,8 @@ filled.
 | #294 | `0188a10a` | **Flat v1 rows read** (MEM-I8 part 1). `v1_to_v2` consumes the 14 flat keys it maps and keeps them in `metadata.legacy_payload`, instead of leaving them in place and having the row refused as carrying extra fields. #291's guarantees hold; `reference_time` and `timestamp` are not v1 fields and are still refused. One test case was removed and declared in `tools/assurance/suite_declared_removals.json`. |
 | #296 | `c0e1b9a1` | **A refused legacy row no longer fails its namespace read** (MEM-I8b). Stores decode `list_records`, `list_record_page`, `search_record_window` and the phase-lock snapshot row by row. A row the schema registry refuses is carried internally (record id and the sha256 of its stored JSON) instead of failing the read. `memory.list` reports `PARTIAL`. Search reports the unreadable rows in `stores_failed["canonical"]` (`PARTIAL`); hydrate adds a warning. `snapshot_digest` includes refused rows and is byte-identical when there are none. No response schema changes. |
 | #298 | `b3d8e1cb` | **A truncated candidate window is never reported as proven-empty** (MEM-I9; ADR-039 amendment 2026-12-08, Proposed). A search whose window was truncated and that found no match is `PARTIAL` with `stores_failed["candidate-window"]`, not an empty `COMPLETE`; hydrate carries that status with a warning. A truncated window that served hits keeps its status. |
+
+| #304 | `e547b1c1` | **`memory.list` cursors advance past refused rows** (MEM-I8c; `docs/campaigns/ci-core-pec-2026-12/MEM-I8c/REPORT.md`). `next_cursor` is minted from the last *scanned* row of a page, decoded or refused, not the last decoded record. A page whose rows are all refused now returns a cursor instead of ending the listing, and a trailing refused row is not re-scanned on the next page. Internally `RecordPage` gains `scanned_position` and `ListPosition.from_row`; SQLite and PostgreSQL `list_record_page` select `recorded_at`. No response schema changes. |
 
 ### Interface change for `SearchReceipt` readers (#298)
 
@@ -46,6 +49,13 @@ widened field type; the receipt must confirm it against
 | PR | Commit | Effect |
 |---|---|---|
 | #293 | `c312d7dc` | The 3.4.6 admission receipt (`docs/receipts/l9-memory-release-3.4.6.md`, MEM-REL-RECEIPT). |
+| #301 | `412762b0` | Campaign record: registers the memory-12-07-26 auditor in `docs/campaigns/memory-12-07-26/cto-grants.json` (MEM-AUDREG-M). |
+
+## Tests (not in the wheel)
+
+| PR | Commit | Effect |
+|---|---|---|
+| #303 | `d8cc8d84` | **GRAPH-ON qualification phase 1** (MEM-GQ1): offline isolation, provider-failure and evidence-binding proofs (`tests/integration/test_neo4j_graph_on_isolation.py`, `tests/qualification/graph_on_receipt.py` and its tests) plus docs. Nothing in `src/` changes; the graph-enabled carrier is still not qualified (below). |
 
 ## Not in this release
 

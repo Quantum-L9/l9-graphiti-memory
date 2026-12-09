@@ -20,10 +20,16 @@ empty.
 | P3 | `.l9/deployment.yaml:8` | `# version: 3.4.6` | `# version: 3.4.7` |
 | P4 | `.l9/deployment.yaml:258` | `      - refs/tags/v3.4.6` | `      - refs/tags/v3.4.7` |
 
-No local test binds these four lines: `tests/regression/test_release_version_consistency.py`
-reads `pyproject.toml`, `version.py`, `generate_validation_evidence.py` and
-`scripts/preflight.sh` only, and the carrier tests pass with P1–P4 still at
-3.4.6. They are bound at tag time by the release workflow, as for 3.4.6.
+**Correction (2026-12-09, MEM-REL-347 remediation).** The cut stated that no
+local test binds these four lines. That is wrong for P4: once U2 moves
+`PACKAGE_VERSION` to 3.4.7,
+`tests/deployment/carrier/test_deployment_profile.py::test_the_committed_profile_targets_only_the_c1_memory_endpoint`
+requires `allowed_source_refs == ["refs/tags/v3.4.7"]`
+(`tests/deployment/carrier/profile_contract.py:354`), and it fails on #306 in CI
+(Analyze, validate 3.12) until P4 is applied. P1–P3 are comment and label lines
+bound at tag time by the release workflow, as for 3.4.6. The P4 failure is the
+expected consequence of the HOLD, not a defect: it clears only when the operator
+line arrives and P1–P4 are applied.
 
 ## Unprotected — applied in this cut
 

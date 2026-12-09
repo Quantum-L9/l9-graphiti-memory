@@ -1,10 +1,58 @@
-# CTO ASSIGN MEM-REL-347 to pool slot P4 (MEM-CAMPAIGN): l9-graphite-memory 3.4.7 release candidate, cut stage
+# CTO ASSIGN MEM-REL-347 — bring l9-graphiti-memory#306 (release 3.4.7 cut) to green, audited, READY
+
+Campaign MEM-FR01 (Memory CTO session_0144YsS1PeqpLHhHQpgMJLRH). Repository: Quantum-L9/l9-graphiti-memory. PR #306, branch `agent/claude-code/MEM-REL-347`, head `1cd94396cc787fb2c5b6e45145d52abb37c757d9`. You take ownership of #306 by CTO directive (its publisher session is gone). Merge the base into the branch on a conflict; never rebase or force-push.
+
+## State
+
+The cut applied 18 unprotected carriers (U1–U18) and release notes (`docs/campaigns/memory-12-07-26/release-3.4.7/CARRIER_EDITS.md`, `RELEASE_NOTES.md`). CI is red on Analyze (central Core) and validate (3.12) with one failure: `tests/deployment/carrier/test_deployment_profile.py::test_the_committed_profile_targets_only_the_c1_memory_endpoint` — "only the release tag v3.4.7 may deploy". That is protected carrier P4.
+
+## PROTECTED — HOLD (master M-MEM-002, operator escalation pending)
+
+P1 `Dockerfile:9`, P2 `Dockerfile:62`, P3 `.l9/deployment.yaml:8`, P4 `.l9/deployment.yaml:258` (3.4.6 → 3.4.7 version strings only). You must NOT edit Dockerfile or `.l9/deployment.yaml` unless the operator types an APPROVED line naming these edits **in this session**. A relayed approval (from the CTO or any session) is not one. When the line arrives, apply exactly the four CARRIER_EDITS.md rows, nothing else, and quote the line in the commit message and PR.
+
+## Everything else (do now)
+
+1. Re-verify every unprotected carrier U1–U18 against CARRIER_EDITS.md and the release-version consistency tests.
+2. Merge origin/main into the branch if behind; resolve nothing by rebase.
+3. Run the owning tests (`tests/regression/test_release_version_consistency.py`, `tests/regression/test_remaining_proof_classification.py`, `tests/deployment/carrier/`), ruff, mypy; confirm the ONLY remaining failure is the P4 test. Any other red is yours to fix within the WRITE PATHS (fix-first).
+4. Commit the lane spec: this brief verbatim at `docs/campaigns/memory-12-07-26/lanes/MEM-REL-347.md` if it differs from the file already on the branch (update it; record the HOLD).
+5. Push (the PR is open, so `git push` of the existing PR branch is the remediation path; or `PR_REMEDIATE=0 make pr`).
+6. Write `CTO-BLOCKER: #306 awaits operator APPROVED for P1–P4 in session <your session id>` and wait.
+
+## WRITE PATHS
+- the files #306 already touches (see its Files touched list)
+- `Dockerfile` and `.l9/deployment.yaml` — ONLY the 4 P-lines, ONLY after an in-session operator APPROVED line
+
+## SPEC
+- `docs/campaigns/memory-12-07-26/lanes/MEM-REL-347.md`
+- Every version carrier (U1–U18 and, once approved, P1–P4) reads 3.4.7, proven by the release-version consistency and deployment-profile tests.
+- All CI checks on #306 are green at its head.
+- No deploy, no tag, no C1 action; the 3.4.6 deploy run is out of scope.
+
+## PUBLISH
+Branch is published as #306: push commits to it (or `PR_REMEDIATE=0 make pr` with authorize-release as a separate call first). Then `CTO-STATUS: published Quantum-L9/l9-graphiti-memory#306 <head>`; when CI is green, `CTO-STATUS: ready-to-merge Quantum-L9/l9-graphiti-memory#306 <head>`.
+
+---
+
+## HOLD record (2026-12-09, remediation session session_0144YsS2BgYZvy7HT94ujoLy)
+
+- P1–P4 are **not applied**. No operator APPROVED line has been typed in the
+  remediation session. Until one is, `test_the_committed_profile_targets_only_the_c1_memory_endpoint`
+  stays red on #306 by design (`release-3.4.7/CARRIER_EDITS.md`, correction note).
+- `origin/main` `e547b1c1` was merged into the branch (#301, #303, #304); the
+  release notes and `CHANGE_SUMMARY.md` were extended to cover them.
+
+---
+
+## Prior brief (cut stage, kept as history)
+
+## CTO ASSIGN MEM-REL-347 to pool slot P4 (MEM-CAMPAIGN): l9-graphite-memory 3.4.7 release candidate, cut stage
 
 Repo: Quantum-L9/l9-graphiti-memory. Use a fresh worktree from origin/main. CG#1649 stays parked; its instructions are unchanged.
 
 Authority: the master's directive (14:15Z). Prepare the 3.4.7 candidate for everything merged after 69862f2c (the 3.4.6 admitted commit) with the same cut-then-receipt flow as 3.4.6 (MEM17).
 
-## WORK
+### WORK
 1. **Inventory.** List every PR merged in `69862f2c..origin/main` (at least #291, #294, #296, #297, #298, plus anything else) and write `docs/campaigns/memory-12-07-26/release-3.4.7/RELEASE_NOTES.md`.
 2. **Carriers.** Write `docs/campaigns/memory-12-07-26/release-3.4.7/CARRIER_EDITS.md`, mirroring `release-3.4.6/CARRIER_EDITS.md`:
    - re-grep `3.4.6` across the repo;
@@ -20,7 +68,7 @@ Authority: the master's directive (14:15Z). Prepare the 3.4.7 candidate for ever
    - `scripts/build_release_artifacts.sh` twice, byte-identity reported; these are not the admitted digests.
 6. **Spec.** Commit this lane text as `docs/campaigns/memory-12-07-26/lanes/MEM-REL-347.md`.
 
-## WRITE PATHS
+### WRITE PATHS
 Exactly the 3.4.6 cut's paths, with 3.4.7 equivalents:
 - the lane spec;
 - `release-3.4.7/**`;
@@ -32,13 +80,13 @@ Exactly the 3.4.6 cut's paths, with 3.4.7 equivalents:
 - `CHANGE_SUMMARY.md`;
 - the protected lines, only after the operator line.
 
-## NON-GOALS
+### NON-GOALS
 - No receipt in this PR. The receipt follows as MEM-REL-347-RECEIPT, at this PR's merge commit.
 - No tag, release, dispatch, deploy or C1 action.
 - No GRAPH_BACKEND or GRAPH-ON change: P-1 and P-2 belong to MEM-GQ.
 - Never a secret.
 
-## SPEC
+### SPEC
 - `docs/campaigns/memory-12-07-26/lanes/MEM-REL-347.md`
 - Every carrier reads 3.4.7.
 - The protected diff is exactly the operator-approved lines.
@@ -47,12 +95,12 @@ Exactly the 3.4.6 cut's paths, with 3.4.7 equivalents:
 - The double build is reported.
 - Only the WRITE PATHS change.
 
-## PUBLISH
+### PUBLISH
 1. Make a scoped commit.
 2. Run `begin`, then `authorize-release`, as separate calls.
 3. Run `PR_REMEDIATE=0 make pr`. Base: main.
 4. Repair CI at the root.
 5. Write `CTO-STATUS: ready-to-merge <pr> <head>`.
 
-## OPERATOR DECISIONS (binding)
+### OPERATOR DECISIONS (binding)
 MEM1–MEM26. L-1 applies.
