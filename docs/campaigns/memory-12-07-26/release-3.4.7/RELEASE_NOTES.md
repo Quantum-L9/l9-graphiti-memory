@@ -6,11 +6,11 @@ admission: the receipt follows as lane MEM-REL-347-RECEIPT at this PR's merge
 commit, and nothing is tagged, published or deployed here.
 
 **Range.** The 3.4.6 admitted commit `69862f2c` (#292, the 3.4.6 version
-carriers) to `origin/main` `e547b1c1` as of 2026-12-09, from
-`git log --first-parent 69862f2c..origin/main` fetched fresh: 9 commits. The
+carriers) to `origin/main` `e86307a` as of 2026-12-09, from
+`git log --first-parent 69862f2c..origin/main` fetched fresh: 10 commits. The
 cut was taken at `b3d8e1cb` (6 commits); `origin/main` was merged into this
-branch on 2026-12-09, adding #301, #303 and #304 below. Anything merged after
-`e547b1c1` must be added here before the receipt is filled.
+branch on 2026-12-09, adding #301, #303 and #304 below, and again later the same day, adding #309. Anything merged after
+`e86307a` must be added here before the receipt is filled.
 
 ## Corrections (change package behavior; all on the read path)
 
@@ -23,13 +23,18 @@ branch on 2026-12-09, adding #301, #303 and #304 below. Anything merged after
 
 | #304 | `e547b1c1` | **`memory.list` cursors advance past refused rows** (MEM-I8c; `docs/campaigns/ci-core-pec-2026-12/MEM-I8c/REPORT.md`). `next_cursor` is minted from the last *scanned* row of a page, decoded or refused, not the last decoded record. A page whose rows are all refused now returns a cursor instead of ending the listing, and a trailing refused row is not re-scanned on the next page. Internally `RecordPage` gains `scanned_position` and `ListPosition.from_row`; SQLite and PostgreSQL `list_record_page` select `recorded_at`. No response schema changes. |
 
-### Interface change for `SearchReceipt` readers (#298)
+| #309 | `e86307a` | **An unread candidate window stamps no truncation claim** (MEM-I9b; `docs/campaigns/memory-fr01/MEM-I9b/REPORT.md`; supersedes #305). Amends #298: when the store's window read raises (a store error or a deadline interrupt), `candidate_window_truncated` is `None`, not `False`; an answered read still carries the store's explicit bool. Status, hits, `stores_failed` and `result_digest` are unchanged. One test was renamed and its three backend node ids declared in `tools/assurance/suite_declared_removals.json`. |
+
+### Interface change for `SearchReceipt` readers (#298, amended by #309)
 
 `SearchReceipt.candidate_window_truncated` changes from `bool` (default `False`)
-to `bool | None` (default `None`, meaning "not reported"). The planner stamps an
-explicit `True` or `False` on every receipt it produces, so every receipt a 3.4.7
-service sends carries a boolean, and a client built against `bool` still
-validates it. A reader of a stored or hand-built receipt that lacks the field now
+to `bool | None` (default `None`, meaning "not reported"). As amended by #309
+(MEM-I9b, MEM-Q32), the planner stamps the store's explicit `True` or `False` on
+every receipt for a read the store answered (`COMPLETE` or `PARTIAL`), and `None`
+only when the store read FAILED (a store error or a deadline interrupt), because
+nothing was then observed about the window. A 3.4.7 service can therefore send
+`null` on a `FAILED` receipt; a client built against `bool` must accept `null`
+there. A reader of a stored or hand-built receipt that lacks the field now
 sees `None` instead of `False`. A consumer that read `False` as "nothing was
 missed" should treat `None` as unknown; the Cursor-Governance consumer already
 does (MEM-G1). A search that found nothing in a truncated window also changes
