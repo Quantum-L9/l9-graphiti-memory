@@ -257,9 +257,11 @@ class SearchReceipt(BaseModel):
     # False means the window was not full. MEM-I9 (ADR-039 note 2026-12-08,
     # Proposed): ``None`` means not reported -- the default, so a receipt
     # serialized before the planner stamped this field, or built without the
-    # store's window report, no longer reads as "not truncated". The planner
-    # stamps an explicit True or False on every receipt it produces, so the
-    # wire never carries ``null`` from it.
+    # store's window report, no longer reads as "not truncated". MEM-Q32: the
+    # planner stamps a bool for every answered read (the store's explicit True
+    # or False, exactly as reported) and None only when the read FAILED (a
+    # store error or a deadline interrupt), since nothing was then observed
+    # about the window.
     candidate_window_truncated: bool | None = None
     # The reader (#204): server-derived agent id and surface reference of the
     # principal this read was served to. None when the door carries neither.
