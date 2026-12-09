@@ -158,8 +158,8 @@ def test_every_planner_receipt_stamps_an_explicit_boolean(service) -> None:
         assert type(dumped["candidate_window_truncated"]) is bool
 
 
-def test_a_failed_store_read_still_stamps_a_boolean(service, monkeypatch) -> None:
-    """A FAILED receipt keeps an explicit value; its status says there is no answer."""
+def test_a_failed_store_read_stamps_no_window_claim(service, monkeypatch) -> None:
+    """A FAILED read observed nothing about the window, so the receipt makes no claim (MEM-Q32)."""
 
     def _boom(*_a: object, **_k: object) -> object:
         raise RuntimeError("store down")
@@ -167,7 +167,8 @@ def test_a_failed_store_read_still_stamps_a_boolean(service, monkeypatch) -> Non
     monkeypatch.setattr(service.store, "search_record_window", _boom)
     receipt = _search(service)
     assert receipt.status is OperationStatus.FAILED
-    assert type(receipt.candidate_window_truncated) is bool
+    assert receipt.candidate_window_truncated is None
+    assert receipt.model_dump(mode="json")["candidate_window_truncated"] is None
 
 
 def test_an_unstamped_receipt_reads_as_not_reported() -> None:
