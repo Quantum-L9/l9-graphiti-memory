@@ -1,0 +1,200 @@
+# RepositorySpec for Quantum-L9/l9-graphiti-memory (MEM-SECOND-PRODUCT, campaign MEM-FR01).
+# Declared for the Semantic Compiler Engine v0.20.0 (docs/PRODUCT-REHEARSAL-GUIDE.md §1).
+# Every concrete value is read from this repository (product-topology.yaml, pyproject.toml,
+# Makefile / Repo.mk, .github/workflows/*, src/) or from Quantum-L9/.github v3.48.0 (575ed15e).
+# Anything this declaration cannot settle is written `Unknown` and listed under `unknowns`.
+schema: l9.repository-semantics/v1
+repository:
+  id: Quantum-L9/l9-graphiti-memory
+  name: l9-graphiti-memory
+  canonical_repository: Quantum-L9/l9-graphiti-memory
+  status: candidate
+identity:
+  repo: Quantum-L9/l9-graphiti-memory
+  class: product-source-repository
+  semantic_owner: l9-graphiti-memory:authority/memory-architecture
+product_binding:
+  product_ref: l9-graphiti-memory:product/l9-graphite-memory
+  topology:
+    schema_ref: l9.product-topology/v1
+    source_path: product-topology.yaml
+    # product-topology.yaml declares no provenance.current_revision; see unknowns MSP-REPO-001.
+    revision_ref: Unknown
+    digest: sha256:db3f58851bd27d7932dfa22b0e25361cb5d50d68f9807e5f5a5627c62e29699f
+  exact_binding_required: true
+  stale_topology_binding_policy: fail_closed
+  inherit:
+  - product_identity
+  - product_kind
+  - product_archetype
+  - product_purpose
+  - semantic_boundary
+  - capabilities
+  - product_contracts
+  - identity_topology
+  - effects
+  - conformance_requirements
+  rules:
+  - product_topology_remains_authoritative_for_product_meaning
+  - repository_spec_must_not_restate_product_semantics_as_independent_authority
+mission:
+  # product-topology.yaml purpose.primary_responsibility, quoted, not restated.
+  summary: Own the semantics of agent memory and expose them through one canonical control plane, served to
+    remote agents by one centrally hosted Memory service over authenticated MCP Streamable HTTP and shipped as
+    an installable package.
+  repository_responsibility: Hold the l9-graphite-memory package source (src/l9_graphite_memory), its product
+    topology, ADRs and tests; product meaning resolves from product-topology.yaml.
+ownership:
+  # product-topology.yaml boundary.owns / boundary.does_not_own.
+  owns:
+  - memory contracts
+  - memory authorization policy
+  - memory admission
+  - canonical memory persistence semantics
+  - memory lifecycle semantics
+  - memory retrieval semantics
+  - memory curation
+  - memory receipts
+  - memory SDK, CLI and MCP product surfaces
+  - memory provider ports
+  - memory projection semantics
+  - memory compatibility policy
+  - memory service runtime identity, process lifecycle and operational health
+  does_not_own:
+  - agent execution
+  - world-model semantics
+  - cross-node routing
+  - Gate routing authority
+  - consumer runtime identity
+  - business-domain semantics
+  - provider semantics
+  - Cursor-Governance semantics
+  - Graphiti semantics
+  - Zep semantics
+  - hosting coordinate and deployment infrastructure
+authority_order:
+- global_admitted_l9_semantics
+- exact_bound_product_topology
+- repository_spec_for_repository_scoped_semantics
+- implementation_source
+authority_rules:
+  scoped_authority_required: true
+  product_semantics_resolve_from: product_binding.topology
+  repository_semantics_resolve_from: this_repository_spec
+  conflicts:
+    product_topology_vs_repository_spec: product_topology_wins_for_product_semantics
+    unresolved_cross_scope_conflict: fail_closed
+source_surfaces:
+  authoritative:
+    product:
+    - path: product-topology.yaml
+      semantic_role: product_contract
+      authority_source: product_semantic_owner
+    domain:
+    - path: workflow-spec.yaml
+      semantic_role: canonical_write_admission_workflow
+    - path: src/l9_graphite_memory/contracts/
+      semantic_role: memory_contracts
+    repository:
+    - path: repository-spec.yaml
+      semantic_role: repository_contract
+      authority_source: repository_owner
+  derived: []
+  rules:
+  - implementation_must_not_become_semantic_authority
+repository_structure:
+  # Roots are directories; the root-level declarations are listed under source_surfaces.
+  semantic_roots:
+  - contracts/
+  - docs/adr/
+  implementation_roots:
+  - src/
+  validation_roots:
+  - tests/
+  fixture_roots:
+  - tests/fixtures/
+  documentation_roots:
+  - docs/
+  # .gitignore ignores build/ and dist/.
+  generated_roots:
+  - build/
+  - dist/
+  rules: []
+capabilities:
+  source: product_topology
+  independently_declared_here: false
+  # product-topology.yaml purpose.capability_refs.
+  expected_product_capability_refs:
+  - l9-graphiti-memory:capability/memory-admission@1
+  - l9-graphiti-memory:capability/memory-retrieval@1
+  - l9-graphiti-memory:capability/memory-lifecycle@1
+  - l9-graphiti-memory:capability/memory-curation@1
+  - l9-graphiti-memory:capability/memory-projection@1
+  - l9-graphiti-memory:capability/memory-receipts@1
+  rules:
+  - repository_spec_does_not_create_product_capabilities
+invariants: []
+forbidden: []
+commands:
+  # Makefile `validate: repo-validate` (Repo.mk: base, check, active-memory tests, scripts/validate_release.sh).
+  validate: make validate
+  rules:
+  - validation_command_must_be_repository_local
+projection_compilation:
+  calculus_ref: l9.repository-projection/v1
+  semantic_inputs:
+    required:
+    - repository_spec
+    - product_topology
+    optional: []
+    exact_revision_binding_required: true
+    exact_digest_binding_required: true
+  outputs: []
+  target_bindings: []
+  metadata_required_on_every_output:
+  - source_semantic_digest
+  - semantic_input_digests
+  - compiler_version
+  - projection_profile_ref
+  staleness:
+    rule: Unknown
+    policy: fail_closed
+  incremental_compilation:
+    enabled: false
+    prior_receipt_may_accelerate: false
+    prior_receipt_is_authority: false
+    requirements: []
+validation:
+  repository_projection:
+    required: true
+    acceptance: []
+provenance:
+  semantic_owner: l9-graphiti-memory:authority/memory-architecture
+  repository: Quantum-L9/l9-graphiti-memory
+  current_revision: l9-graphiti-memory:repository-spec@1
+  authority_ref: Quantum-L9/.github@575ed15e534530ae9f94af3b50fbdd37a12535dc
+  source_refs:
+  - Quantum-L9/l9-graphiti-memory/product-topology.yaml
+  - Quantum-L9/l9-graphiti-memory/pyproject.toml
+  - Quantum-L9/l9-graphiti-memory/Makefile
+  - Quantum-L9/l9-graphiti-memory/Repo.mk
+  product_topology_revision: Unknown
+  product_topology_digest: sha256:db3f58851bd27d7932dfa22b0e25361cb5d50d68f9807e5f5a5627c62e29699f
+unknowns:
+  material:
+  - id: MSP-REPO-001
+    subject: product_binding.topology.revision_ref
+    status: product-topology.yaml declares provenance.source_revision but no provenance.current_revision, so the
+      exact topology binding has no revision to name. Settling it changes product-topology.yaml, which this lane
+      may not edit.
+  non_material:
+  - id: MSP-REPO-002
+    subject: projection_compilation.outputs
+    status: No compiler-owned projection of this repository's README or agent docs has been authorized; none is
+      declared.
+  - id: MSP-REPO-003
+    subject: projection_compilation.staleness.rule
+    status: No repository-local staleness rule for compiled projections exists to read; fail_closed is kept.
+  policy:
+    material_unknowns_block_admission: true
+    unknowns_must_not_be_inferred: true

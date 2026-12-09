@@ -1,0 +1,218 @@
+# WorkflowSpec for Quantum-L9/l9-graphiti-memory (MEM-SECOND-PRODUCT, campaign MEM-FR01).
+# Declared for the Semantic Compiler Engine v0.20.0 (docs/PRODUCT-REHEARSAL-GUIDE.md §1).
+# The one workflow declared is the canonical write admission, read from
+# src/l9_graphite_memory/services/memory_service.py (MemoryService.write -> _admit -> _admit_once)
+# and src/l9_graphite_memory/contracts/enums.py (WriteStatus). Nothing here adds semantics the
+# source does not already implement; what the source does not settle is `Unknown`.
+schema: l9.workflow-spec/v1
+workflow:
+  id: l9-graphiti-memory:workflow/canonical-write-admission@1
+  name: canonical-write-admission
+  version: 1
+  status: candidate
+  semantic_owner: l9-graphiti-memory:authority/memory-architecture
+  product_ref: l9-graphiti-memory:product/l9-graphite-memory
+  repository_ref: Quantum-L9/l9-graphiti-memory
+purpose:
+  # MemoryService.write docstring and product-topology.yaml capability memory-admission@1.
+  statement: Admit a new memory under the caller's WRITE grant, through the single admission implementation in
+    MemoryService.
+  primary_responsibility: One admission per request, returning a WriteReceipt; never a provider-direct write.
+principles:
+- single_admission_implementation
+- authorization_precedes_store_lookup
+- denied_principal_learns_nothing_from_the_store
+- receipt_on_every_verdict
+authority:
+  roles:
+    memory_service:
+      owns:
+      - authorization_verdict
+      - normalization
+      - admission_verdict
+      - canonical_commit
+inputs:
+  required:
+    principal:
+      contract: MemoryPrincipal
+      source: src/l9_graphite_memory/services/memory_service.py
+    request:
+      contract: MemoryWriteRequest
+      source: src/l9_graphite_memory/services/memory_service.py
+  conditional: {}
+  optional: {}
+preconditions:
+- the principal is derived server-side, never accepted from the request payload
+- a non-empty supersedes additionally requires MAINTAIN on the namespace
+context:
+  required: []
+  derived: []
+  forbidden: []
+capabilities:
+  required:
+  - l9-graphiti-memory:capability/memory-admission@1
+  - l9-graphiti-memory:capability/memory-receipts@1
+  workflow_internal: []
+  forbidden: []
+state_machine:
+  initial_state: received
+  terminal_states:
+    success:
+    - admitted
+    - quarantined
+    - duplicate
+    non_success:
+    - rejected
+  states:
+    received:
+      class: pending
+    authorized:
+      class: executing
+    normalized:
+      class: executing
+    evaluated:
+      class: executing
+    admitted:
+      class: terminal_success
+    quarantined:
+      class: terminal_success
+    duplicate:
+      class: terminal_success
+    rejected:
+      class: terminal_non_success
+passes:
+- ordinal: 0
+  id: A0
+  name: authorize_admission
+  owner: l9-graphiti-memory:authority/memory-architecture
+  operation: MemoryService._authorize_admission
+  consumes:
+  - principal
+  - request
+  produces:
+  - authorization_receipt
+- ordinal: 1
+  id: A1
+  name: normalize_candidate
+  owner: l9-graphiti-memory:authority/memory-architecture
+  operation: _cap_source_trust then normalize_candidate
+  consumes:
+  - request
+  produces:
+  - normalization
+- ordinal: 2
+  id: A2
+  name: duplicate_lookup
+  owner: l9-graphiti-memory:authority/memory-architecture
+  operation: validate_correction and store.find_by_idempotency, only when authorization allows
+  consumes:
+  - authorization_receipt
+  - request
+  produces:
+  - existing_record_or_none
+- ordinal: 3
+  id: A3
+  name: evaluate_admission
+  owner: l9-graphiti-memory:authority/memory-architecture
+  operation: admission.evaluate
+  consumes:
+  - request
+  - normalization
+  - authorization_receipt
+  - existing_record_or_none
+  produces:
+  - admission_verdict
+- ordinal: 4
+  id: A4
+  name: commit_and_receipt
+  owner: l9-graphiti-memory:authority/memory-architecture
+  operation: store.commit_write and WriteReceipt
+  consumes:
+  - admission_verdict
+  produces:
+  - write_receipt
+transitions:
+  global:
+  - from: received
+    to: authorized
+    guard: authorization_evaluated
+  - from: authorized
+    to: normalized
+    guard: candidate_normalized
+  - from: normalized
+    to: evaluated
+    guard: admission_evaluated
+  - from: evaluated
+    to: duplicate
+    guard: admission_status_duplicate
+  - from: evaluated
+    to: rejected
+    guard: admission_status_rejected
+  - from: evaluated
+    to: quarantined
+    guard: admission_status_quarantined
+  - from: evaluated
+    to: admitted
+    guard: admission_status_admitted
+failure_semantics:
+  fail_closed: true
+  block_on:
+  - authorization_denied
+  never_coerce: {}
+  rules:
+  - a_rejected_verdict_is_receipted_not_raised
+  - a_duplicate_verdict_without_a_stored_record_raises_store_error
+recovery:
+  resumable: Unknown
+  resume_requirements: []
+  rules:
+  - an_idempotency_key_returns_the_existing_record_as_duplicate
+security:
+  requirements:
+  - authorization_precedes_any_store_lookup
+outputs:
+  success:
+    required:
+    - write_receipt
+    conditional: []
+  failure:
+    required:
+    - write_receipt
+    optional: []
+  blocked:
+    required: []
+    optional: []
+receipts:
+  workflow_receipt:
+    ref: l9-graphiti-memory:contract/memory-receipts@1
+    subject: WriteReceipt
+    required_bindings: []
+    grants_authority: false
+validation:
+  required: true
+  acceptance: []
+provenance:
+  semantic_owner: l9-graphiti-memory:authority/memory-architecture
+  current_revision: l9-graphiti-memory:workflow-spec@1
+  source_refs:
+  - Quantum-L9/l9-graphiti-memory/src/l9_graphite_memory/services/memory_service.py
+  - Quantum-L9/l9-graphiti-memory/src/l9_graphite_memory/contracts/enums.py
+  - Quantum-L9/l9-graphiti-memory/product-topology.yaml
+  source_revision: Unknown
+  source_digest: Unknown
+unknowns:
+  material: []
+  non_material:
+  - id: MSP-WF-001
+    subject: recovery.resumable
+    status: The source defines no resumable admission; whether an interrupted admission may resume is not
+      declared anywhere in the repository.
+  - id: MSP-WF-002
+    subject: provenance.source_revision and provenance.source_digest
+    status: The workflow is read from the working tree of this branch; its own commit is unknown until merge.
+  - id: MSP-WF-003
+    subject: other memory workflows (retrieval, lifecycle, curation, projection)
+    status: Only canonical write admission is declared; the other capabilities' workflows are not declared here.
+  policy:
+    material_unknowns_block_admission: true
+    unknowns_must_not_be_inferred: true
