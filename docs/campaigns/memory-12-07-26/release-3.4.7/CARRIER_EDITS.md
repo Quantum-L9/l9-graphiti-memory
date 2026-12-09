@@ -13,6 +13,8 @@ empty.
 
 ## Protected (operator line required in-session, L-1) — NOT applied
 
+**2026-12-09:** Applied by #313 (merged 22:51:04Z) under the operator line "APPROVED: P1-P4 version carriers 3.4.6->3.4.7 on memory#306" (event `114f9693`). The text below is the cut-time record and is not rewritten.
+
 | # | File:line | Before | After |
 |---|---|---|---|
 | P1 | `Dockerfile:9` | `#   version: 3.4.6` | `#   version: 3.4.7` |

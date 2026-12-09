@@ -20,9 +20,7 @@ branch on 2026-12-09, adding #301, #303 and #304 below, and again later the same
 | #294 | `0188a10a` | **Flat v1 rows read** (MEM-I8 part 1). `v1_to_v2` consumes the 14 flat keys it maps and keeps them in `metadata.legacy_payload`, instead of leaving them in place and having the row refused as carrying extra fields. #291's guarantees hold; `reference_time` and `timestamp` are not v1 fields and are still refused. One test case was removed and declared in `tools/assurance/suite_declared_removals.json`. |
 | #296 | `c0e1b9a1` | **A refused legacy row no longer fails its namespace read** (MEM-I8b). Stores decode `list_records`, `list_record_page`, `search_record_window` and the phase-lock snapshot row by row. A row the schema registry refuses is carried internally (record id and the sha256 of its stored JSON) instead of failing the read. `memory.list` reports `PARTIAL`. Search reports the unreadable rows in `stores_failed["canonical"]` (`PARTIAL`); hydrate adds a warning. `snapshot_digest` includes refused rows and is byte-identical when there are none. No response schema changes. |
 | #298 | `b3d8e1cb` | **A truncated candidate window is never reported as proven-empty** (MEM-I9; ADR-039 amendment 2026-12-08, Proposed). A search whose window was truncated and that found no match is `PARTIAL` with `stores_failed["candidate-window"]`, not an empty `COMPLETE`; hydrate carries that status with a warning. A truncated window that served hits keeps its status. |
-
 | #304 | `e547b1c1` | **`memory.list` cursors advance past refused rows** (MEM-I8c; `docs/campaigns/ci-core-pec-2026-12/MEM-I8c/REPORT.md`). `next_cursor` is minted from the last *scanned* row of a page, decoded or refused, not the last decoded record. A page whose rows are all refused now returns a cursor instead of ending the listing, and a trailing refused row is not re-scanned on the next page. Internally `RecordPage` gains `scanned_position` and `ListPosition.from_row`; SQLite and PostgreSQL `list_record_page` select `recorded_at`. No response schema changes. |
-
 | #309 | `e86307a` | **An unread candidate window stamps no truncation claim** (MEM-I9b; `docs/campaigns/memory-fr01/MEM-I9b/REPORT.md`; supersedes #305). Amends #298: when the store's window read raises (a store error or a deadline interrupt), `candidate_window_truncated` is `None`, not `False`; an answered read still carries the store's explicit bool. Status, hits, `stores_failed` and `result_digest` are unchanged. One test was renamed and its three backend node ids declared in `tools/assurance/suite_declared_removals.json`. |
 
 ### Interface change for `SearchReceipt` readers (#298, amended by #309)
@@ -42,6 +40,17 @@ from `COMPLETE` to `PARTIAL`. `MEMORY_SCHEMA_VERSION` stays `2.2.0`: no response
 model gains a field. **UNKNOWN:** whether the schema-version policy counts a
 widened field type; the receipt must confirm it against
 `tests/regression/test_l1_sto_f03_schema_version.py` (it passes at the cut).
+
+## Version carriers
+
+Every version carrier reads 3.4.7 (`CARRIER_EDITS.md`). U1–U18 were applied in
+the cut commit `1cd94396`. The protected carriers P1–P4 (`Dockerfile:9`,
+`Dockerfile:62`, `.l9/deployment.yaml:8`, `.l9/deployment.yaml:258`) were
+applied by #313 (commit `e54d5728`, merged into this branch at `733f1b08` on
+2026-12-09T22:51:04Z) under the operator's line, typed in the cut session
+(event `114f9693`, L-1):
+
+> APPROVED: P1-P4 version carriers 3.4.6->3.4.7 on memory#306
 
 ## Tooling (not in the wheel)
 
@@ -68,7 +77,4 @@ widened field type; the receipt must confirm it against
 - **GRAPH-ON qualification.** The graph-enabled carrier is not qualified here;
   P-1 and P-2 belong to lane MEM-GQ. No `GRAPH_BACKEND` change is part of this
   cut.
-- **Protected version carriers.** The `Dockerfile` and `.l9/deployment.yaml`
-  carriers (P1–P4 in `CARRIER_EDITS.md`) wait for the operator's line in the
-  cut session (L-1).
 - **The Cursor-Governance consumer change for #298.** It belongs to the CG CTO.

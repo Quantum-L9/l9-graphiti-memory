@@ -42,6 +42,10 @@ Branch is published as #306: push commits to it (or `PR_REMEDIATE=0 make pr` wit
 - `origin/main` `e547b1c1` was merged into the branch (#301, #303, #304); the
   release notes and `CHANGE_SUMMARY.md` were extended to cover them.
 
+- **2026-12-09, later:** the HOLD is lifted. The operator typed "APPROVED: P1-P4
+  version carriers 3.4.6->3.4.7 on memory#306" in the remediation session (event
+  `114f9693`); P1–P4 were applied by #313, merged into this branch at `733f1b08`.
+
 ---
 
 ## Prior brief (cut stage, kept as history)
