@@ -91,3 +91,24 @@ Both B8 CTO-QUESTIONs are answered YES. The WRITE PATHS gain:
   No other change to that file.
 `product-topology.yaml` stays unchanged. Its missing `provenance.current_revision` stays recorded as
 MSP-REPO-001 (`Unknown`).
+
+## MASTER CONDITIONS (CTO ANSWER, master → Memory CTO, 2026-12-09T21:42Z)
+- The `ALLOWED_TOP_LEVEL` extension covers only the five named entries. It is not a wildcard. The
+  recursive-alignment check must still reject any other new top-level entry. The auditor verifies this
+  with a negative case: an unlisted root entry still raises `forbidden top-level entry`.
+- The `authority/` catalogs must be byte-exact copies of admitted .github v3.48.0 at lock 575ed15e. The
+  lane spec records, for each file, its .github source path, the .github commit and its sha256. The
+  auditor re-hashes every file against .github at that commit. No candidate catalogs.
+
+## authority/ catalog provenance
+
+| repo path | .github source path | .github commit | sha256 |
+|---|---|---|---|
+| `authority/authority_model.yaml` | `semantics/authority_model.yaml` | `575ed15e534530ae9f94af3b50fbdd37a12535dc` | `9303ee5910f3db2b10abe71bdcb5e360128ee77e7e4bd3ebe9e05dba77018620` |
+| `authority/binding_catalog.yaml` | `semantics/binding_catalog.yaml` | `575ed15e534530ae9f94af3b50fbdd37a12535dc` | `6f634102a2acd33fff6f968f505f3f6c7323d7560af4be50c888462ce23ab240` |
+| `authority/dependency_archetypes.yaml` | `semantics/dependency_archetypes.yaml` | `575ed15e534530ae9f94af3b50fbdd37a12535dc` | `31d846c51c4f83c87c3ce697e720e73921d108a1946ed81e121f7bfa61e0a8d7` |
+| `authority/implementation_ir.schema.yaml` | `semantics/implementation_ir.schema.yaml` | `575ed15e534530ae9f94af3b50fbdd37a12535dc` | `ecd8423b052edbf5496249464d3d1f567b328b1a37c0fceb40af93dfdccb08d6` |
+| `authority/product_kinds.yaml` | `semantics/product_kinds.yaml` | `575ed15e534530ae9f94af3b50fbdd37a12535dc` | `294ae7a47b93619bd655619874d962b244e5c027eb6dd31ea508c53d129ace13` |
+| `authority/product_topology.schema.yaml` | `semantics/product_topology.schema.yaml` | `575ed15e534530ae9f94af3b50fbdd37a12535dc` | `2f3d9f8b92c33170b67b25d696ffae9a64a7fa7bff6cae8b97f4cc5da310f2ed` |
+| `authority/repository_registry.yaml` | `semantics/repository_registry.yaml` | `575ed15e534530ae9f94af3b50fbdd37a12535dc` | `ee2d03e6d4fc80184e5d428888db026fc4b12a013c44950e8752a129cf595afd` |
+| `authority/technology_capabilities.yaml` | `semantics/technology_capabilities.yaml` | `575ed15e534530ae9f94af3b50fbdd37a12535dc` | `2c7f8c3f7f98bc48fe782cc72a62d676541f2abfe9c38ba55a8eb948edff3ed6` |
