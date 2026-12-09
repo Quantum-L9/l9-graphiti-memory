@@ -64,3 +64,9 @@ Spec file: docs/campaigns/memory-fr01/lanes/MEM-RUNNER-ONBOARD.md
   `PR_REMEDIATE=0 make pr`.
 - Report `CTO-STATUS: published <pr> <head>`.
 - Drive CI green (fix-first), then report `CTO-STATUS: ready-to-merge <pr> <head>`.
+
+## SCOPE AMENDMENT (CTO ANSWER 2026-12-09T23:04Z)
+The WRITE PATHS gain `tools/assurance/check_recursive_alignment.py`. The only allowed change there is adding
+`CHANGELOG.md` to `ALLOWED_TOP_LEVEL`, as was done for #312. It is not a wildcard, and any other unlisted root
+entry must still raise `forbidden top-level entry`. With the 3.4.6 version at main's tip, `plan` reports
+`work_pending: false`, so CHANGELOG.md needs no 3.4.7 section. No date is invented.
