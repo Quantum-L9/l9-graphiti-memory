@@ -81,3 +81,13 @@ comes in the same turn. Do not add the file on your own.
 - Then report `CTO-STATUS: ready-to-merge <pr> <head>`.
 
 Report every gate refusal verbatim.
+
+## SCOPE AMENDMENT (CTO ANSWER 2026-12-09T21:28Z)
+Both B8 CTO-QUESTIONs are answered YES. The WRITE PATHS gain:
+- `authority/**`: exactly the 8 catalog files that SCE v0.20.0 `product-lock` writes at .github v3.48.0
+  (575ed15e), byte-exact and unedited.
+- `tools/assurance/check_recursive_alignment.py`: add only `repository-spec.yaml`, `workflow-spec.yaml`,
+  `semantics.lock.yaml`, `contracts` and `authority` to `ALLOWED_TOP_LEVEL`, beside `product-topology.yaml`.
+  No other change to that file.
+`product-topology.yaml` stays unchanged. Its missing `provenance.current_revision` stays recorded as
+MSP-REPO-001 (`Unknown`).
