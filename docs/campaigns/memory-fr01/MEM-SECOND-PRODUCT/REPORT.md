@@ -34,6 +34,12 @@ typed_failure: l9.semantic-compiler.error/UNSATISFIED_PRECONDITION
 | `workflow-spec.yaml` | `src/l9_graphite_memory/services/memory_service.py` (`MemoryService.write` → `_admit` → `_admit_once`), `src/l9_graphite_memory/contracts/enums.py` (`WriteStatus`) |
 | `semantics.lock.yaml` | output of `l9-semantic-compiler product-lock` against the .github checkout at `575ed15e` |
 | `contracts/compiler-core.yaml` | byte copy of SCE v0.20.0 `contracts/compiler-core.yaml` (the same copy the SCE content-to-record specimen carries) |
+| `authority/*.yaml` (8 files) | the catalogs `product-lock` materializes beside the lock, byte-exact from Quantum-L9/.github `575ed15e` `semantics/` (git blob shas match) |
+
+`tools/assurance/check_recursive_alignment.py` admits the five new root entries in `ALLOWED_TOP_LEVEL`
+(`repository-spec.yaml`, `workflow-spec.yaml`, `semantics.lock.yaml`, `contracts`, `authority`); nothing else in it
+changed. No test pins `ALLOWED_TOP_LEVEL`; `tests/regression/test_recursive_alignment.py` and
+`tests/regression/test_manifest_retirement.py` pass unchanged (28 passed).
 
 The lock was generated with:
 
@@ -43,25 +49,25 @@ l9-semantic-compiler product-lock --topology product-topology.yaml --repository-
   --authority-revision 575ed15e534530ae9f94af3b50fbdd37a12535dc --output semantics.lock.yaml
 ```
 
-`product-lock` also materializes the 8 pinned catalogs under `authority/` beside the lock. `authority/` is
-outside this lane's write paths and is **not** committed (open CTO-QUESTION; see "Findings").
+`product-lock` also materializes the 8 pinned catalogs under `authority/` beside the lock; they are committed
+unedited (scope amendment, CTO answer 2026-12-09T21:28Z).
 
 ## Runs against this branch
 
-Each command was run from the branch head `8f440d7`, with `--source-root` the repository root:
+Each command was run from the branch head `45babf6`, with `--source-root` the repository root:
 
 ### `product-build` — exit 2
 
 ```bash
-/tmp/claude-0/s/809858404659/scratchpad/sce-venv/bin/l9-semantic-compiler product-build --source-root /home/user/l9-graphiti-memory --output-dir /tmp/claude-0/s/809858404659/scratchpad/branch-out/product-build
+/tmp/claude-0/s/809858404659/scratchpad/sce-venv/bin/l9-semantic-compiler product-build --source-root /home/user/l9-graphiti-memory --output-dir /tmp/claude-0/s/809858404659/scratchpad/branch-out2/product-build
 ```
 
 ```yaml
 files:
-- /tmp/claude-0/s/809858404659/scratchpad/branch-out/product-build/product-topology.ir.yaml
-- /tmp/claude-0/s/809858404659/scratchpad/branch-out/product-build/repository-spec.ir.yaml
-- /tmp/claude-0/s/809858404659/scratchpad/branch-out/product-build/workflow-spec.ir.yaml
-- /tmp/claude-0/s/809858404659/scratchpad/branch-out/product-build/product-manifest.yaml
+- /tmp/claude-0/s/809858404659/scratchpad/branch-out2/product-build/product-topology.ir.yaml
+- /tmp/claude-0/s/809858404659/scratchpad/branch-out2/product-build/repository-spec.ir.yaml
+- /tmp/claude-0/s/809858404659/scratchpad/branch-out2/product-build/workflow-spec.ir.yaml
+- /tmp/claude-0/s/809858404659/scratchpad/branch-out2/product-build/product-manifest.yaml
 resolved: false
 unresolved:
 - 'repository-spec: {''id'': ''MSP-REPO-001'', ''subject'': ''product_binding.topology.revision_ref'',
@@ -69,26 +75,18 @@ unresolved:
   so the exact topology binding has no revision to name. Settling it changes product-topology.yaml,
   which this lane may not edit.''}'
 - resolved_manifest_gate:admission_authority_resolved
-- resolved_manifest_gate:admission_requirements_resolved
-- resolved_manifest_gate:architecture_obligations_resolved
-- resolved_manifest_gate:authority_boundaries_valid
 - resolved_manifest_gate:capability_closure_resolved
 - resolved_manifest_gate:conformance_profile_artifact_current
 - resolved_manifest_gate:conformance_profile_coordinate_bound
-- resolved_manifest_gate:conformance_requirements_resolved
 - resolved_manifest_gate:dependency_identity_dimensions_resolved
-- resolved_manifest_gate:product_archetype_resolved
-- resolved_manifest_gate:product_kind_exception_absent_or_exactly_bound_and_admitted
-- resolved_manifest_gate:product_kind_resolved
 - resolved_manifest_gate:product_topology_exact_binding_current
-- resolved_manifest_gate:product_topology_schema_valid
 - resolved_manifest_gate:repository_structure_realized
 - resolved_manifest_gate:required_adapters_resolved
 - resolved_manifest_gate:required_ports_resolved
 - resolved_manifest_gate:self_host_current_root_revisions_resolved
 - resolved_manifest_gate:source_product_topology_valid
 - resolved_manifest_gate:unresolved_hard_semantic_gaps_empty
-- product_kind_exception:malformed_unadmitted_or_unbound_exception_claim_is_invalid_not_ignored
+- product_kind_exception:effective_obligation:dependency_identity_dimensions_resolved
 unresolved_detail:
   repository_structure_realized:
   - unprovenanced_root:contracts/
@@ -100,11 +98,12 @@ unresolved_detail:
 ### `repo-contracts` — exit 0
 
 ```bash
-/tmp/claude-0/s/809858404659/scratchpad/sce-venv/bin/l9-semantic-compiler repo-contracts --source-root /home/user/l9-graphiti-memory --output-dir /tmp/claude-0/s/809858404659/scratchpad/branch-out/repo-contracts
+/tmp/claude-0/s/809858404659/scratchpad/sce-venv/bin/l9-semantic-compiler repo-contracts --source-root /home/user/l9-graphiti-memory --output-dir /tmp/claude-0/s/809858404659/scratchpad/branch-out2/repo-contracts
 ```
 
 ```yaml
 files:
+- .l9/architecture.yaml
 - .l9/ownership.yaml
 - .l9/repo-contracts.json
 - AGENTS.md
@@ -120,6 +119,7 @@ projection:
   schema: l9.semantic-compiler.repository-projection-plan/v1
   target_bindings: []
 rewritten:
+- .l9/architecture.yaml
 - .l9/ownership.yaml
 - .l9/repo-contracts.json
 - AGENTS.md
@@ -131,38 +131,15 @@ status: emitted
 unknowns:
 - blocks: .l9/repo-contracts.json tooling_profile
   field: distribution.artifact_forms
-- blocks: .l9/architecture.yaml
-  field: product.kind
+- blocks: .l9/architecture.yaml metadata.role, identity.role
+  field: repository.role
 ```
 
 ### `implementation-build` — exit 2
 
 ```bash
-/tmp/claude-0/s/809858404659/scratchpad/sce-venv/bin/l9-semantic-compiler implementation-build --source-root /home/user/l9-graphiti-memory --output-dir /tmp/claude-0/s/809858404659/scratchpad/branch-out/implementation-build
+/tmp/claude-0/s/809858404659/scratchpad/sce-venv/bin/l9-semantic-compiler implementation-build --source-root /home/user/l9-graphiti-memory --output-dir /tmp/claude-0/s/809858404659/scratchpad/branch-out2/implementation-build
 ```
-
-```yaml
-diagnostics:
-  catalogs:
-  - binding_catalog.yaml
-  - implementation_ir.schema.yaml
-  - technology_capabilities.yaml
-  lock_revision: 575ed15e534530ae9f94af3b50fbdd37a12535dc
-  revision: 575ed15e534530ae9f94af3b50fbdd37a12535dc
-message: implementation authority catalogs are not bound at one pinned revision
-status: refused
-typed_failure: l9.semantic-compiler.error/UNRESOLVED_REFERENCE
-```
-
-## Outcome against the brief
-
-- `product-build`: exit 2 with a typed `resolved: false` / `unresolved` result. It no longer exits with
-  UNSATISFIED_PRECONDITION.
-- `repo-contracts`: exit 0, `status: emitted`; every projection is `not_admitted`. Its outputs go only to
-  `--output-dir`; no repository file was rewritten.
-- `implementation-build`: exit 2, refused. Without the `authority/` catalogs the refusal is
-  `implementation authority catalogs are not bound at one pinned revision`. With the 8 catalogs present (run on a
-  disposable copy) it is the expected #305 refusal, quoted verbatim:
 
 ```yaml
 diagnostics:
@@ -178,23 +155,32 @@ status: refused
 typed_failure: l9.semantic-compiler.error/UNRESOLVED_REFERENCE
 ```
 
+## Outcome against the brief
+
+- `product-build`: exit 2 with a typed `resolved: false` / `unresolved` result. It no longer exits with
+  UNSATISFIED_PRECONDITION.
+- `repo-contracts`: exit 0, `status: emitted`; every projection is `not_admitted`. Its outputs go only to
+  `--output-dir`; no repository file was rewritten.
+- `implementation-build`: exit 2, the expected refusal: the pinned binding catalog declares no target binding
+  for product kind `dependency`, pending admission at Quantum-L9/.github#305. Not fixed here, by design.
+
 ## Findings
 
-1. **`authority/` catalogs (open CTO-QUESTION).** The derived lock names `path: authority/<catalog>` for every
+1. **`authority/` catalogs are required.** The derived lock names `path: authority/<catalog>` for every
    source (SCE v0.20.0 `src/l9_semantic_compiler/product/compiler.py`, `_DERIVED_LOCK_CATALOG_DIR = "authority"`:
    "Where a derived lock's verified catalog bytes are materialized, relative to the lock itself"). Without them
-   the catalogs resolve nothing, so `product-build` adds the kind, archetype, schema and boundary gates to its
-   unresolved list and `implementation-build` refuses before it reaches the #305 binding check.
+   the catalogs resolve nothing: `product-build` also leaves the kind, archetype, schema and boundary gates
+   unresolved, and `implementation-build` refuses with `implementation authority catalogs are not bound at one
+   pinned revision` before reaching the #305 check. They were added under the CTO scope amendment.
 2. **The topology binding cannot be exact.** `product-topology.yaml` has no `provenance.current_revision`, so
    `product_topology_exact_binding_current` and `self_host_current_root_revisions_resolved` stay unresolved
    (MSP-REPO-001). Settling it edits `product-topology.yaml`, which this lane may not touch.
 3. **Unprovenanced roots.** `contracts/`, `docs/adr/`, `src/` and `tests/` are reported `unprovenanced_root`: no
    compiler receipt in the repository attests their files. This is the same result the SCE guide records for
    l9-state (§8), not a declaration error.
-4. **Product-kind exception claim.** `product_kind_exception:malformed_unadmitted_or_unbound_exception_claim_is_invalid_not_ignored`
-   is reported for the topology's `kind_exception_ref: l9.product-kind-exception/memory-hosted-service@1`. Whether
-   it resolves once the catalogs are present was observed only on the disposable copy, where the list instead
-   names `product_kind_exception:effective_obligation:dependency_identity_dimensions_resolved`.
+4. **Product-kind exception.** With the catalogs present, the topology's
+   `kind_exception_ref: l9.product-kind-exception/memory-hosted-service@1` binds, and its remaining effective
+   obligation `dependency_identity_dimensions_resolved` is reported unresolved.
 
 ## `Unknown` values
 
