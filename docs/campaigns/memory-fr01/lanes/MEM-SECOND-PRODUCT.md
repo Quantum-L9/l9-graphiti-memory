@@ -1,0 +1,83 @@
+Brief-Kind: builder
+
+# CTO ASSIGN MEM-SECOND-PRODUCT — declare l9-graphiti-memory as a compiler product
+
+Campaign MEM-FR01 (Memory CTO session_0144YsS1PeqpLHhHQpgMJLRH). Repository: Quantum-L9/l9-graphiti-memory.
+Operator instruction (typed in the master session, 2026-12-09): "give it to the Memory CTO".
+Do not use Program Execution / PEC. You implement it yourself.
+
+## GitHub API freeze
+
+The GitHub API quota is exhausted until 21:15:16Z on 2026-12-09. Make no GitHub calls before 21:16Z: no
+`gh api`, no push, no add_repo, no clone and no fetch. Work locally until then.
+
+## Defect
+
+Today the repository declares only `product-topology.yaml`. With the Semantic Compiler Engine (SCE)
+v0.20.0, `product-build`, `implementation-build` and `repo-contracts` each exit 2 with
+UNSATISFIED_PRECONDITION, because `repository-spec.yaml` is missing.
+
+## Required change
+
+1. Read the guide first, read-only: Quantum-L9/l9-semantic-compiler-engine `docs/PRODUCT-REHEARSAL-GUIDE.md`
+   and `docs/evidence/sce-sprint/README.md`. Read access to that repository is pre-authorized (add_repo
+   without push), but only after 21:16Z.
+2. Declare these at the paths and schemas the guide names, using the SCE v0.20.0 release:
+   - `repository-spec.yaml`
+   - `workflow-spec.yaml`
+   - `semantics.lock.yaml`
+   - `contracts/compiler-core.yaml`
+3. No fabricated values. Every value must be read from the repository: `pyproject.toml`, `Makefile`,
+   `.github/workflows/*`, `product-topology.yaml`, `src/`. Anything the declarations cannot settle is
+   written as `unknown`, in whatever form the guide prescribes for it, never as a guess.
+4. Pin semantics to the admitted Quantum-L9/.github v3.48.0 only (lock 575ed15e). No candidate or unadmitted
+   revisions. Read .github only through git
+   (`https://github.com/Quantum-L9/.github`, ref v3.48.0), because REST and add_repo refuse it.
+5. Run SCE v0.20.0 locally, against your branch, with `product-build`, `repo-contracts` and
+   `implementation-build`. Done means:
+   - `product-build` and `repo-contracts` no longer exit with UNSATISFIED_PRECONDITION;
+   - `implementation-build` is still expected to refuse until .github#305 (the python-dependency-package
+     binding) is admitted. Quote that refusal and do not try to fix it.
+
+   Any other non-zero exit is a finding to fix within these paths, or to report verbatim.
+6. `docs/campaigns/memory-fr01/MEM-SECOND-PRODUCT/REPORT.md` must contain:
+   - the exact compiler commands;
+   - the SCE version and commit;
+   - each output quoted verbatim, with its exit code;
+   - the list of `unknown` values, each with the reason it could not be settled.
+7. First commit: this brief's text verbatim, as the spec at
+   `docs/campaigns/memory-fr01/lanes/MEM-SECOND-PRODUCT.md`.
+
+## WRITE PATHS
+- `docs/campaigns/memory-fr01/lanes/MEM-SECOND-PRODUCT.md`
+- `docs/campaigns/memory-fr01/MEM-SECOND-PRODUCT/REPORT.md`
+- `repository-spec.yaml`
+- `workflow-spec.yaml`
+- `semantics.lock.yaml`
+- `contracts/compiler-core.yaml`
+
+Touch nothing else. The guide may require another file, such as a schema-registered path or a validator
+fixture. If so, report `CTO-QUESTION:` with the guide line that requires it and wait for the answer, which
+comes in the same turn. Do not add the file on your own.
+
+## SPEC
+- `docs/campaigns/memory-fr01/lanes/MEM-SECOND-PRODUCT.md`
+- The four declarations exist and validate under SCE v0.20.0.
+- No fabricated values: every concrete value traces to a repository file or to .github v3.48.0, and
+  everything else is `unknown`.
+- `product-build` and `repo-contracts` exit without UNSATISFIED_PRECONDITION. Their output is quoted in
+  REPORT.md and in the PR body.
+- No existing file changes. All existing tests and CI stay green.
+
+## PUBLISH
+- After 21:16Z, branch from freshly fetched origin/main. Never rebase.
+- Make scoped commits with explicit pathspecs.
+- Run `python3 ops/autonomy/l4_local.py begin --contract-id MEM-SECOND-PRODUCT`, then `authorize-release`.
+- Then run `PR_REMEDIATE=0 make pr` as a separate call, from the governance Makefile (`l9 pr` /
+  `make -C "$GOV" pr WS="$PWD"`).
+- Put the quoted `product-build` and `repo-contracts` outputs in the PR body, using `.l9/pr/pr-intent.json`.
+- Report `CTO-STATUS: published <pr> <head>`.
+- Drive CI green, fix-first: any red check is yours to fix.
+- Then report `CTO-STATUS: ready-to-merge <pr> <head>`.
+
+Report every gate refusal verbatim.
