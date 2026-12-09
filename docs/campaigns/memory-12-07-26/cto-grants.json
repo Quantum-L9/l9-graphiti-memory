@@ -1,0 +1,13 @@
+{
+  "schema": "l9.cto-grants/v1",
+  "campaign": "memory-12-07-26",
+  "grants": [],
+  "auditors": [
+    {
+      "session": "session_01X2K62LFid7HrJuGSVuE9FQ",
+      "cto_session": "session_01X2K62JwcApdtpWG9MUL29H",
+      "author": "Claude <noreply@anthropic.com>",
+      "brief_sha256": "cc81ac2755012434c1b391fffc956b31753aa0d126c056718359cbc85ece809c"
+    }
+  ]
+}

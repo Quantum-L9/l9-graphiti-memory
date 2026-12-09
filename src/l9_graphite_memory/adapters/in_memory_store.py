@@ -443,7 +443,12 @@ class InMemoryRecordStore:
             and (after is None or after.precedes(record))
         ]
         ordered = sorted(matches, key=list_order_key)
-        return RecordPage(records=tuple(ordered[:limit]), has_more=len(ordered) > limit)
+        page_records = ordered[:limit]
+        return RecordPage(
+            records=tuple(page_records),
+            has_more=len(ordered) > limit,
+            scanned_position=ListPosition.of(page_records[-1]) if page_records else None,
+        )
 
     def _check_transition(self, event: MemoryStatusEvent) -> MemoryRecord:
         record = self.records.get(event.record_id)
