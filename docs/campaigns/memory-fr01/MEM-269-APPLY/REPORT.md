@@ -8,8 +8,8 @@ shown as the script prints it (last six characters).
 
 ## Operator approval
 
-Typed by the operator as a human user turn in the builder session, event time `2026-12-09T22:42:07Z` (UTC, taken at
-receipt), before `--apply` ran:
+Typed by the operator as a human user turn in the builder session, event time `2026-12-09T22:41:23Z` (UTC; session
+event `56389e69-4b3c-493f-8885-527f754dd688`, client_platform `web_claude_ai`), before `--apply` ran:
 
 ```text
 APPROVED: provision_memory_operator_grants.py --apply --drop-extra (#269)
