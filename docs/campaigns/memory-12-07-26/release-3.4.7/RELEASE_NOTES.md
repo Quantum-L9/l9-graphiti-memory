@@ -6,11 +6,11 @@ admission: the receipt follows as lane MEM-REL-347-RECEIPT at this PR's merge
 commit, and nothing is tagged, published or deployed here.
 
 **Range.** The 3.4.6 admitted commit `69862f2c` (#292, the 3.4.6 version
-carriers) to `origin/main` `e86307a` as of 2026-12-09, from
-`git log --first-parent 69862f2c..origin/main` fetched fresh: 10 commits. The
+carriers) to `origin/main` `eeec36cb` as of 2026-12-09, from
+`git log --first-parent 69862f2c..origin/main` fetched fresh: 11 commits. The
 cut was taken at `b3d8e1cb` (6 commits); `origin/main` was merged into this
-branch on 2026-12-09, adding #301, #303 and #304 below, and again later the same day, adding #309. Anything merged after
-`e86307a` must be added here before the receipt is filled.
+branch on 2026-12-09, adding #301, #303 and #304 below, and again later the same day, adding #309, and then #312. Anything merged after
+`eeec36cb` must be added here before the receipt is filled.
 
 ## Corrections (change package behavior; all on the read path)
 
@@ -55,6 +55,7 @@ widened field type; the receipt must confirm it against
 |---|---|---|
 | #293 | `c312d7dc` | The 3.4.6 admission receipt (`docs/receipts/l9-memory-release-3.4.6.md`, MEM-REL-RECEIPT). |
 | #301 | `412762b0` | Campaign record: registers the memory-12-07-26 auditor in `docs/campaigns/memory-12-07-26/cto-grants.json` (MEM-AUDREG-M). |
+| #312 | `eeec36cb` | **Product declaration** (MEM-SECOND-PRODUCT, supersedes #311): declares l9-graphiti-memory as an SCE v0.20.0 compiler product (`authority/**`, `contracts/compiler-core.yaml`, `repository-spec.yaml`, `semantics.lock.yaml`, `workflow-spec.yaml`, campaign docs) and a 5-line addition to `tools/assurance/check_recursive_alignment.py`. Nothing in `src/` changes; none of these files is in the wheel. |
 
 ## Tests (not in the wheel)
 
