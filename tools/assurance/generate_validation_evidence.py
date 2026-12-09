@@ -34,7 +34,7 @@ from typing import Final, TypeVar
 from xml.etree import ElementTree
 
 REPOSITORY: Final = "Quantum-L9/l9-graphiti-memory"
-RELEASE: Final = "3.4.6"
+RELEASE: Final = "3.4.7"
 DEFAULT_EVIDENCE_DIR: Final = Path("build") / "release-validation"
 
 
@@ -277,8 +277,8 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # recorded by digest, and the release wheel must be in it.
         "sha256sum over the validated release artifact directory",
         "logs/release_artifacts.txt",
-        "v3.4.6 wheel present in the validated artifact set",
-        r"l9_graphite_memory-3\.4\.6-py3-none-any\.whl",
+        "v3.4.7 wheel present in the validated artifact set",
+        r"l9_graphite_memory-3\.4\.7-py3-none-any\.whl",
     ),
     CheckSpec(
         "V-017",
@@ -287,7 +287,7 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         "uv pip install --target (or pip --target)",
         "logs/wheel_install.txt",
         "isolated wheel installs",
-        r"l9-graphite-memory==3\.4\.6",
+        r"l9-graphite-memory==3\.4\.7",
     ),
     CheckSpec(
         "V-018",
