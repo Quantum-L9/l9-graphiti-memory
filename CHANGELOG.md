@@ -1,0 +1,100 @@
+# Changelog
+
+Releases of the `l9-graphite-memory` package. One dated section per tagged release, newest first.
+Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the long-form entries.
+
+## 3.4.7 - 2026-12-10
+
+Six corrections on top of 3.4.6, all on the read path; nothing changes how a record is written.
+
+- #291: legacy upcasters are deterministic. No upcaster reads the clock or a random source; a legacy row with
+  neither event nor persisted time is refused on read with `UnsupportedSchemaVersion`.
+- #294: flat v1 rows read through `v1_to_v2`, with the mapped keys kept in `metadata.legacy_payload`.
+- #296: a row the schema registry refuses no longer fails its namespace read. `memory.list` and search report
+  `PARTIAL`, and hydrate adds a warning.
+- #298, amended by #309: a truncated candidate window that found nothing is `PARTIAL`, not an empty `COMPLETE`.
+  `SearchReceipt.candidate_window_truncated` widens from `bool` to `bool | None`, and is `None` only when the
+  store read failed. This is an interface change for readers that expect `bool`.
+- #304: `memory.list` cursors advance past refused rows.
+
+## 3.4.6 - 2026-12-08
+
+Three corrections and one additive feature on top of 3.4.5.
+
+- #282: the Graphiti projection forwards a record's `temporal.valid_from` to `add_memory` as a timezone-aware
+  `reference_time`, so graph episodes are dated by event time; a naive time is refused.
+- #274, #286: `memory.record_reuse` reports a quarantined reuse as `quarantined`, maps write statuses by
+  allowlist so an unknown status is `rejected`, and returns `isError: true` when the reuse is quarantined or
+  rejected.
+
+## 3.4.5 - 2026-12-03
+
+Corrective release of 3.4.4 and the first deployable 3.4.x. `MemoryRuntime.readiness` ran the blocking store
+health and graph capability probes on the event loop, so `/readyz` froze when the optional Neo4j backend was
+unreachable; both probes now run in worker threads.
+
+## 3.4.4 - 2026-12-03
+
+Corrective release of 3.4.3. The continuous projection worker of the GRAPH-ON carrier ended on a canonical-store
+error; it now retries a store outage with a capped backoff and refuses a failed start with one redacted line.
+
+## 3.4.3 - 2026-12-03
+
+Corrective release of 3.4.2. The release image could not boot in the GRAPH-ON profile because `COPY --chmod=0444`
+made `/etc/l9-memory` unreadable; the projection manifest is now copied plainly with only the file read-only.
+
+## 3.4.2 - 2026-12-03
+
+Corrective release of 3.4.1. The release-container tag fetch now sends the job token as Basic
+`x-access-token` credentials, which GitHub's git endpoint accepts; SonarQube Cloud is dropped.
+
+## 3.4.1 - 2026-12-03
+
+Corrective release of 3.4.0, whose release-container workflow fetched its private tag unauthenticated. Carries
+the authenticated fetch (#258) and CI repairs.
+
+## 3.4.0 - 2026-12-02
+
+GRAPH-ON carrier with facts-v9 and worker supervision (#247, #248), MCP URL required (#249), the M-F export,
+census and M-H3 assessment (#250), the G34-D live HTTP suite (#252), audit corrections (#253), Ruff restore and
+positive retrieval (#254), release-evidence pins (#255) and version carriers (#257).
+
+## 3.3.0 - 2026-12-02
+
+MEM-STATE-01 day-1 remainder: enumeration, hydrate sections, corrections, and review credentials.
+
+## 3.2.0 - 2026-12-02
+
+MEM-STATE-01 day 1, hosted hook tags, and the configured model stack.
+
+## 3.1.0 - 2026-12-01
+
+Derived repository grants and the hook principal reach a release: the first tag carrying the authorization work
+merged to `main` on 2026-11-19 and 2026-11-20.
+
+## 3.0.1 - 2026-11-18
+
+PyPI successor of the 3.0.0 container release; `publish.yml` installs the `zep` extra (#131), so the release
+evidence check no longer skips the Zep shadow-target tests.
+
+## 3.0.0 - 2026-11-15
+
+Hosted Memory: GitHub Release with wheel and sdist, and the container release deployed to C1.
+
+## 2.6.0 - 2026-10-08
+
+Projection runtime, product topology and canonical actor assertion.
+
+## 2.5.0 - 2026-09-30
+
+Signed-agent door and one class vocabulary. Includes the unpublished 2.4.0 signed-agent candidate and the 2.5.0
+server-side local authorization and class-vocabulary release.
+
+## 2.3.1 - 2026-09-07
+
+PyPI metadata: the constellation Gate_SDK is a uv dependency group, not a published extra, so the package has
+no direct URL requirement and is uploadable.
+
+## 2.3.0 - 2026-09-07
+
+Consumer control-plane conformance (ADR-082, campaign stages M1 and M2).
