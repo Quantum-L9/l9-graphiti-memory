@@ -3,6 +3,20 @@
 Releases of the `l9-graphite-memory` package. One dated section per tagged release, newest first.
 Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the long-form entries.
 
+## 3.4.7 - 2026-12-10
+
+Six corrections on top of 3.4.6, all on the read path; nothing changes how a record is written.
+
+- #291: legacy upcasters are deterministic. No upcaster reads the clock or a random source; a legacy row with
+  neither event nor persisted time is refused on read with `UnsupportedSchemaVersion`.
+- #294: flat v1 rows read through `v1_to_v2`, with the mapped keys kept in `metadata.legacy_payload`.
+- #296: a row the schema registry refuses no longer fails its namespace read. `memory.list` and search report
+  `PARTIAL`, and hydrate adds a warning.
+- #298, amended by #309: a truncated candidate window that found nothing is `PARTIAL`, not an empty `COMPLETE`.
+  `SearchReceipt.candidate_window_truncated` widens from `bool` to `bool | None`, and is `None` only when the
+  store read failed. This is an interface change for readers that expect `bool`.
+- #304: `memory.list` cursors advance past refused rows.
+
 ## 3.4.6 - 2026-12-08
 
 Three corrections and one additive feature on top of 3.4.5.
