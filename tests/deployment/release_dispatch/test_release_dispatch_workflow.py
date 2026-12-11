@@ -73,12 +73,11 @@ def _uses(document: Any) -> list[str]:
     return []
 
 
-def test_manual_dispatch_and_the_release_call_are_the_only_triggers() -> None:
+def test_manual_dispatch_is_the_only_trigger_with_the_release_inputs() -> None:
+    # The manual trigger carries the `choice` environment input; the
+    # release.yml call (below) carries the same inputs as strings.
     # PyYAML reads the bare `on:` key as boolean True.
     triggers = _workflow()[True]
-    # workflow_call: release.yml's `container` job, after its verify job
-    # (MEM-AUTO-RELEASE); workflow_dispatch stays for manual recovery.
-    assert set(triggers) == {"workflow_dispatch", "workflow_call"}
     inputs = triggers["workflow_dispatch"]["inputs"]
     assert set(inputs) == {"tag", "environment"}
     assert inputs["tag"]["required"] is True
@@ -87,6 +86,13 @@ def test_manual_dispatch_and_the_release_call_are_the_only_triggers() -> None:
     assert inputs["environment"]["type"] == "choice"
     release_options = _workflow(RELEASE)[True]["workflow_dispatch"]["inputs"]["environment"]
     assert inputs["environment"]["options"] == release_options["options"]
+
+
+def test_manual_dispatch_and_the_release_call_are_the_only_triggers() -> None:
+    triggers = _workflow()[True]
+    # workflow_call: release.yml's `container` job, after its verify job
+    # (MEM-AUTO-RELEASE); workflow_dispatch stays for manual recovery.
+    assert set(triggers) == {"workflow_dispatch", "workflow_call"}
     # A called workflow has no `choice` type; the same two required inputs, and
     # release-container.yml's own choice input refuses any other environment.
     called = triggers["workflow_call"]["inputs"]
