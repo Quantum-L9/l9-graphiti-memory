@@ -18,8 +18,10 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from typing import Any
 
 # Import the HTTP request/response types at module scope so that, under
@@ -390,14 +392,49 @@ def tool_call_status(reply: dict[str, Any] | None) -> str:
     return "ok"
 
 
+class _OneLine:
+    """Claims a call's single duration line for whichever side finishes first.
+
+    A timed-out HTTP call answers on the event loop while its worker thread may
+    still finish later; both would otherwise log. The first :meth:`take` wins.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._taken = False
+
+    def take(self) -> bool:
+        with self._lock:
+            if self._taken:
+                return False
+            self._taken = True
+            return True
+
+
+#: The line claim of the HTTP call this worker thread is running, if any.
+#: Stdio and direct ``handle`` calls carry none and always log.
+_CALL_LINE: ContextVar[_OneLine | None] = ContextVar("l9_mcp_call_line", default=None)
+
+
 def log_tool_call(
     name: Any, principal: MemoryPrincipal | None, status: str, started: float
 ) -> None:
     """One INFO line per tool call: tool, principal type, status, duration.
 
-    No arguments, results, identities or credentials are logged.
+    No arguments, results, identities or credentials are logged. A worker that
+    finishes after its HTTP call already timed out logs nothing: the timeout
+    line was that call's one line.
     """
 
+    line = _CALL_LINE.get()
+    if line is not None and not line.take():
+        return
+    _emit_tool_line(name, principal, status, started)
+
+
+def _emit_tool_line(
+    name: Any, principal: MemoryPrincipal | None, status: str, started: float
+) -> None:
     log.info(
         "mcp tool call",
         extra={
@@ -407,6 +444,18 @@ def log_tool_call(
             "duration_ms": round((time.monotonic() - started) * 1000.0),
         },
     )
+
+
+def _handle_with_line(
+    server: MCPServer, body: dict[str, Any], principal: MemoryPrincipal, line: _OneLine
+) -> dict[str, Any] | None:
+    """Run ``server.handle`` on a worker with this call's line claim active."""
+
+    token = _CALL_LINE.set(line)
+    try:
+        return server.handle(body, principal)
+    finally:
+        _CALL_LINE.reset(token)
 
 
 async def dispatch_http(
@@ -426,12 +475,16 @@ async def dispatch_http(
         return server.handle(body, principal)
     timeout = tool_timeout_seconds()
     started = time.monotonic()
+    line = _OneLine()
     try:
-        return await asyncio.wait_for(await_blocking(server.handle, body, principal), timeout)
+        return await asyncio.wait_for(
+            await_blocking(_handle_with_line, server, body, principal, line), timeout
+        )
     except (asyncio.TimeoutError, TimeoutError):
         params = body.get("params")
         name = params.get("name") if isinstance(params, dict) else None
-        log_tool_call(name, principal, "timeout", started)
+        if line.take():
+            _emit_tool_line(name, principal, "timeout", started)
         return server.error(
             body.get("id"),
             TOOL_TIMEOUT_CODE,

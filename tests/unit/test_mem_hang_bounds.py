@@ -384,7 +384,8 @@ def test_each_tool_call_logs_one_duration_line_without_payload(
         ("memory.nope", "error"),
     ]
     for record in lines:
-        assert record.principal_type == "unknown" or isinstance(record.principal_type, str)  # type: ignore[attr-defined]
+        # The fixture principal is a local one; a hook principal would log "hook".
+        assert record.principal_type == "local"  # type: ignore[attr-defined]
         assert isinstance(record.duration_ms, int) and record.duration_ms >= 0  # type: ignore[attr-defined]
     assert secret not in caplog.text
 
@@ -403,3 +404,81 @@ def test_a_timed_out_call_logs_status_timeout(
             release.set()
     lines = [r for r in caplog.records if r.getMessage() == "mcp tool call"]
     assert [(r.tool, r.status) for r in lines] == [("memory.search", "timeout")]  # type: ignore[attr-defined]
+
+
+def test_the_real_mcp_route_logs_exactly_one_line_per_call_timed_out_or_not(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Through POST /mcp and MCPServer.handle: the late worker of a timed-out
+    call logs nothing, so each call has exactly one duration line."""
+
+    from fastapi.testclient import TestClient
+
+    from l9_graphite_memory.config import TokenPrincipalConfig
+    from l9_graphite_memory.mcp_tools import MCPToolApplication
+    from l9_graphite_memory.server import create_http_app
+
+    service = MemoryService(InMemoryRecordStore(), NullProjection())
+    service.initialize()
+    settings = MemorySettings(
+        http_auth_required=True,
+        auth_tokens={
+            "test-token": TokenPrincipalConfig(
+                principal_id="mem-hang-http",
+                tenant_id="t",
+                read_namespaces=(NAMESPACE,),
+                write_namespaces=(NAMESPACE,),
+                promote_namespaces=(),
+                is_admin=False,
+            )
+        },
+    )
+    app = create_http_app(MemoryRuntime(settings=settings, service=service))
+
+    release = threading.Event()
+    late_worker_done = threading.Event()
+    real_call = MCPToolApplication.call
+
+    def call(self: MCPToolApplication, principal: Any, name: str, arguments: Any) -> Any:
+        if arguments.get("query") == "stuck":
+            try:
+                release.wait(5)
+                return real_call(self, principal, name, {**arguments, "query": "late"})
+            finally:
+                late_worker_done.set()
+        return real_call(self, principal, name, arguments)
+
+    monkeypatch.setattr(MCPToolApplication, "call", call)
+    monkeypatch.setenv(server_module.TOOL_TIMEOUT_ENV, "0.3")
+    headers = {
+        "Authorization": "Bearer test-token",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+    }
+    client = TestClient(app)
+    with caplog.at_level(logging.INFO, logger="l9.memory.mcp"):
+        try:
+            timed_out = client.post(
+                "/mcp",
+                headers=headers,
+                json=_call("memory.search", {"query": "stuck", "namespaces": [NAMESPACE]}, 1),
+            )
+        finally:
+            release.set()
+        assert timed_out.status_code == 200, timed_out.text
+        assert "error" in timed_out.json(), timed_out.text
+        assert late_worker_done.wait(5)
+        time.sleep(0.1)  # let the late worker return through handle()
+        normal = client.post(
+            "/mcp",
+            headers=headers,
+            json=_call("memory.search", {"query": "falcon", "namespaces": [NAMESPACE]}, 2),
+        )
+    assert timed_out.status_code == 200, timed_out.text
+    assert timed_out.json()["error"]["data"]["type"] == TOOL_TIMEOUT_TYPE
+    assert normal.status_code == 200 and "result" in normal.json(), normal.text
+    lines = [r for r in caplog.records if r.getMessage() == "mcp tool call"]
+    assert [(r.tool, r.status, r.principal_type) for r in lines] == [  # type: ignore[attr-defined]
+        ("memory.search", "timeout", "bearer"),
+        ("memory.search", "ok", "bearer"),
+    ]
