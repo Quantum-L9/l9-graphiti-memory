@@ -15,6 +15,7 @@ from __future__ import annotations
 import email.message
 import http.client
 import json
+import os
 import socket
 import ssl
 import threading
@@ -46,6 +47,31 @@ _TRANSPORT_FAULTS: tuple[type[BaseException], ...] = (
     http.client.RemoteDisconnected,
     ConnectionError,
 )
+
+
+#: Projection search tools. A search through the Graphiti MCP server is
+#: bounded by its own short timeout, so a slow projection degrades a memory
+#: search (canonical results still answer, the projection strategy reports
+#: failed) instead of holding the request for the transport's 30 s default
+#: (MEM-HANG).
+PROJECTION_SEARCH_TOOLS = frozenset(
+    {"search_memory_facts", "search_facts", "search_nodes", "get_episodes"}
+)
+PROJECTION_SEARCH_TIMEOUT_ENV = "L9_MEMORY_PROJECTION_SEARCH_TIMEOUT_SECONDS"
+DEFAULT_PROJECTION_SEARCH_TIMEOUT_SECONDS = 5.0
+
+
+def projection_search_timeout_seconds() -> float:
+    """The configured projection search timeout, or the default when unset or invalid."""
+
+    raw = os.environ.get(PROJECTION_SEARCH_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return DEFAULT_PROJECTION_SEARCH_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_PROJECTION_SEARCH_TIMEOUT_SECONDS
+    return value if 0 < value <= 120 else DEFAULT_PROJECTION_SEARCH_TIMEOUT_SECONDS
 
 
 def tool_result_is_error(result: Any) -> bool:
@@ -105,6 +131,7 @@ class HttpMcpTransport:
         timeout_seconds: int = 30,
         circuit_breaker: CircuitBreaker | None = None,
         rate_limiter: RateLimiter | None = None,
+        search_timeout_seconds: float | None = None,
     ) -> None:
         normalized = url.rstrip("/")
         if not normalized:
@@ -112,6 +139,12 @@ class HttpMcpTransport:
         self.url = normalized if normalized.endswith("/mcp") else f"{normalized}/mcp"
         self.token = token
         self.timeout_seconds = timeout_seconds
+        # Bounds a search call, its tool listing and the handshake it opens.
+        self.search_timeout_seconds = (
+            search_timeout_seconds
+            if search_timeout_seconds is not None
+            else projection_search_timeout_seconds()
+        )
         self.circuit = circuit_breaker or CircuitBreaker()
         self.rate = rate_limiter or RateLimiter()
         self._session_id: str | None = None
@@ -168,7 +201,7 @@ class HttpMcpTransport:
         return parsed
 
     def _post(
-        self, payload: dict[str, Any], *, timeout: int | None = None
+        self, payload: dict[str, Any], *, timeout: float | None = None
     ) -> tuple[email.message.Message, bytes]:
         request = urllib.request.Request(
             self.url,
@@ -214,7 +247,7 @@ class HttpMcpTransport:
         if captured:
             self.server_info = captured
 
-    def _ensure_session(self, *, timeout: int | None = None) -> None:
+    def _ensure_session(self, *, timeout: float | None = None) -> None:
         """Establish an MCP session if one is not already active.
 
         The Streamable-HTTP transport is stateful: every RPC after the first
@@ -280,7 +313,7 @@ class HttpMcpTransport:
         method: str,
         params: dict[str, Any] | None = None,
         *,
-        timeout: int | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         if not self.circuit.can_execute():
             raise ProjectionError("Graphiti MCP circuit is open")
@@ -324,7 +357,7 @@ class HttpMcpTransport:
         self,
         payload: dict[str, Any],
         *,
-        timeout: int | None,
+        timeout: float | None,
         retry_on_session_error: bool,
     ) -> dict[str, Any]:
         try:
@@ -355,8 +388,13 @@ class HttpMcpTransport:
             raise ProjectionError(f"Graphiti MCP returned invalid JSON: {exc}") from exc
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
-        # _rpc refuses an isError result before recording success.
-        result = self._rpc("tools/call", {"name": name, "arguments": arguments or {}})
+        # _rpc refuses an isError result before recording success. A search
+        # tool runs under the short search timeout; a timeout is a
+        # ProjectionError and an availability failure for the breaker.
+        timeout = self.search_timeout_seconds if name in PROJECTION_SEARCH_TOOLS else None
+        result = self._rpc(
+            "tools/call", {"name": name, "arguments": arguments or {}}, timeout=timeout
+        )
         content = result.get("content")
         if isinstance(content, list) and content and isinstance(content[0], dict):
             text = content[0].get("text")
@@ -368,7 +406,9 @@ class HttpMcpTransport:
         return result
 
     def list_tools(self) -> list[str]:
-        result = self._rpc("tools/list", {}, timeout=10)
+        # Every projection search lists tools first, so the listing shares the
+        # search bound (never more than the 10 s it always had).
+        result = self._rpc("tools/list", {}, timeout=min(10.0, self.search_timeout_seconds))
         tools = result.get("tools", [])
         if not isinstance(tools, list):
             return []
