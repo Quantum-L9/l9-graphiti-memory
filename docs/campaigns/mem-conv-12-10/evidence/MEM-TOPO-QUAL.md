@@ -1,0 +1,208 @@
+# MEM-TOPO-QUAL evidence: Memory topology-plan ingestion vs Topology v4.1.0 / Meta v4.6.0
+
+Campaign mem-conv-12-10, lane MEM-TOPO-QUAL. Spec: [`../lanes/MEM-TOPO-QUAL.md`](../lanes/MEM-TOPO-QUAL.md)
+(Brief-SHA256 is over the brief body, without the trailing `Brief-SHA256` line).
+
+**Verdict: REJECTED.** Memory at `origin/main` `383efa4b` refuses a real Topology v4.1.0
+publication plan at the plan-envelope gate. The cause is a producer contract change,
+`l9.topology-publication-plan` 1.0.0 → 1.1.0, which adds `scope_observations`. It is not a
+consumer defect. Memory fails closed, and the producer documents that this is what a strict
+1.0.0 validator does. In a diagnostic run past that gate, every downstream check passes
+(integrity, binding, identity v3, lowering/v2, Gate conformance, apply, replay, readback).
+The one missing seam is declared consumer support for plan 1.1.0. Changing ingestion code is
+outside this lane, so it goes to the CTO as a CTO-QUESTION.
+
+No ingestion code was changed. Nothing was written to the hosted store: every apply went to a
+temporary local SQLite store behind `NullProjection`. Step 5 (new fixture set and test) was
+**not done**, because its precondition "all checks pass" does not hold.
+
+## Row 0: fresh-session CNV-6 probe
+
+Session `session_01X2K62LAAWGNagEgEGwN9Ja` (Claude Code web), 2026-12-11.
+
+(a) `mcp__*` tool-name prefixes available to this session (names only):
+
+- `mcp__1a59c906-04da-521d-bda7-7f71b9f9e01c__*`: Claude Docs (`batch`, `guide`, `update`, `create`, `delete`, `export`, `query`, `read`)
+- `mcp__69aa048e-0094-4183-94e1-110fbcfe1f9a__*`: Supabase
+- `mcp__claude-code-remote__*`
+- `mcp__context7__*` (`resolve-library-id`, `query-docs`); the session notice also listed `plugin:context7:context7` as requiring authentication
+- `plugin:desktop-commander:desktop-commander`: configured, failed to connect (CONNECT_TIMEOUT)
+
+Memory tools present: **none**. No `memory_hydrate`, `memory_search`, `memory_write_agent` or
+`memory_health` tool exists under any prefix, so no `memory_health` call was possible and the
+effective readable/writable namespace counts versus the configured 62/60 (#269) are **UNKNOWN**.
+
+(b) SessionStart `health=` line, verbatim:
+
+```text
+health=UNBOUND (package version 3.4.5 does not match expected 3.4.7 in /root/.cursor-governance/.venv/bin/python)
+```
+
+**Row 0: FAIL.** The L9-Memory connector tools are absent from this fresh session.
+
+## 1. Release coordinates (tag → commit)
+
+| Producer | Tag | Commit | How resolved |
+|---|---|---|---|
+| Quantum-L9/l9-constellation-topology | `v4.1.0` | `ec92dc81cbbf38dfebbbb06b71940b080126d35c` | `git rev-parse v4.1.0^{commit}` in a full clone; release `475894152` published 2026-12-09T22:14:18Z |
+| Quantum-L9/l9-meta-injector | `v4.6.0` | `d2aa9e6db97c27a63b0884ebb3a9633c803e3dbf` | `git rev-parse v4.6.0^{commit}` |
+
+Topology v4.1.0 pins Meta `d2aa9e6db97c27a63b0884ebb3a9633c803e3dbf` as "the released Meta
+v4.6.0 tag commit" (`.github/workflows/compile.yml:29-32`, `.github/workflows/l9-pr-validate.yml:159`
+at `v4.1.0`). This matches the CG report.
+
+Release wheel `l9_constellation_topology-4.1.0-py3-none-any.whl` (asset `857498029`) has
+sha256 `ef51fb5441fabc629d63bebb90cd31c57b7886ee2846f4691d8266a0c70586db`. `sha256sum -c`
+against the release `SHA256SUMS` asset prints `OK`.
+
+## 2. How the bundles were produced
+
+No committed sample plan exists, and the release path's compile workflow (`compile.yml`) has
+no runs (`GET actions/workflows/compile.yml/runs` returned none), so no CI artifact exists. The
+bundles were instead generated in a scratch directory by running the producer commands that
+`compile.yml` documents (lines 135-185), with two differences:
+
+- the Topology steps ran the **v4.1.0 release wheel** in a fresh venv, not `uv run` on a source checkout;
+- `--repo-root` was a clone checked out at the tag `ec92dc81`.
+
+**Bundle R (release path: Meta v4.6.0 → Topology v4.1.0).**
+
+```bash
+# Meta producer, exact tag commit (compile.yml:135-153)
+git -C meta checkout d2aa9e6db97c27a63b0884ebb3a9633c803e3dbf
+(cd meta && npm ci --ignore-scripts && npm run build)            # exit 0, l9-meta-injector@4.6.0
+node meta/scripts/repository-model-cli.js "$PWD/source" \
+  --name Quantum-L9/l9-constellation-topology \
+  --revision git:ec92dc81cbbf38dfebbbb06b71940b080126d35c \
+  --out rel/repository-model                                    # exit 0
+# -> l9.repository-model 1.2.0, producer l9-meta-injector.repository-model 4.6.0,
+#    packet:6cd2473af1e6ac35a694804d554239fe01a31c42856868b102eb04f9028ac15a (708 artifacts, 779 evidence)
+
+# Topology v4.1.0 wheel (compile.yml:168-185, then plan-publication)
+l9-topology compile-packet --repo-root <topology@v4.1.0> --input-bundle rel/repository-model --out rel/topology-bundle  # exit 0
+l9-topology validate-packet --repo-root <topology@v4.1.0> --input-bundle rel/topology-bundle                          # exit 0, status passed
+l9-topology verify-determinism --repo-root <topology@v4.1.0> --input-bundle rel/repository-model                      # exit 0, semantic_hash_equal true
+l9-topology plan-publication --repo-root <topology@v4.1.0> --input-bundle rel/topology-bundle --out rel/plan-bundle   # exit 0
+```
+
+The observed source was Topology's own repository at `v4.1.0`. Outputs:
+
+- topology packet `packet:8ea507900de4229ece54fa547aa462ed56c00e173a9c03f1a0fbbf316e4023d4`;
+- plan `publication-plan:c6cad9f3931b330d7d517b1efe9c46a26be46bafaa66282317ed6a0d855fe430`, policy hash `sha256:1d8dbe879bced9958081cd175ec9d58927e1d80f44ba90ef3801a8eb1b164062`;
+- counts: eligible 1524, held 228, rejected 0, skipped 4576.
+
+**Bundle F (Topology v4.1.0 wheel on the producer's checked-in fixtures).** This used the same
+three repository-model packets as Memory's v2 fixture
+(`tests/fixtures/repository_model_packets/{l9-gate-sdk,l9-mcp-server,l9-assertion-sample}` at
+`v4.1.0`), so the comparison with the existing fixture is like for like. It also carries a
+cross-repository edge. Two of those inputs are legacy-scanner packets, not Meta output (their
+own PROVENANCE.md says so), so bundle F is **not** release-path qualification. Outputs: topology
+packet `packet:e7d547e4…2d12`, plan
+`publication-plan:055682d3205288a4a4346d366a4270cfb043a96982a80038b65177ec7cbfba2f`, eligible 58,
+held 3, skipped 42.
+
+Both plans state `plan_version: "1.1.0"`, producer `l9-constellation-topology/publication`
+`4.1.0`, lowering `lowering/v2`, idempotency `l9-topology-publication/v3`, and an **empty**
+`scope_observations`.
+
+## 3. Sanctioned path: `l9-memory ingest-topology-plan` preflight
+
+Consumer: l9-graphiti-memory `origin/main` `383efa4b1b60c08f5349e18ad81eba78a7e5c01c`,
+`uv sync` venv.
+
+```bash
+l9-memory ingest-topology-plan --plan rel/plan-bundle --topology-bundle rel/topology-bundle
+```
+
+Exit **1**, stdout empty, stderr verbatim:
+
+```json
+{
+  "error": "TopologyPlanError",
+  "message": "publication plan is invalid: 1 validation error for TopologyPublicationPlanModel\nscope_observations\n  Extra inputs are not permitted [type=extra_forbidden, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.13/v/extra_forbidden"
+}
+```
+
+Bundle F gives the identical exit code and stderr. `--apply` was **not run** on the sanctioned
+path, because the CLI refuses the plan in `load_publication_plan` (`cli.py:1238-1239`) before
+any runtime exists.
+
+Two gates stand in sequence:
+
+1. `TopologyPublicationPlanModel` is `extra="forbid"` (`topology_publication.py:115`), so `scope_observations` fails validation (`topology_publication.py:333-336`). This is the observed rejection.
+2. Behind it, `SUPPORTED_PLAN_VERSIONS = ("1.0.0",)` (`topology_publication.py:77`) would reject `"1.1.0"` at `topology_publication.py:339-343`. The CTO's MCV-D11 hypothesis predicted this gate; in fact the first gate fires before it.
+
+## 4. Verdict per check
+
+The checks beyond the gate were observed with
+`.venv/bin/python -I diagnose.py <bundle dir>`, a scratch script outside the repository. It
+calls Memory's own functions, never writes either bundle, and is labelled DIAGNOSTIC where it
+goes past the sanctioned gate. For the diagnostic, the real plan is held **in memory only**
+without `scope_observations`. That field is empty in both plans, so no content is lost, and
+nothing the plan states is reinterpreted. The diagnostic rows are evidence about the remaining
+seam. **They are not a qualification pass**: the sanctioned path rejects.
+
+| Check | Bundle R (release path) | Bundle F (fixtures) |
+|---|---|---|
+| Plan type `l9.topology-publication-plan` accepted | PASS | PASS |
+| Plan version accepted | **FAIL**: `1.1.0` not in `("1.0.0",)`; envelope refused at `scope_observations` (extra_forbidden) | **FAIL**: same |
+| Integrity: plan bundle (sha256 re-verified, `load_verified_bundle`) | PASS, 2 files | PASS, 2 files |
+| Integrity: topology bundle | PASS, 22 files | PASS, 22 files |
+| Every candidate validates against Memory's `TopologyCandidateModel`, unmodified | PASS, 1752/1752 | PASS, 61/61 |
+| Lowering contract | `lowering/v2` only, which is in `SUPPORTED_LOWERING_CONTRACTS` (`publication_identity.py:81`): PASS | PASS |
+| Idempotency algorithm | `l9-topology-publication/v3` only, which is in `SUPPORTED_IDEMPOTENCY_ALGORITHMS` (`publication_identity.py:70`): PASS | PASS |
+| DIAGNOSTIC: binding + identity v3 recompute + Gate conformance (`validate_publication_inputs`) | PASS | PASS |
+| DIAGNOSTIC: preflight | PASS: attempted 1524, admitted 1524, failed 0, store records 0 | PASS: 58 / 58 / 0 / 0 |
+| DIAGNOSTIC: apply (local SQLite) | PASS: admitted 1524, failed 0, store records 1524 | PASS: 58 admitted, 58 records |
+| DIAGNOSTIC: replay | PASS: admitted 0, duplicate 1524, records 1524 | PASS: duplicate 58 |
+| DIAGNOSTIC: readback (idempotency key, packet id, semantic hash, candidate id per record) | PASS: 1524 read back, 0 mismatches | PASS: 58, 0 mismatches |
+| DIAGNOSTIC: cross-repository relation read back (`repository-reference:` endpoint) | none in plan (one repository observed) | PASS: 1 read back |
+
+Receipts from the diagnostic (bundle R, `candidate_results` omitted):
+
+- preflight: `{"mode":"preflight","eligible_count":1524,"held_count":228,"skipped_count":4576,"attempted_count":1524,"admitted_count":1524,"failed_count":0,"quarantined_count":0,"memory_rejected_count":0,"duplicate_count":0,"schema_id":"l9.topology-publication-batch-receipt/v1"}`
+- apply: the same counts with `"mode":"apply"`, store records 1524.
+- replay: `"admitted_count":0,"duplicate_count":1524`.
+
+**Cross-repository edges** (338a5d2b, 308c514e): bundle F carries a `SUPERSEDES` edge whose
+source is `repository-reference:Quantum-L9/l9-assertion-successor`
+(`endpoint_kind: declared-repository-reference`). It is lowered, admitted and read back intact.
+This happened in the diagnostic only.
+
+## 5. Classification and producer contract at the tag
+
+**Producer contract change, not a consumer defect.**
+`src/l9_constellation_topology/publication/contracts.py` at `v4.1.0`:
+
+- `:24-28`: "1.1.0 adds `scope_observations` (ADR-0041). `EligibilityStatus` is unchanged and `memory_intent` stays `MemoryIngestIntent` for candidates, so an ingest-only consumer keeps working; a strict 1.0.0 validator rejects a 1.1.0 plan and fails closed." `PUBLICATION_PLAN_VERSION = "1.1.0"`.
+- `:45`: `LOWERING_CONTRACT_VERSION = "lowering/v2"` (unchanged from Memory's v2 fixture).
+- `:288-306`: new `ScopeObservedFact` (`candidate_id`, `idempotency_key`, `disposition: ScopeDisposition`) and `ScopeObservation` (`operation: "l9.scope-observation"`, `scope_id`, `coverage: ScopeCoverage`, `coverage_policy`, `tree_hash`, `exclusions`, `truncations`, `observed`, `operation_key`).
+- `:375`: `plan_version: str = PUBLICATION_PLAN_VERSION`.
+- `:407`: `scope_observations: tuple[ScopeObservation, ...] = ()`.
+
+Diff of the plan contract between Memory's v2 fixture revision `2db4ce6b` and `v4.1.0`, covering
+`publication/contracts.py` and `schemas/topology-publication-plan.schema.json`:
+
+| Change | Detail |
+|---|---|
+| Added | the version bump `1.0.0` → `1.1.0` (schema default, `schema.json:1483`) and `scope_observations` (`schema.json:1505`) with the `ScopeObservation` / `ScopeObservedFact` definitions |
+| Removed | nothing |
+| Changed | nothing else (candidate, lowering, eligibility and memory-intent models are byte-unchanged) |
+
+`2db4ce6b` is not an ancestor of `v4.1.0` (`git merge-base --is-ancestor` is false); the diff is
+tree to tree. ADR-0041 at `v4.1.0` reads "Status: Accepted on merge by the repository owner"
+(`docs/adr/0041-scope-aware-currentness-and-retirement.md:3`).
+
+Memory's parser handles every 1.1.0 field except `scope_observations`. It has no model for that
+field, and the extra-forbid envelope refuses it.
+
+Whether any current release path emits a **non-empty** `scope_observations` is **UNKNOWN**: both
+plans generated here carry an empty one. A non-empty observation carries scope
+currentness/retirement statements (ADR-0041). A consumer that merely tolerated the field would
+silently drop them, which L9-UNKNOWN-001 / L9-DEGRADE-001 forbid.
+
+## Limitations
+
+- Bundle R observes one repository. The release path was exercised end to end through Meta v4.6.0, but only for that repository.
+- The Topology steps ran the release wheel, not `uv run --frozen` on a source checkout as `compile.yml` does. The wheel is the released artifact of the same tag.
+- Full test suite: NOT RUN (lane adds documentation only).
