@@ -231,7 +231,12 @@ def test_two_agents_share_one_postgres_store_across_server_processes(
             url_a,
             WRITER,
             "memory.write_agent",
-            {"namespace": HOME_NAMESPACE, "content": content, "idempotency_key": key},
+            {
+                "namespace": HOME_NAMESPACE,
+                "repository": "Quantum-L9/l9-graphiti-memory",
+                "content": content,
+                "idempotency_key": key,
+            },
         )
         assert written["status"] == "admitted"
         record_id = written["record_id"]
@@ -251,7 +256,11 @@ def test_two_agents_share_one_postgres_store_across_server_processes(
             url_b,
             READER,
             "memory.write_agent",
-            {"namespace": HOME_NAMESPACE, "content": "the reader tries to write"},
+            {
+                "namespace": HOME_NAMESPACE,
+                "repository": "Quantum-L9/l9-graphiti-memory",
+                "content": "the reader tries to write",
+            },
         )
         assert refused["status"] == "rejected"
         assert refused["record_id"] is None
@@ -262,7 +271,11 @@ def test_two_agents_share_one_postgres_store_across_server_processes(
             url_b,
             WRITER,
             "memory.write_agent",
-            {"namespace": FOREIGN_NAMESPACE, "content": "a fact for an ungranted namespace"},
+            {
+                "namespace": FOREIGN_NAMESPACE,
+                "repository": "Quantum-L9/l9-graphiti-memory",
+                "content": "a fact for an ungranted namespace",
+            },
         )
         assert foreign["status"] == "rejected"
         error = _error(
@@ -280,7 +293,12 @@ def test_two_agents_share_one_postgres_store_across_server_processes(
             url_b,
             WRITER,
             "memory.write_agent",
-            {"namespace": HOME_NAMESPACE, "content": content, "idempotency_key": key},
+            {
+                "namespace": HOME_NAMESPACE,
+                "repository": "Quantum-L9/l9-graphiti-memory",
+                "content": content,
+                "idempotency_key": key,
+            },
         )
         assert (replay["status"], replay["record_id"]) == ("duplicate", record_id)
 
@@ -296,7 +314,12 @@ def test_two_agents_share_one_postgres_store_across_server_processes(
             url_c,
             WRITER,
             "memory.write_agent",
-            {"namespace": HOME_NAMESPACE, "content": content, "idempotency_key": key},
+            {
+                "namespace": HOME_NAMESPACE,
+                "repository": "Quantum-L9/l9-graphiti-memory",
+                "content": content,
+                "idempotency_key": key,
+            },
         )
         assert (replay["status"], replay["record_id"]) == ("duplicate", record_id)
         _no_sqlite_ledger(dir_c)
@@ -315,7 +338,11 @@ def test_a_foreign_tenant_process_on_the_same_store_cannot_read_the_record(
             url_a,
             WRITER,
             "memory.write_agent",
-            {"namespace": HOME_NAMESPACE, "content": "an osprey over the l9 reservoir"},
+            {
+                "namespace": HOME_NAMESPACE,
+                "repository": "Quantum-L9/l9-graphiti-memory",
+                "content": "an osprey over the l9 reservoir",
+            },
         )
         assert written["status"] == "admitted"
         error = _error(url_b, READER, "memory.get", {"record_id": written["record_id"]})
@@ -342,7 +369,11 @@ def test_two_processes_cold_starting_on_one_empty_schema_both_serve(
             first[1],
             WRITER,
             "memory.write_agent",
-            {"namespace": HOME_NAMESPACE, "content": "both cold starts came up"},
+            {
+                "namespace": HOME_NAMESPACE,
+                "repository": "Quantum-L9/l9-graphiti-memory",
+                "content": "both cold starts came up",
+            },
         )
         got = _payload(second[1], READER, "memory.get", {"record_id": written["record_id"]})
         assert got["found"] is True

@@ -526,7 +526,12 @@ def _written(c: Carrier, issuer: Issuer, content: str) -> str:
         c,
         issuer.fake.access_token(sub=WRITER_SUBJECT),
         "memory.write_agent",
-        {"namespace": HOME_NAMESPACE, "content": content, "idempotency_key": uuid.uuid4().hex},
+        {
+            "namespace": HOME_NAMESPACE,
+            "repository": "Quantum-L9/l9-graphiti-memory",
+            "content": content,
+            "idempotency_key": uuid.uuid4().hex,
+        },
     )
     assert written["status"] == "admitted", written
     record_id: str = written["record_id"]
@@ -741,7 +746,11 @@ def test_oauth_admits_bound_subjects_and_refuses_every_bad_credential(
             c,
             writer_token,
             "memory.write_agent",
-            {"namespace": FOREIGN_NAMESPACE, "content": "outside the grant"},
+            {
+                "namespace": FOREIGN_NAMESPACE,
+                "repository": "Quantum-L9/l9-graphiti-memory",
+                "content": "outside the grant",
+            },
         )
         assert foreign["status"] == "rejected"
         assert foreign["record_id"] is None
@@ -749,7 +758,14 @@ def test_oauth_admits_bound_subjects_and_refuses_every_bad_credential(
         # The reader's subject has no actor binding: a subject is not an actor.
         unbound = _post(
             c,
-            tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": "no actor"}),
+            tool(
+                "memory.write_agent",
+                {
+                    "namespace": HOME_NAMESPACE,
+                    "repository": "Quantum-L9/l9-graphiti-memory",
+                    "content": "no actor",
+                },
+            ),
             _bearer(reader_token),
         )
         error = unbound.json()["error"]
