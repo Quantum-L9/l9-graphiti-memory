@@ -3,7 +3,7 @@ projection:
   artifact_ref: l9.projection/memory-repository-corpus@1
   view_ref: l9.repository-view/memory-namespace-l9@1
   source_repository: Quantum-L9/.github
-  source_revision: 55eb7aadb9b0e1ea39e67e8ad6a7cfc04fce20ed
+  source_revision: 17556850802d950c037cdeffe4d4c58ab301b01d
   sources:
     repository_registry:
       artifact_ref: l9.repository-registry/global@1
@@ -17,7 +17,7 @@ projection:
 output:
   path: src/l9_graphite_memory/resources/repository_corpus.yaml
   schema: l9.projection.memory-repository-corpus/v1
-  digest: sha256:8a4b18f6e8f452b94546a5113edb0bf137e87b34da04650b1d0f878b8a4097c7
+  digest: sha256:a6b872b54332e86913e7ac5fb04a7a5ce58b8cfa32a53d93e44eb88c8f69a807
 generator:
   id: l9-graphiti-memory.repository-corpus-projector/v1
   deterministic: true
