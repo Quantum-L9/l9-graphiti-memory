@@ -18,6 +18,7 @@ from l9_graphite_memory.contracts import (
     EvidenceKind,
     EvidenceRef,
     HydrationRequest,
+    MemoryAssertion,
     MemoryClass,
     MemoryPrincipal,
     MemorySearchRequest,
@@ -52,13 +53,14 @@ def service(request, tmp_path):
     store.close()
 
 
-def _write(service: MemoryService, content: str) -> None:
+def _write(service: MemoryService, content: str, assertion: MemoryAssertion | None = None) -> None:
     receipt = service.write(
         PRINCIPAL,
         MemoryWriteRequest(
             namespace=NAMESPACE,
             memory_class=MemoryClass.OBSERVATION,
             content=content,
+            assertion=assertion,
             provenance=Provenance(source="mem-i9", source_id="case", extraction_method="mem-i9/v1"),
             evidence=(
                 EvidenceRef(
@@ -73,9 +75,23 @@ def _write(service: MemoryService, content: str) -> None:
 
 
 def _bury_the_match(service: MemoryService) -> None:
+    """Bury the match behind a full window of zero-relevance candidates.
+
+    Since the lexical pre-filter (ADR-039 amendment 2026-12-11) the store's
+    window holds only records holding a query term as a substring, so noise
+    sharing no text with the query no longer buries an older match. The noise
+    here passes the pre-filter ("zebra" inside the assertion's "zebras") and
+    still scores no relevance: "zebras" is a different token, and the phrase
+    bonus reads content only.
+    """
+
     _write(service, "the zebra crossing is closed for repairs")
     for index in range(NOISE):
-        _write(service, f"unrelated routine status line {index}")
+        _write(
+            service,
+            f"unrelated routine status line {index}",
+            MemoryAssertion(subject="zebras", predicate="graze", object=f"field {index}"),
+        )
 
 
 def _search(service: MemoryService, **kwargs: Any):

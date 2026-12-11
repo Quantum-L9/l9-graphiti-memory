@@ -62,6 +62,9 @@ from l9_graphite_memory.ports.record_store import (
     REFERENCE_LOOKUP_LIMIT,
     RecordList,
     SearchCandidateWindow,
+    lexical_assertion_text,
+    lexical_prefilter_admits,
+    lexical_prefilter_needles,
     require_reference_lookup,
     search_candidate_window,
     state_as_of,
@@ -356,6 +359,7 @@ class InMemoryRecordStore:
         if request.admits_archived:
             allowed_states.add(MemoryState.ARCHIVED)
         as_of_states = set(request.as_of_states)
+        needles = lexical_prefilter_needles(request)
         results: list[MemoryRecord] = []
         recorded_before = request.recorded_before or request.valid_at
         for record in self.records.values():
@@ -387,6 +391,12 @@ class InMemoryRecordStore:
             # The tag selector belongs to the predicate, before the window is
             # cut, exactly as in the SQL stores (ADR-039 amendment 2026-11-22).
             if not wanted_tags <= set(record.tags):
+                continue
+            # The lexical pre-filter, as in the SQL stores (ADR-039 amendment
+            # 2026-12-11): a superset of "lexical relevance above zero".
+            if not lexical_prefilter_admits(
+                needles, record.content, lexical_assertion_text(record)
+            ):
                 continue
             if request.as_of is not None and (
                 record.temporal.recorded_at > request.as_of

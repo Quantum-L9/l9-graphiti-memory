@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -105,6 +106,93 @@ def search_candidate_window(limit: int) -> int:
     return limit * SEARCH_CANDIDATE_WINDOW_FACTOR
 
 
+#: Characters outside ASCII whose Python lower case contains an ASCII letter
+#: (U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE, U+212A KELVIN SIGN). The
+#: ranking policy's phrase bonus compares ``str.lower()`` forms, so content
+#: holding one of them can phrase-match a query the store's ASCII-only
+#: ``lower`` would not see; a row whose content holds one always passes the
+#: pre-filter.
+LEXICAL_PREFILTER_UNICODE_FOLDS: Final[tuple[str, ...]] = ("\u0130", "\u212a")
+
+_ASCII_LOWER: Final[dict[int, int]] = {code: code + 32 for code in range(ord("A"), ord("Z") + 1)}
+
+
+def search_lexical_terms(request: MemorySearchRequest) -> tuple[str, ...]:
+    """The terms a store's lexical pre-filter keeps a candidate for, or ``()``.
+
+    MEM-WINDOW-LEXICAL (ADR-039 amendment 2026-12-11): the store cuts its
+    recency window only over records that *could* score lexical relevance
+    above zero, so a lexically exact older record is not lost behind newer
+    records that share no query term. This is a superset filter, never a
+    scorer: a row is kept when any term is an ASCII substring of its lower-cased
+    ``content`` or serialized assertion. The terms come from the ranking
+    policy's own tokenizer -- one owner of lexical semantics -- deduplicated
+    and sorted so every store composes the same predicate.
+
+    ``()`` means no pre-filter: the query yields no token, a token is not
+    ASCII (defensive; the tokenizer is ASCII-only), or the request carries an
+    identity selector (tags, author, idempotency key), whose records are
+    returned whatever their text (``has_identity_selector``).
+    """
+
+    if request.has_identity_selector:
+        return ()
+    # Imported here: the retrieval package imports this port at load time.
+    from l9_graphite_memory.retrieval.ranking import RankingPolicy
+
+    terms = tuple(sorted(RankingPolicy.tokens(request.query)))
+    if not terms or not all(term.isascii() for term in terms):
+        return ()
+    return terms
+
+
+def lexical_assertion_text(record: MemoryRecord) -> str | None:
+    """A record's assertion serialized exactly as the SQL stores persist ``assertion_json``."""
+
+    if record.assertion is None:
+        return None
+    return json.dumps(
+        record.assertion.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
+def lexical_prefilter_needles(request: MemorySearchRequest) -> tuple[str, ...]:
+    """The substrings a store's lexical pre-filter looks for, or ``()`` for none.
+
+    The :func:`search_lexical_terms`, then the
+    :data:`LEXICAL_PREFILTER_UNICODE_FOLDS`. A row is kept when any needle is a
+    substring of its ASCII-lower-cased ``content`` or serialized assertion. An
+    ASCII-only ``lower`` leaves the fold characters as they are, and the
+    serialized assertion escapes every non-ASCII character, so a fold needle
+    matches exactly the content that holds one.
+    """
+
+    terms = search_lexical_terms(request)
+    if not terms:
+        return ()
+    return terms + LEXICAL_PREFILTER_UNICODE_FOLDS
+
+
+def lexical_prefilter_admits(
+    needles: tuple[str, ...], content: str, assertion_text: str | None
+) -> bool:
+    """Whether a row passes the lexical pre-filter: the Python form of the store predicate.
+
+    ASCII-only lower case of ``content`` and of the serialized assertion, then
+    substring containment of any needle. ``()`` admits every row.
+    """
+
+    if not needles:
+        return True
+    haystacks = [content.translate(_ASCII_LOWER)]
+    if assertion_text:
+        haystacks.append(assertion_text.translate(_ASCII_LOWER))
+    return any(needle in haystack for needle in needles for haystack in haystacks)
+
+
 @dataclass(frozen=True)
 class SearchCandidateWindow:
     """The canonical candidates one search read, and whether the window was full.
@@ -116,6 +204,10 @@ class SearchCandidateWindow:
     selectors than the window holds, so selection that happens after the store
     (lexical relevance) may have missed an older match. A store proves it by
     reading one row past the window; it never guesses (ADR-039 amendment 2026-11-22).
+    Without an identity selector, the store also applies the lexical
+    pre-filter (:func:`search_lexical_terms`) before the cut, so the window
+    holds only records that could score lexical relevance above zero, and
+    ``truncated`` counts only those (ADR-039 amendment 2026-12-11).
     """
 
     records: tuple[MemoryRecord, ...]
