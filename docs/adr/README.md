@@ -132,7 +132,7 @@ This directory is the binding decision ledger for the v2 memory replatform. The 
 | ADR-106 | [Public Probe Bodies and Connection-Secret Redaction](ADR-106-public-probe-bodies-and-connection-secret-redaction.md) | Proposed; accepted when merged by the decision owner |
 | ADR-107 | [Derived L9 Repository Grant Token](ADR-107-derived-l9-repository-grant-token.md) | Proposed; accepted when merged by the decision owner |
 | ADR-108 | [Envelope-Bound Hook Principal Over Client Credentials](ADR-108-envelope-bound-hook-principal.md) | Proposed; accepted when merged by the decision owner |
-| ADR-109 | [Hook-Written Continuations Append; Supersession Stays With MAINTAIN](ADR-109-hook-continuation-supersession.md) | Proposed; accepted when merged by the decision owner |
+| ADR-109 | [Hook-Written Continuations Append; Supersession Stays With MAINTAIN](ADR-109-hook-continuation-supersession.md) | Accepted (2026-12-11) |
 | ADR-110 | [Reuse Attribution Dimensions](ADR-110-reuse-attribution-dimensions.md) | Proposed; accepted when merged by the decision owner |
 
 ## Pending target amendments (Memory 3.0.0)
@@ -178,6 +178,7 @@ Auth0 tenant proof is not part of this record.
 | 2026-11-14 | ADR-105 | Release evidence reads the reviewed remaining-proof classification (`release-work/remaining-proof-classification.json`): external findings B-001..B-005 stay recorded; `blocks_production_release` and `production_release_status` are computed from it, failing closed to `BLOCKED_ON_EXTERNAL_VALIDATION`; non-blocked status `ADMISSIBLE_WITH_ACCEPTED_RESIDUAL_RISK` | proposed (#127) |
 | 2026-11-14 | ADR-106 | Unauthenticated `/healthz` and `/readyz` bodies are public allowlists (name, health and readiness booleans, stable reason code; no count, path, URL or exception text; store-down is 503); the full report only behind `/mcp` (`memory.health`); one redaction path for DSNs and connection errors; startup names `L9_MEMORY_POSTGRES_DSN` and the failure class, never the value; secret-shaped settings `repr=False` (U-011) | proposed (#129) |
 | 2026-11-20 | ADR-093, ADR-097 | `ci.yml` splits into a PR lane (`validate`, `constellation-contract`) and a nightly lane (`graph-live`, `full-capability-live`), all on the org-locked Python 3.12, that skips a scheduled firing only when `main`'s HEAD already has a successful nightly run; a lookup failure runs it; the `warm_analytics` fixture defect behind the intermittent `graph-live` budget failures is repaired | proposed |
+| 2026-12-11 | ADR-109 | Accepted by the Memory owner (Option A): hook- and relay-written continuations append without `supersedes`; supersession stays with MAINTAIN; consumers select the newest continuation per repository and task signature. The number was also used by a store-repair ADR (`a0806c1`, 2026-11-22) that `29a6c86` folded into ADR-039/ADR-072 amendments and removed, so ADR-109 is now unique on `main` | accepted |
 
 ## Validation
 
