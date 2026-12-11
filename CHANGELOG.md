@@ -3,6 +3,16 @@
 Releases of the `l9-graphite-memory` package. One dated section per tagged release, newest first.
 Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the long-form entries.
 
+## Unreleased
+
+- #325: the store search window applies a lexical pre-filter before it cuts the `limit * 20` candidate window, so
+  a lexically exact older record is no longer pushed out by newer records that share no query term (ADR-039
+  amendment 2026-12-11, now Accepted).
+- MEM-PG-PREFILTER: the PostgreSQL store bounds every wait. Connections carry libpq `connect_timeout` (10 s), every
+  session sets `lock_timeout` (10 000 ms), and the search-window read sets its own `statement_timeout`
+  (10 000 ms). A search cancelled by its bound returns a `FAILED` receipt naming the store and `lexical-ranking`
+  failures instead of waiting out the 30 s session timeout. A `pg_trgm` index for the pre-filter is a follow-up.
+
 ## 3.4.8 - 2026-12-11
 
 One correction and one data refresh on top of 3.4.7.

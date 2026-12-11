@@ -7,8 +7,8 @@ path: docs/adr/ADR-039-retrieval-planning-and-tier-fusion.md
 layer: adr
 owner: memory-control-plane
 status: active
-version: 2.2.0
-updated: 2026-07-22
+version: 2.3.0
+updated: 2026-12-11
 /L9_META -->
 
 
@@ -164,7 +164,9 @@ SQLite and PostgreSQL stores.
 
 ## Amendment 2026-12-11 — Lexical pre-filter in the store window (MEM-WINDOW-LEXICAL)
 
-**Status: Proposed.**
+**Status: Accepted (2026-12-11).** The pre-filter shipped in #325. MEM-PG-PREFILTER
+bounds its PostgreSQL read with a timeout and records the index as a follow-up;
+see *Bounding the unindexed read* below.
 
 **Context.** On hosted 3.4.7 a search for
 `Quantum Cobalt Ledger acceptance marker` with `limit` 2 returned
@@ -247,3 +249,50 @@ the query is no longer a candidate:
   bury the match behind noise that passes the pre-filter but scores zero.
 - `tests/unit/test_row_read_isolation.py` now gives its refused row the query
   term.
+
+### Bounding the unindexed read (MEM-PG-PREFILTER, 2026-12-11)
+
+**Decision: timeout now, index later.** The PostgreSQL pre-filter stays
+unindexed in 3.4.9. A `pg_trgm` GIN index on `lower(content)` and
+`lower(assertion_json)` would serve it. C1 runs the official `postgres:16`
+image (`.l9/deployment.yaml`), which ships `pg_trgm`, and the extension is
+trusted from PostgreSQL 13, so a role with `CREATE` on the database can create
+it. Whether the hosted application role holds that privilege is not observable
+from the repository. A migration that issued `CREATE EXTENSION` without it would
+fail at startup. The index is therefore a recorded follow-up. It needs the
+role's privilege confirmed on C1, or the extension created by the operator,
+before it ships.
+
+The read is bounded instead, and no wait in the PostgreSQL store is unbounded:
+
+- **Connect.** `PostgresRecordStore` passes `connect_timeout`
+  (`connect_timeout_s`, default 10 s) to libpq. The keyword takes precedence
+  over a DSN value.
+- **Locks.** Every session sets `lock_timeout` (`lock_timeout_ms`, default
+  10 000 ms) beside the existing session `statement_timeout` (30 000 ms).
+- **Search read.** `search_record_window` runs under its own `SET LOCAL
+  statement_timeout` (`search_statement_timeout_ms`, default 10 000 ms). When a
+  retrieval deadline (M-G) is active, the tighter of the two bounds applies. A
+  cancel caused by the deadline stays `DeadlineExceeded` (`DEFERRED`). A cancel
+  caused by the search bound is a `StoreError`. The planner reports it as it
+  reports any canonical-store failure: `stores_failed["postgres"]` and
+  `strategies_failed["lexical-ranking"]`, with status `FAILED`. The caller gets
+  a receipt within the bound rather than waiting out the session timeout. A
+  lock wait cancelled by `lock_timeout` is reported the same way.
+- Zero and negative values are refused (`ConfigurationError`). PostgreSQL and
+  libpq read zero as "no limit".
+
+The bounds are constructor arguments with the defaults above
+(`DEFAULT_CONNECT_TIMEOUT_S`, `DEFAULT_LOCK_TIMEOUT_MS`,
+`DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS` in `adapters/postgres_store.py`). Exposing
+them as `L9_MEMORY_POSTGRES_*` settings belongs to the configuration owner.
+
+The superset semantics above are unchanged: the predicate, its needles and the
+one-row-past truncation proof are untouched. `tests/regression/test_mem_pg_prefilter_bounds.py`
+runs against PostgreSQL 16 and covers:
+
+- the session's `connect_timeout`, `lock_timeout` and `statement_timeout`;
+- the search read's own `statement_timeout`;
+- a search blocked by a held table lock, which fails within each bound with
+  the failure in the receipt;
+- bounded and wide reads returning the same hits.

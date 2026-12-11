@@ -99,6 +99,16 @@ else:  # pragma: no cover - runtime alias
 
 _SCHEMA_VERSION = 9
 
+# Connection and read bounds (MEM-PG-PREFILTER). Each is a constructor
+# argument of PostgresRecordStore; these are the documented defaults.
+#: libpq ``connect_timeout``: seconds to wait for the server to answer a connect.
+DEFAULT_CONNECT_TIMEOUT_S = 10
+#: Session ``lock_timeout``: a statement waiting this long on a lock fails.
+DEFAULT_LOCK_TIMEOUT_MS = 10_000
+#: ``statement_timeout`` for one search-window read; tighter than the
+#: session-wide ``statement_timeout`` because the lexical pre-filter is unindexed.
+DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS = 10_000
+
 log = logging.getLogger("l9.memory.store.postgres")
 
 
@@ -356,11 +366,33 @@ class PostgresRecordStore:
 
     name = "postgres"
 
-    def __init__(self, dsn: str, *, statement_timeout_ms: int = 30_000) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        statement_timeout_ms: int = 30_000,
+        connect_timeout_s: int = DEFAULT_CONNECT_TIMEOUT_S,
+        lock_timeout_ms: int = DEFAULT_LOCK_TIMEOUT_MS,
+        search_statement_timeout_ms: int = DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS,
+    ) -> None:
         if not dsn or not dsn.strip():
             raise ConfigurationError("postgres store requires a non-empty DSN")
+        # Every bound is a positive integer. Zero means "no limit" to
+        # PostgreSQL and libpq, which is exactly the unbounded wait these
+        # settings exist to remove (MEM-PG-PREFILTER), so it is refused.
+        for name, value in (
+            ("statement_timeout_ms", statement_timeout_ms),
+            ("connect_timeout_s", connect_timeout_s),
+            ("lock_timeout_ms", lock_timeout_ms),
+            ("search_statement_timeout_ms", search_statement_timeout_ms),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ConfigurationError(f"postgres store {name} must be a positive integer")
         self.dsn = dsn
         self.statement_timeout_ms = statement_timeout_ms
+        self.connect_timeout_s = connect_timeout_s
+        self.lock_timeout_ms = lock_timeout_ms
+        self.search_statement_timeout_ms = search_statement_timeout_ms
         self._local = threading.local()
         # Every connection any thread opened, so close() can release them all.
         # The thread-local slot alone let close() reach only the calling
@@ -380,7 +412,11 @@ class PostgresRecordStore:
         if connection is None or connection.closed:
             psycopg2 = _driver()
             try:
-                connection = psycopg2.connect(self.dsn)
+                # ``connect_timeout`` bounds the wait for an unreachable
+                # server; without it libpq waits on the operating system's TCP
+                # timeout. The keyword takes precedence over a value in the
+                # DSN (psycopg2 >= 2.7), so the bound always holds.
+                connection = psycopg2.connect(self.dsn, connect_timeout=self.connect_timeout_s)
             except psycopg2.Error as exc:
                 # The driver's text and its traceback quote the DSN (URI form)
                 # or the host, port and user it tried, so neither the message
@@ -392,6 +428,10 @@ class PostgresRecordStore:
             connection.autocommit = False
             with connection.cursor() as cursor:
                 cursor.execute("SET statement_timeout = %s", (self.statement_timeout_ms,))
+                # A statement waiting on a lock fails after lock_timeout
+                # instead of queueing behind a long transaction until the
+                # statement timeout (MEM-PG-PREFILTER).
+                cursor.execute("SET lock_timeout = %s", (self.lock_timeout_ms,))
             connection.commit()
             with self._connections_lock:
                 self._connections = [item for item in self._connections if not item.closed]
@@ -400,18 +440,31 @@ class PostgresRecordStore:
         return connection
 
     @contextmanager
-    def _cursor(self) -> Iterator[Any]:
+    def _cursor(self, *, read_timeout_ms: int | None = None) -> Iterator[Any]:
         """Read cursor. Reads run in their own transaction and never leave one open.
 
         Under an active retrieval deadline (M-G) the read is bounded by the time
         left: ``SET LOCAL statement_timeout`` scopes the bound to this read's
         transaction only, and a query the server cancels for it is reported as
-        :class:`DeadlineExceeded`. Without a deadline nothing changes.
+        :class:`DeadlineExceeded`.
+
+        ``read_timeout_ms`` is a read's own bound (the search window passes
+        :attr:`search_statement_timeout_ms`). The tighter of it and the
+        deadline applies. A query cancelled by the read's own bound is a store
+        failure, :class:`StoreError`, never a deadline: the caller reports it
+        and the search degrades instead of waiting out the session's statement
+        timeout (MEM-PG-PREFILTER). Without either bound nothing changes.
         """
 
         psycopg2 = _driver()
         # Checked before any statement: an expired deadline never opens a read.
-        timeout_ms = store_timeout_ms()
+        deadline_ms = store_timeout_ms()
+        bounds = [value for value in (deadline_ms, read_timeout_ms) if value is not None]
+        # ``SET LOCAL statement_timeout`` replaces the session value for this
+        # transaction rather than adding a second bound, so the session's own
+        # ``statement_timeout_ms`` is included: a per-read bound may only
+        # tighten the configured limit, never relax it.
+        timeout_ms = min(*bounds, self.statement_timeout_ms) if bounds else None
         connection = self._connection()
         try:
             with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
@@ -422,7 +475,11 @@ class PostgresRecordStore:
         except psycopg2.Error as exc:
             self._rollback(connection)
             if timeout_ms is not None and getattr(exc, "pgcode", None) == POSTGRES_QUERY_CANCELED:
-                raise DeadlineExceeded("postgres query") from exc
+                if deadline_ms is not None and deadline_ms == timeout_ms:
+                    raise DeadlineExceeded("postgres query") from exc
+                raise StoreError(
+                    f"postgres read exceeded its statement timeout ({timeout_ms} ms)"
+                ) from exc
             raise StoreError(f"postgres read failed: {self._redact(str(exc))}") from exc
 
     @contextmanager
@@ -1313,7 +1370,12 @@ class PostgresRecordStore:
         statement = _SEARCH_RECORDS_PREDICATES + selector_sql + as_of_sql + _SEARCH_RECORDS_ORDER
         # One row past the window proves whether the window was exhausted.
         params.append(window + 1)
-        with self._cursor() as cursor:
+        # The lexical pre-filter is served by no index, so this read scans the
+        # namespace's selector-matched rows. Its own statement timeout bounds
+        # it: a cancelled search raises StoreError, which the planner reports
+        # in the receipt (stores_failed, strategies_failed), instead of the
+        # caller waiting out the session timeout (MEM-PG-PREFILTER).
+        with self._cursor(read_timeout_ms=self.search_statement_timeout_ms) as cursor:
             cursor.execute(statement, params)
             rows = cursor.fetchall()
         records, refused = self._decode_rows(rows[:window])
