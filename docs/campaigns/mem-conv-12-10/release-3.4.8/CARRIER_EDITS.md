@@ -53,7 +53,7 @@ label lines that the release workflow binds at tag time.
 
 | # | File | Edit | Why it waits |
 |---|---|---|---|
-| R1 | `CHANGELOG.md` (above `## 3.4.7 - 2026-12-10`) | insert `## 3.4.8 - YYYY-MM-DD` with bullets for #319 and #317 | #315 made `CHANGELOG.md` the runner's changelog (`.l9/release.json`). Core's engine refuses a release without a dated section for the version (`tools/l9_release/identity.py:25-30,114-141` at the pinned Core `e878e94b`), and #315 dates each section by its annotated tag's `creatordate:short`. That date is not known at the cut. Writing a guess would make this merge release-ready by the runner's own test, which crosses the hold. It is added with the receipt, or at the operator's release step, once the date is decided. |
+| R1 | `CHANGELOG.md` (above `## 3.4.7 - 2026-12-10`) | insert `## 3.4.8 - YYYY-MM-DD` with bullets for #319, #317 and #321 | #315 made `CHANGELOG.md` the runner's changelog (`.l9/release.json`). Core's engine refuses a release without a dated section for the version (`tools/l9_release/identity.py:25-30,114-141` at the pinned Core `e878e94b`), and #315 dates each section by its annotated tag's `creatordate:short`. That date is not known at the cut. Writing a guess would make this merge release-ready by the runner's own test, which crosses the hold. It is added with the receipt, or at the operator's release step, once the date is decided. |
 
 Notes:
 - **A.** Line 28 also records the 3.4.5 production deployment and the 3.4.x history. That is historical fact, not a

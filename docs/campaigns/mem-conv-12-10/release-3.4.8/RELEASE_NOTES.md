@@ -5,12 +5,13 @@ This is the same cut-then-receipt flow as 3.4.6 and 3.4.7. It is not admission: 
 deployed here. The admission receipt `docs/receipts/l9-memory-release-3.4.8.md` follows at this PR's merge commit.
 
 **Range.** The range is `git log --first-parent v3.4.7..origin/main`, fetched fresh on 2026-12-11. `v3.4.7` peels to
-the 3.4.7 admitted commit `f7e3df4f`, and `origin/main` was at `0eb303ff` at the cut. That is 6 commits, every one
-listed below. #321 (refreshed repository-corpus provenance from `.github` @ `8dfbd788`) was still **open** at the cut,
-so it is not in this range. If it merges before the receipt, it must be added here first.
+the 3.4.7 admitted commit `f7e3df4f`. The cut was taken at `0eb303ff` (6 commits). #321 merged right after, as
+`9a9727b0`, and `origin/main` was merged into this branch, so the range now ends at `9a9727b0`: 7 commits, every one
+listed below. Anything merged after `9a9727b0` must be added here before the receipt is filled.
 
 | Commit | PR | Subject |
 |---|---|---|
+| `9a9727b0` | #321 | chore(memory): project canonical L9 repository corpus |
 | `0eb303ff` | #319 | fix(ingestion): accept topology publication plan 1.1.0 (Topology v4.1.0); refuse unconsumed scope_observations |
 | `38a1403f` | #320 | docs(campaign): mem-conv-12-10 CTO path grant for MEM-TOPO-QUAL (MEM-GRANT-P5) |
 | `383efa4b` | #315 | chore(release): MEM-RUNNER-ONBOARD — onboard l9-graphiti-memory to Core's release runner |
@@ -28,7 +29,7 @@ so it is not in this range. If it merges before the receipt, it must be added he
 
 | PR | Commit | Effect |
 |---|---|---|
-| #317 | `9fb992c2` | **Repository corpus re-projected** from `Quantum-L9/.github` @ `55eb7aad` (was `aa103864`). Changed: `src/l9_graphite_memory/resources/repository_corpus.yaml`, its receipt, and the generated group registry (`src/l9_graphite_memory/resources/group_registry.yaml`, byte-identical to `config/group_registry.yaml`). This changes which repositories are addressable namespaces. A registration is an address and grants nothing (ADR-006, ADR-083). |
+| #317, #321 | `9fb992c2`, `9a9727b0` | **Repository corpus re-projected** twice: #317 from `Quantum-L9/.github` @ `55eb7aad` (was `aa103864`), then #321 from `@ 8dfbd788`, the `.github` revision this campaign binds. 3.4.8 ships the `8dfbd788` projection. Each PR changed the same four files. Changed: `src/l9_graphite_memory/resources/repository_corpus.yaml`, its receipt, and the generated group registry (`src/l9_graphite_memory/resources/group_registry.yaml`, byte-identical to `config/group_registry.yaml`). This changes which repositories are addressable namespaces. A registration is an address and grants nothing (ADR-006, ADR-083). |
 
 ## Release records and process (no package behavior change)
 
@@ -53,6 +54,5 @@ release date that no one has decided, and would leave the repository in a state 
 
 ## Not in this release
 
-- #321 (repository-corpus provenance from `.github` @ `8dfbd788`): open at the cut.
 - Any tag, `release.yml`, `release-dispatch.yml` or `publish.yml` dispatch, environment approval or deploy. Those are
   founder and operator steps.

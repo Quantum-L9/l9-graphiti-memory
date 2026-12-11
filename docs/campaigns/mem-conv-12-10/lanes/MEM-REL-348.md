@@ -70,9 +70,10 @@ Fresh worktree off that repo's origin/main. Scoped commits, then `l4_local.py be
 
 ### What 3.4.8 ships
 
-`git log --first-parent v3.4.7..origin/main` returns 6 commits: #319, #320, #315, #317, #316 and #314. #321 was still
-**open** at the cut, so it is not in 3.4.8 as cut. The release notes name all six, and say that #321 must be added
-before the receipt if it merges first.
+At the cut (`0eb303ff`), `git log --first-parent v3.4.7..origin/main` returned 6 commits: #319, #320, #315, #317,
+#316 and #314. #321 merged right after publication, as `9a9727b0`. `origin/main` was then merged into this branch
+(merge commit, no rebase), so the range is 7 commits and the release notes name all seven, #321 included. 3.4.8 ships
+the repository corpus projected from `.github` @ `8dfbd788`.
 
 ### Convention followed
 
