@@ -73,6 +73,7 @@ from l9_graphite_memory.ports.record_store import (
     REFERENCE_LOOKUP_LIMIT,
     RecordList,
     SearchCandidateWindow,
+    lexical_prefilter_needles,
     require_reference_lookup,
     search_candidate_window,
 )
@@ -122,6 +123,16 @@ _SEARCH_BY_TAGS = " AND tags_json::jsonb @> %s::jsonb"
 _SEARCH_RECORDED_AFTER = " AND recorded_at > %s"
 _SEARCH_BY_AUTHOR = " AND (provenance_json::jsonb->>'source_agent_id') = %s"
 _SEARCH_BY_IDEMPOTENCY_KEY = " AND idempotency_key = %s"
+# The lexical pre-filter (ADR-039 amendment 2026-12-11): keep a row only when a
+# needle is a substring of its lower-cased content or assertion, so the window
+# is cut over records that could score lexical relevance. ``lower`` under the
+# "C" collation folds ASCII only, whatever the database collation, as the
+# pre-filter requires. One bound text array; the needles never enter the SQL.
+_SEARCH_LEXICAL_PREFILTER = (
+    " AND EXISTS (SELECT 1 FROM unnest(%s::text[]) AS needle(value) WHERE "
+    'strpos(lower(content COLLATE "C"), needle.value) > 0 '
+    "OR strpos(lower(COALESCE(assertion_json, '') COLLATE \"C\"), needle.value) > 0)"
+)
 # M-E as-of read (F1): recorded by then, and in an admitted state *then*. The
 # state at T is the new_state of the record's last status event at or before T
 # (a legacy row with none: the previous_state of its first later event, else
@@ -179,6 +190,10 @@ def _bind_idempotency_key(request: MemorySearchRequest) -> Any | None:
     return request.idempotency_key
 
 
+def _bind_lexical_prefilter(request: MemorySearchRequest) -> Any | None:
+    return list(lexical_prefilter_needles(request)) or None
+
+
 def _bind_as_of(request: MemorySearchRequest) -> Any | None:
     return request.as_of
 
@@ -203,6 +218,7 @@ _SEARCH_SELECTORS: tuple[_SearchSelector, ...] = (
     _SearchSelector(fragment=_SEARCH_BY_AUTHOR, bind=_bind_author),
     _SearchSelector(fragment=_SEARCH_BY_IDEMPOTENCY_KEY, bind=_bind_idempotency_key),
     _SearchSelector(fragment=_SEARCH_AS_OF_RECORDED, bind=_bind_as_of),
+    _SearchSelector(fragment=_SEARCH_LEXICAL_PREFILTER, bind=_bind_lexical_prefilter),
 )
 
 

@@ -72,6 +72,7 @@ from l9_graphite_memory.ports.record_store import (
     REFERENCE_LOOKUP_LIMIT,
     RecordList,
     SearchCandidateWindow,
+    lexical_prefilter_needles,
     require_reference_lookup,
     search_candidate_window,
 )
@@ -1011,6 +1012,19 @@ class SQLiteRecordStore:
                 "NOT IN (SELECT held.value FROM json_each(memory_records.tags_json) AS held))"
             )
             params.append(json.dumps(list(request.tags)))
+        needles = lexical_prefilter_needles(request)
+        if needles:
+            # The lexical pre-filter (ADR-039 amendment 2026-12-11): keep a row
+            # only when a needle is a substring of its lower-cased content or
+            # assertion, so the window is cut over records that could score
+            # lexical relevance. SQLite's ``lower`` is ASCII-only, as the
+            # pre-filter requires.
+            where.append(
+                "EXISTS (SELECT 1 FROM json_each(?) AS needle WHERE "
+                "instr(lower(content), needle.value) > 0 "
+                "OR instr(lower(COALESCE(assertion_json, '')), needle.value) > 0)"
+            )
+            params.append(json.dumps(list(needles)))
         sql = f"SELECT record_id, record_json FROM memory_records WHERE {' AND '.join(where)} ORDER BY recorded_at DESC LIMIT ?"
         # One row past the window proves whether the window was exhausted.
         params.append(window + 1)

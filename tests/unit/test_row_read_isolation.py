@@ -116,7 +116,9 @@ def _write(service: MemoryService, content: str) -> UUID:
 def _namespace_with_one_refused(kind: str, store: Any) -> tuple[MemoryService, list[UUID], UUID]:
     service = _service(store)
     good = [_write(service, f"the falcon release note number {index}") for index in range(GOOD)]
-    refused = _write(service, "this row will become unreadable")
+    # It holds the query term, so the store's lexical pre-filter keeps it a
+    # candidate of the "falcon" search window (ADR-039 amendment 2026-12-11).
+    refused = _write(service, "this falcon row will become unreadable")
     _replace_record_json(kind, store, refused, UNREADABLE)
     return service, good, refused
 

@@ -172,3 +172,102 @@ def test_search_receipt_truncation_defaults_to_not_reported() -> None:
         {"status": "complete", "query": "q", "namespaces_authorized": (), "result_digest": "d"}
     )
     assert receipt.candidate_window_truncated is None
+
+
+# --- MEM-WINDOW-LEXICAL (ADR-039 amendment 2026-12-11) -----------------------
+#
+# The store cut its recency window over the newest ``limit * 20`` candidates
+# and only then ranked them lexically, so a lexically exact older record was
+# lost behind newer records sharing no query term (seen on hosted 3.4.7, where
+# it came back only through projection id hydration). The store now applies a
+# lexical pre-filter -- a superset of "lexical relevance above zero" -- before
+# the cut.
+
+_MARKER = "Quantum Cobalt Ledger acceptance marker"
+
+
+@pytest.mark.parametrize("backend", STORE_BACKENDS)
+def test_lexically_exact_old_record_survives_newer_unrelated_noise(
+    backend: str, tmp_path: Path, principal: MemoryPrincipal
+) -> None:
+    service = _service(backend, tmp_path)
+    try:
+        limit = 2
+        _write(service, principal, _MARKER)
+        # Newer records sharing no token with the query, more than the window.
+        for index in range(limit * 20 + 5):
+            _write(service, principal, f"routine hook heartbeat {index}")
+        receipt = service.search(
+            principal,
+            MemorySearchRequest(query=_MARKER, namespaces=("repo-a",), limit=limit),
+        )
+        assert [hit.record.content for hit in receipt.hits] == [_MARKER]
+        hit = receipt.hits[0]
+        assert hit.factors.lexical == 1.0
+        assert "lexical" in hit.matched_by
+        assert "projection" not in hit.matched_by
+        assert receipt.candidate_window_truncated is False
+    finally:
+        service.store.close()
+
+
+@pytest.mark.parametrize("backend", STORE_BACKENDS)
+def test_noise_sharing_a_token_still_reports_truncation(
+    backend: str, tmp_path: Path, principal: MemoryPrincipal
+) -> None:
+    from l9_graphite_memory.ports.record_store import search_candidate_window
+
+    service = _service(backend, tmp_path)
+    store = service.store
+    try:
+        limit = 2
+        window = search_candidate_window(limit)
+        _write(service, principal, _MARKER)
+        for index in range(window):
+            _write(service, principal, f"heartbeat marker {index}")
+        found = store.search_record_window(
+            "tenant-a", MemorySearchRequest(query=_MARKER, limit=limit), ("repo-a",)
+        )
+        assert len(found.records) == window
+        assert found.truncated is True
+        assert _MARKER not in {record.content for record in found.records}
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("backend", STORE_BACKENDS)
+def test_identity_selector_skips_the_lexical_prefilter(
+    backend: str, tmp_path: Path, principal: MemoryPrincipal
+) -> None:
+    service = _service(backend, tmp_path)
+    store = service.store
+    try:
+        _write(service, principal, "tagged record without the query words", ("capsule",))
+        found = store.search_record_window(
+            "tenant-a",
+            MemorySearchRequest(query="zebra crossing", tags=("capsule",)),
+            ("repo-a",),
+        )
+        assert [record.content for record in found.records] == [
+            "tagged record without the query words"
+        ]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("backend", STORE_BACKENDS)
+def test_lexical_prefilter_matches_mixed_case_content(
+    backend: str, tmp_path: Path, principal: MemoryPrincipal
+) -> None:
+    service = _service(backend, tmp_path)
+    store = service.store
+    try:
+        _write(service, principal, "QUANTUM Cobalt reading")
+        _write(service, principal, "unrelated heartbeat")
+        found = store.search_record_window(
+            "tenant-a", MemorySearchRequest(query="quantum cobalt"), ("repo-a",)
+        )
+        assert [record.content for record in found.records] == ["QUANTUM Cobalt reading"]
+        assert found.truncated is False
+    finally:
+        store.close()

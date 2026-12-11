@@ -161,3 +161,89 @@ The one test that pinned the old default
 
 **Validation.** `tests/unit/test_mem_i9_truncated_window.py`, on the in-memory,
 SQLite and PostgreSQL stores.
+
+## Amendment 2026-12-11 — Lexical pre-filter in the store window (MEM-WINDOW-LEXICAL)
+
+**Status: Proposed.**
+
+**Context.** On hosted 3.4.7 a search for
+`Quantum Cobalt Ledger acceptance marker` with `limit` 2 returned
+`candidate_window_truncated: true`, and the exact match came back only because
+the projection's by-id hydration rescued it. The store reads the newest
+`limit * 20` candidates that match its selectors and only then ranks them
+lexically. A namespace that receives hundreds of hook records a day fills that
+window with records that share no query term, so a lexically exact older
+record falls outside it.
+
+**Decision.** Each store's `search_record_window` applies a lexical
+**pre-filter** before it cuts the window. The pre-filter only narrows the
+candidate set. It never scores a record.
+
+- **Terms.** `search_lexical_terms` (`ports/record_store.py`) derives the
+  terms from the ranking policy's own tokenizer (`RankingPolicy.tokens`). The
+  terms are deduplicated and sorted, so every store composes the same
+  predicate. It returns `()`, meaning no pre-filter, in three cases: the query
+  yields no token, a token is not ASCII (a defensive check), or the request
+  carries an identity selector (tags, author or idempotency key). Records
+  matched by an identity selector are returned whatever their text.
+- **Predicate.** A row is kept when any needle is a substring of its
+  ASCII-lower-cased `content` or of its serialized `assertion_json`. The
+  needles are the terms plus U+0130 and U+212A. Those are the only non-ASCII
+  characters whose Python lower case contains an ASCII letter, so the phrase
+  bonus can match content that holds one of them. An ASCII-only `lower`
+  leaves both characters unchanged, and `assertion_json` escapes all
+  non-ASCII text, so a fold needle matches exactly the content that holds
+  one.
+- **Why it is a superset.** Lexical scoring reads `content` (token overlap
+  and the phrase bonus) and the assertion's subject, predicate and object.
+  Every scoring token is a maximal ASCII run in those fields. That run
+  survives JSON serialization and ASCII lower-casing unchanged, so every
+  record that scores lexical above zero passes the pre-filter.
+- **Stores.** PostgreSQL appends one literal fragment with one bound
+  `text[]`: `strpos(lower(content COLLATE "C"), needle) > 0` or the same test
+  on `COALESCE(assertion_json, '')`. Under the "C" collation `lower` folds
+  ASCII only, whatever the database collation. SQLite uses `instr(lower(...))`
+  over `json_each(?)`; its built-in `lower` is ASCII-only. The in-memory store
+  calls `lexical_prefilter_admits`. All three keep the literal-fragment,
+  bound-value composition.
+- Truncation is still proven by reading one row past the window. It now counts
+  only records that pass the pre-filter.
+
+This **narrows** the 2026-11-22 bullet "Lexical selection is **not** pushed
+into the stores". Its two objections still hold, and the design respects
+both:
+
+- **One owner of lexical semantics.** Token derivation stays in the ranking
+  tokenizer. The store does only ASCII substring containment.
+- **Case folding.** It is fixed to ASCII by `COLLATE "C"`, by SQLite's
+  built-in `lower`, and by an explicit ASCII map in Python.
+
+Ranking scores are unchanged, and so is projection by-id hydration. A record
+reached only by projection is still read back by id.
+
+**Residual.**
+
+- Noise that shares a term can still fill the window. Truncation is then still
+  reported, and MEM-I9's `PARTIAL` still applies.
+- No index serves the predicate, so the filtered read scans the namespace's
+  selector-matched rows. A `pg_trgm` GIN index is deferred to a separate
+  decision.
+- A refused row (MEM-I8b) is reported only when it passes the pre-filter,
+  because only then is it a candidate of the window.
+
+**Validation.** `tests/regression/test_l1_sto_f01_search_window.py`, on the
+in-memory, SQLite and PostgreSQL stores. The tests cover:
+
+- an exact older match behind `limit * 20 + 5` unrelated newer records;
+- truncation still reported when the noise shares a term;
+- an identity selector bypassing the pre-filter;
+- mixed-case content matched by a lower-case term.
+
+Three suites changed their fixtures, because noise that shares no text with
+the query is no longer a candidate:
+
+- `tests/unit/test_mem_i9_truncated_window.py` and
+  `tests/regression/test_l1_svc2_tenant_reads_truncation_deletion.py` now
+  bury the match behind noise that passes the pre-filter but scores zero.
+- `tests/unit/test_row_read_isolation.py` now gives its refused row the query
+  term.

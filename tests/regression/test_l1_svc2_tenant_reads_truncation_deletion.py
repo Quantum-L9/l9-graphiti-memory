@@ -41,6 +41,7 @@ from l9_graphite_memory.contracts import (
     DeletionStatus,
     EvidenceKind,
     EvidenceRef,
+    MemoryAssertion,
     MemoryClass,
     MemoryPrincipal,
     MemorySearchRequest,
@@ -350,11 +351,22 @@ def test_own_records_still_resolve_on_every_path(service, store, identity_reads)
 
 
 def test_search_reports_an_exhausted_candidate_window(service, store) -> None:
-    """401 newer records push the only match past a 400-record window."""
+    """401 newer records push the only match past a 400-record window.
+
+    The noise passes the store's lexical pre-filter ("zebra" inside the
+    assertion's "zebras", ADR-039 amendment 2026-12-11) and still scores no
+    relevance, so it fills the window; noise sharing no text with the query
+    would no longer be a candidate at all.
+    """
 
     _write(service, TENANT_A, "the zebra crossing is closed for repairs")
     for index in range(401):
-        _write(service, TENANT_A, f"unrelated routine status line {index}")
+        _write(
+            service,
+            TENANT_A,
+            f"unrelated routine status line {index}",
+            assertion=MemoryAssertion(subject="zebras", predicate="graze", object=f"field {index}"),
+        )
 
     receipt = service.search(
         TENANT_A, MemorySearchRequest(query="zebra", namespaces=(NAMESPACE,), limit=20)
