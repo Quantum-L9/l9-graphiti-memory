@@ -66,7 +66,7 @@ PROPOSED_HOOK_BINDING: dict[str, Any] = {
     "read_namespaces": [ORG_NAMESPACE],
     "write_namespaces": [ORG_NAMESPACE],
 }
-PROPOSED_OAUTH_GRANT: dict[str, Any] = {
+PROPOSED_SUBJECT_NAMESPACES: dict[str, Any] = {
     "read_namespaces": [ORG_NAMESPACE, "l9.constellation/*", "@l9-repositories"],
     "write_namespaces": [ORG_NAMESPACE],
     "promote_namespaces": [ORG_NAMESPACE],
@@ -403,10 +403,10 @@ def test_the_hook_principal_writes_and_closes_in_the_org_namespace() -> None:
     assert record.provenance.repository == REPOSITORY
 
 
-def test_the_proposed_oauth_grant_loads() -> None:
+def test_the_proposed_subject_namespaces_load() -> None:
     # Round-trip through JSON: the operator pastes exactly this text.
     grants = subject_grants_from_config(
-        json.loads(json.dumps({"google-oauth2|109720409360060239454": PROPOSED_OAUTH_GRANT}))
+        json.loads(json.dumps({"google-oauth2|109720409360060239454": PROPOSED_SUBJECT_NAMESPACES}))
     )
     grant = grants["google-oauth2|109720409360060239454"]
     assert ORG_NAMESPACE in grant.read_namespaces
