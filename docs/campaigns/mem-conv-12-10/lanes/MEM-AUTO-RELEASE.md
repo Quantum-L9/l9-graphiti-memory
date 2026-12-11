@@ -34,3 +34,13 @@ Campaign: mem-conv-12-10 (Memory CTO session_017xwbxyRm7uuFfw6QH4pHnW; master CT
 ## PUBLISH
 Fresh worktree off origin/main. Scoped commits, l4_local.py begin --contract-id MEM-AUTO-RELEASE, authorize-release, then separately PR_REMEDIATE=0 make pr. Drive green. Report `CTO-STATUS: ready-to-merge Quantum-L9/l9-graphiti-memory#<n> <head> lane-spec docs/campaigns/mem-conv-12-10/lanes/MEM-AUTO-RELEASE.md memory: hydrate <receipt>, reuse <n>, writes <n>`, then `CTO-STATUS: idle`. Never merge. Note: the CTO merges this only after the 3.4.8 C1 deploy completes.
 <!-- brief:end -->
+
+## Reinstatement (2026-12-11)
+
+The CTO withdrew this lane at 21:15Z (relayed operator ruling M-ANS-MEM-45:
+"Disable memories and use cores to release and deploy that's why it's there")
+and reinstated it at 21:17Z, unchanged (relayed M-ANS-MEM-48, verbatim:
+"You just said deploy can't deploye or release memory. Don't change it I'll
+change the settings instead"). Both messages reached the builder after this
+pull request was published, so the lane continued from its own commits. ADR-094
+is unchanged; the brief above still governs.
