@@ -7,8 +7,8 @@ path: docs/TOPOLOGY_PUBLICATION_ADMISSION.md
 layer: documentation
 owner: memory-control-plane
 status: active
-version: 2.2.0
-updated: 2026-08-23
+version: 2.3.0
+updated: 2026-12-11
 /L9_META -->
 
 Governed admission of `l9-constellation-topology` publication plans into
@@ -22,7 +22,7 @@ Topology may not decide that Memory *must admit* it.
 ## Flow
 
 ```
-Topology PublicationPlan (l9.topology-publication-plan 1.0.0)
+Topology PublicationPlan (l9.topology-publication-plan 1.0.0 | 1.1.0)
       |  eligible candidates only — held/rejected/skipped never proceed
       v
 TopologyPublicationAdapter        src/l9_graphite_memory/ingestion/topology_publication.py
@@ -59,6 +59,25 @@ that escape a bundle root fail closed; inputs are never modified.
    `source_topology_packet.packet_id` and `source_topology_semantic_hash`
    must match the bundle manifest, and every candidate's entity, evidence,
    and repository-model-packet citations must resolve inside it.
+
+## Plan versions
+
+| Plan version | Producer | Accepted when |
+|---|---|---|
+| `1.0.0` | Topology before v4.1.0 | always (subject to every check above); a 1.0.0 plan carrying `scope_observations` is refused, since 1.0.0 does not define it |
+| `1.1.0` | Topology v4.1.0 | `scope_observations` is empty or absent; the plan then ingests exactly as a 1.0.0 plan |
+
+Any other version is refused (`unsupported plan version`).
+
+Plan 1.1.0 adds `scope_observations` (Topology ADR-0041). Per ADR-0041 §1-§2,
+Topology emits them and Memory classifies and records each observed fact's
+currentness at admission. Memory has no consumer for them yet. A plan carrying
+a non-empty `scope_observations` is therefore refused whole, at parse and in
+both execution modes, with
+`scope_observations_unconsumed: Memory does not consume scope observations (plan carries N)`.
+It is never ingested with the observations dropped. The current Topology
+release path emits them empty. Qualification evidence:
+`docs/campaigns/mem-conv-12-10/evidence/MEM-TOPO-QUAL.md`.
 
 ## Execution modes
 

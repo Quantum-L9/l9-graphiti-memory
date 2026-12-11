@@ -74,7 +74,16 @@ from l9_graphite_memory.integrations import GateMemoryBridge, IngestMemoryIntent
 from l9_graphite_memory.services.memory_service import MemoryService
 
 SUPPORTED_PLAN_TYPE = "l9.topology-publication-plan"
-SUPPORTED_PLAN_VERSIONS = ("1.0.0",)
+#: 1.1.0 adds ``scope_observations`` (producer ADR-0041) and changes nothing a
+#: 1.0.0 candidate carries. This adapter admits a 1.1.0 plan only while that
+#: field is empty: scope observations state currentness and retirement, which
+#: Memory does not consume, so a plan carrying any is refused rather than
+#: ingested with them dropped (see ``_validate_scope_observations``).
+SUPPORTED_PLAN_VERSIONS = ("1.0.0", "1.1.0")
+#: Plan versions whose contract defines ``scope_observations``. A plan of any
+#: other supported version that carries the field is refused.
+SCOPE_OBSERVATION_PLAN_VERSIONS = frozenset({"1.1.0"})
+SCOPE_OBSERVATIONS_UNCONSUMED = "scope_observations_unconsumed"
 BATCH_RECEIPT_SCHEMA = "l9.topology-publication-batch-receipt/v1"
 PLAN_DOCUMENT_NAME = "publication-plan.json"
 BUNDLE_MANIFEST_NAME = "manifest.json"
@@ -173,6 +182,40 @@ class TopologySkippedCandidateModel(_FrozenModel):
     reason: str = Field(min_length=1)
 
 
+class TopologyScopeObservedFactModel(_FrozenModel):
+    """Mirror of the producer's ``ScopeObservedFact`` (plan contract 1.1.0)."""
+
+    candidate_id: str = Field(min_length=1)
+    idempotency_key: str = Field(min_length=1, max_length=300)
+    disposition: Literal[
+        "retained",
+        "revised",
+        "added",
+        "no-longer-supported",
+        "held",
+        "insufficient-evidence",
+    ]
+
+
+class TopologyScopeObservationModel(_FrozenModel):
+    """Mirror of the producer's ``ScopeObservation`` (plan contract 1.1.0).
+
+    Typed so a malformed observation fails parsing like any other plan field.
+    Parsing it is not consuming it: this adapter refuses any plan that carries
+    one (``_validate_scope_observations``).
+    """
+
+    operation: Literal["l9.scope-observation"] = "l9.scope-observation"
+    scope_id: str = Field(min_length=1)
+    coverage: Literal["complete", "partial"]
+    coverage_policy: str = Field(min_length=1)
+    tree_hash: str = Field(min_length=1)
+    exclusions: tuple[str, ...] = ()
+    truncations: tuple[str, ...] = ()
+    observed: tuple[TopologyScopeObservedFactModel, ...] = ()
+    operation_key: str = Field(min_length=1)
+
+
 class TopologyDiagnosticModel(_FrozenModel):
     code: str
     detail: str
@@ -190,6 +233,9 @@ class TopologyPublicationPlanModel(_FrozenModel):
     policy_hash: str = Field(min_length=1)
     candidates: tuple[TopologyCandidateModel, ...] = ()
     skipped_candidates: tuple[TopologySkippedCandidateModel, ...] = ()
+    #: ``None`` means the plan omits the field. That is how a 1.0.0 plan is
+    #: told apart from one carrying the field, which 1.0.0 does not define.
+    scope_observations: tuple[TopologyScopeObservationModel, ...] | None = None
     diagnostics: tuple[TopologyDiagnosticModel, ...] = ()
     semantic_hash: str = Field(min_length=1)
     published_at: datetime
@@ -356,7 +402,34 @@ def load_publication_plan(bundle: VerifiedBundle) -> TopologyPublicationPlanMode
     return plan
 
 
+def _validate_scope_observations(plan: TopologyPublicationPlanModel) -> None:
+    """Refuse scope observations a plan's version does not define or Memory cannot consume.
+
+    Runs inside the structure check, so it holds for every parse and for both
+    execution modes. An empty ``scope_observations`` carries nothing and the
+    plan ingests exactly as a 1.0.0 plan does. A non-empty one states scope
+    currentness and retirement (producer ADR-0041), which Memory has no consumer
+    for: ingesting the candidates and dropping those statements would lose them
+    without saying so, so the whole plan is refused.
+    """
+    observations = plan.scope_observations
+    if observations is None:
+        return
+    if plan.plan_version not in SCOPE_OBSERVATION_PLAN_VERSIONS:
+        raise TopologyPlanError(
+            f"plan version {plan.plan_version} does not define scope_observations; "
+            "a plan carrying the field under this version is not one this "
+            "contract describes"
+        )
+    if observations:
+        raise TopologyPlanError(
+            f"{SCOPE_OBSERVATIONS_UNCONSUMED}: Memory does not consume scope "
+            f"observations (plan carries {len(observations)})"
+        )
+
+
 def _validate_plan_structure(plan: TopologyPublicationPlanModel) -> None:
+    _validate_scope_observations(plan)
     seen: set[str] = set()
     for candidate in plan.candidates:
         if candidate.candidate_id in seen:
