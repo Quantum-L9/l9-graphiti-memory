@@ -1,0 +1,18 @@
+{
+  "schema": "l9.cto-grants/v1",
+  "campaign": "mem-conv-12-10",
+  "grants": [
+    {
+      "grantor": "session_01X2K62JGXC5EbPGMKJzDqH8",
+      "grantee": "session_01X2K62LAAWGNagEgEGwN9Ja",
+      "granted_at": "2026-12-11T03:40:00Z",
+      "paths": [
+        "src/l9_graphite_memory/ingestion/topology_publication.py",
+        "tests/fixtures/topology_publication_v41/**",
+        "tests/unit/topology_publication/test_scope_observations.py",
+        "tests/integration/test_topology_publication_e2e_v41.py",
+        "docs/TOPOLOGY_PUBLICATION_ADMISSION.md"
+      ]
+    }
+  ]
+}
