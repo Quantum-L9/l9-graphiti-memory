@@ -201,6 +201,55 @@ plans generated here carry an empty one. A non-empty observation carries scope
 currentness/retirement statements (ADR-0041). A consumer that merely tolerated the field would
 silently drop them, which L9-UNKNOWN-001 / L9-DEGRADE-001 forbid.
 
+## 6. MCV-D12 classification: (a), (b), (c)
+
+**(a) Plan-envelope rejection: confirmed, and it is the only blocker.** The exact message is in
+§3. The sanctioned gate refuses the plan on `scope_observations` (extra_forbidden,
+`topology_publication.py:115`, `:333-336`). Behind that, the version gate
+(`topology_publication.py:77`, `:339-343`) would refuse `"1.1.0"` with
+`unsupported plan version: 1.1.0; supported: 1.0.0`. That second message is read from the
+source; this run never reached it.
+
+**(b) Evidence-locator shape: changed by the producer; Memory does not read it, so it does not
+break the parser.**
+
+- Producer, `src/l9_constellation_topology/publication/lowering.py` at `v4.1.0`:
+  - `:352-385` (`_source_locators`) builds one bounded list of `{source_revision, source_path}` pairs in evidence-id order, plus a dropped count;
+  - `:419` and `:424` emit these into intent metadata as `source_locators` and `truncated_source_locator_count`.
+- The intent metadata keys differ between the two plans:
+
+  | Plan | Locator-related metadata keys |
+  |---|---|
+  | Memory v2 fixture (`2db4ce6b`), first candidate | `source_paths`, `source_revisions` |
+  | Bundle R (v4.1.0), first candidate | `source_locators`, `truncated_source_locator_count` |
+
+- Consumer: no `.py` under `src/` names `source_paths`, `source_revisions`, `source_locators` or `truncated_source_locator*`.
+  - The only intent-metadata key the ingestion path reads is `lowering_contract_version` (`publication_identity.py:302`).
+  - The candidate identity view (`publication_identity.py:393-405`) uses no metadata at all.
+  - The local-evidence identity reads the topology packet's evidence `source_ref.source_path` or `uri` (`publication_identity.py:385-388`). That is the same field the producer keys on (`lowering.py:308`, `stable_source_locator=record.source_ref.source_path or record.source_ref.uri`), and it is unchanged.
+  - The locator metadata reaches the stored record as opaque metadata.
+- Empirically, identity recompute passed for 1752/1752 (bundle R) and 61/61 (bundle F) candidates, in the §4 diagnostic.
+
+**(c) Unknown `scope_observations` and the new skip reasons.**
+
+- `scope_observations` is refused, not ignored: the plan model is `extra="forbid"` (§3). This is the observed blocker.
+- Skip reasons are free strings in Memory: `TopologySkippedCandidateModel.reason: str` (`topology_publication.py:170-173`).
+  - Skipped candidates never reach `MemoryService` (`topology_publication.py:18`); they are only counted (`:615`).
+  - Every skip in all three plans validated in the diagnostic model (§4, B1).
+- Skip reasons observed:
+
+  | Plan | `policy.entity_kind_not_selected` | `policy.edge_type_not_selected` | `policy.claim_predicate_not_selected` | `relation.work_target_not_exactly_resolved` |
+  |---|---|---|---|---|
+  | v2 fixture | 16 | 24 | – | – |
+  | Bundle F | 16 | 24 | 2 | – |
+  | Bundle R | 708 | 1416 | 2209 | 243 |
+
+- `policy.declaration_only_claim_not_opted_in` (`eligibility.py:60`, `SKIP_DECLARATION_ONLY_CLAIM`) did not occur in either generated plan, so it is not empirically exercised. The model accepts any non-empty string, so it would validate and be counted like the others.
+- Cross-repository edges arrive as ordinary relationship candidates: one was admitted and read back (§4, bundle F).
+
+**Classification: (a) only.** The single consumer seam is the plan-envelope gate (version list
+plus the forbid-extra `scope_observations`). Neither (b) nor (c) needs a consumer change.
+
 ## Limitations
 
 - Bundle R observes one repository. The release path was exercised end to end through Meta v4.6.0, but only for that repository.
