@@ -460,7 +460,11 @@ class PostgresRecordStore:
         # Checked before any statement: an expired deadline never opens a read.
         deadline_ms = store_timeout_ms()
         bounds = [value for value in (deadline_ms, read_timeout_ms) if value is not None]
-        timeout_ms = min(bounds) if bounds else None
+        # ``SET LOCAL statement_timeout`` replaces the session value for this
+        # transaction rather than adding a second bound, so the session's own
+        # ``statement_timeout_ms`` is included: a per-read bound may only
+        # tighten the configured limit, never relax it.
+        timeout_ms = min(*bounds, self.statement_timeout_ms) if bounds else None
         connection = self._connection()
         try:
             with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:

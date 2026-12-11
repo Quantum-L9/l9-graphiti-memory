@@ -143,6 +143,23 @@ def test_search_window_read_sets_its_own_statement_timeout() -> None:
         seed.close()
 
 
+def test_search_read_never_relaxes_a_tighter_session_timeout() -> None:
+    # SET LOCAL replaces the session value; a configured session bound below the
+    # search default must still hold for the search read (Codex review, #330).
+    seed = make_postgres_store()
+    store = _schema_store(
+        seed.test_schema, statement_timeout_ms=1_000, search_statement_timeout_ms=10_000
+    )
+    try:
+        store.initialize()
+        with store._cursor(read_timeout_ms=store.search_statement_timeout_ms) as cursor:
+            cursor.execute("SHOW statement_timeout")
+            assert cursor.fetchone()["statement_timeout"] == "1s"
+    finally:
+        store.close()
+        seed.close()
+
+
 def _blocked_search(principal: MemoryPrincipal, **bounds: int) -> tuple[object, float]:
     """Search a namespace whose records table another session holds locked."""
 
