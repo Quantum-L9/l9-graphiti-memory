@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -24,6 +25,42 @@ from .identity import NAMESPACE_MAX_LENGTH, require_namespace, require_namespace
 from .memory import MemoryAssertion
 from .privacy import ConsentGrant
 from .temporal import require_utc, utc_now
+
+#: ``owner/name`` of a GitHub repository (ADR-111). The owner is a GitHub
+#: login (letters, digits, hyphens); the name adds ``.`` and ``_``.
+_REPOSITORY = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+_REPOSITORY_URL_PREFIXES = (
+    "https://github.com/",
+    "http://github.com/",
+    "ssh://git@github.com/",
+    "git@github.com:",
+)
+
+
+def require_repository(value: str) -> str:
+    """Return *value* as ``owner/name``, else raise ``ValueError`` (ADR-111).
+
+    A GitHub URL or SSH remote is reduced to ``owner/name``; anything that is
+    still not ``owner/name`` is refused, with the expected form in the message.
+    """
+
+    candidate = value.strip()
+    for prefix in _REPOSITORY_URL_PREFIXES:
+        if candidate.startswith(prefix):
+            candidate = candidate.removeprefix(prefix)
+            break
+    candidate = candidate.removesuffix(".git").strip("/")
+    if not _REPOSITORY.fullmatch(candidate) or candidate.endswith("/.") or "/.." in candidate:
+        raise ValueError(
+            f"repository {value!r} is not owner/name (for example Quantum-L9/l9-graphiti-memory)"
+        )
+    return candidate
+
+
+def require_optional_repository(value: str | None) -> str | None:
+    """:func:`require_repository` for an optional field; ``None`` stays ``None``."""
+
+    return None if value is None else require_repository(value)
 
 
 class MemoryWriteRequest(BaseModel):
@@ -383,9 +420,18 @@ class CloseRequest(BaseModel):
     # same key collapses onto the first close record instead of minting a
     # second logical close (ADR-082). Absent, every call is a distinct close.
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
+    # ADR-111: the repository (``owner/name``) the closed session worked in,
+    # stamped as the close record's ``provenance.repository``. The MCP door
+    # requires it; the operator CLI may omit it.
+    repository: str | None = Field(default=None, max_length=300)
     dry_run: bool = False
 
     @field_validator("namespace")
     @classmethod
     def literal_namespace(cls, value: str) -> str:
         return require_namespace(value)
+
+    @field_validator("repository")
+    @classmethod
+    def owner_name_repository(cls, value: str | None) -> str | None:
+        return require_optional_repository(value)

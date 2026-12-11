@@ -22,6 +22,8 @@ from pydantic import ValidationError
 from l9_graphite_memory.admission.normalization import NUMERIC_DECLARATIONS_KEY
 from l9_graphite_memory.admission.policy import caller_asserted_explicit
 from l9_graphite_memory.authz.hook_principal import enforce_hook_envelope, hook_tool_names
+from l9_graphite_memory.authz.org_namespace import ORG_NAMESPACE
+from l9_graphite_memory.contracts.requests import require_repository
 from l9_graphite_memory.contracts import (
     AuthorizationAction,
     CloseRequest,
@@ -142,6 +144,38 @@ def _numeric_declarations_schema() -> dict[str, Any]:
     }
 
 
+def _repository_schema() -> dict[str, Any]:
+    return {
+        "type": "string",
+        "maxLength": 300,
+        "description": (
+            "The repository this record is about, as owner/name (ADR-111). Required: "
+            f"memory is one organization namespace ({ORG_NAMESPACE}) and repository "
+            "identity is the record's provenance.repository."
+        ),
+    }
+
+
+#: Write tools whose records must carry ``provenance.repository`` (ADR-111):
+#: the agent lane and the hook ``write``. The operator CLI is not an MCP tool.
+REPOSITORY_REQUIRED_WRITE_TOOLS: frozenset[str] = frozenset(
+    {"memory.write_agent", "memory.write_governed", "memory.ingest"}
+)
+
+
+def _required_repository(args: dict[str, Any], *, tool: str) -> str:
+    """The caller's ``repository`` as owner/name, or a clear refusal (ADR-111)."""
+
+    raw = args.get("repository")
+    if raw is None or not str(raw).strip():
+        raise ValueError(
+            f"{tool} requires repository (owner/name, for example "
+            f"Quantum-L9/l9-graphiti-memory): records in the {ORG_NAMESPACE} "
+            "organization namespace are told apart by provenance.repository (ADR-111)"
+        )
+    return require_repository(str(raw))
+
+
 def _write_properties(**extra: dict[str, Any]) -> dict[str, Any]:
     """Return the shared MemoryWriteRequest input properties.
 
@@ -152,6 +186,7 @@ def _write_properties(**extra: dict[str, Any]) -> dict[str, Any]:
     return {
         "namespace": {"type": "string"},
         "content": {"type": "string"},
+        "repository": _repository_schema(),
         **extra,
         "memory_class": {"type": "string", "default": "observation"},
         "subject": {"type": "string"},
@@ -304,7 +339,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
         ),
         "inputSchema": _object_schema(
             _write_properties(),
-            ["namespace", "content"],
+            ["namespace", "content", "repository"],
         ),
     },
     {
@@ -312,7 +347,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
         "description": "Admit one governed, evidence-bearing memory record.",
         "inputSchema": _object_schema(
             _write_properties(),
-            ["namespace", "content"],
+            ["namespace", "content", "repository"],
         ),
     },
     {
@@ -320,7 +355,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
         "description": "Admit one governed memory record only while a phase-lock is held.",
         "inputSchema": _object_schema(
             _write_properties(task_signature={"type": "string"}),
-            ["namespace", "content", "task_signature"],
+            ["namespace", "content", "task_signature", "repository"],
         ),
     },
     {
@@ -355,7 +390,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                 # M-E as-of read (canonicalization v3 when given).
                 "as_of": {"type": "string", "format": "date-time"},
             },
-            ["query", "namespaces"],
+            ["query"],
         ),
     },
     {
@@ -444,7 +479,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                 "sections": {"type": "array", "items": {"type": "string"}},
                 "deadline_ms": {"type": "integer", "minimum": 1, "maximum": 120000},
             },
-            ["task", "namespaces"],
+            ["task"],
         ),
     },
     {
@@ -599,9 +634,10 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                 "session_id": {"type": "string"},
                 "capsule_digest": {"type": "string"},
                 "idempotency_key": {"type": "string"},
+                "repository": _repository_schema(),
                 "dry_run": {"type": "boolean", "default": False},
             },
-            ["namespace", "summary"],
+            ["namespace", "summary", "repository"],
         ),
     },
     {
@@ -1164,6 +1200,12 @@ class MCPToolApplication:
     ) -> tuple[MemoryWriteRequest, tuple[str, ...]]:
         """The typed write request and the tag warnings for its receipt."""
 
+        # ADR-111: refused before anything else is read, with the form asked for.
+        repository = (
+            _required_repository(args, tool=tool)
+            if tool in REPOSITORY_REQUIRED_WRITE_TOOLS
+            else (require_repository(str(args["repository"])) if args.get("repository") else None)
+        )
         tags, tag_warnings = _write_tags(principal, args)
         subject = args.get("subject")
         predicate = args.get("predicate")
@@ -1194,6 +1236,7 @@ class MCPToolApplication:
                 source="mcp",
                 source_id=str(args.get("source_id")) if args.get("source_id") else None,
                 source_agent_id=principal.agent_id,
+                repository=repository,
                 tool=tool,
                 extraction_method="direct-mcp/v1",
                 # Omitted means the door's cap; a caller may only lower it, and
@@ -1465,6 +1508,7 @@ class MCPToolApplication:
                 idempotency_key=(
                     str(args["idempotency_key"]) if args.get("idempotency_key") else None
                 ),
+                repository=_required_repository(args, tool="memory.close"),
                 dry_run=bool(args.get("dry_run", False)),
             ),
         )

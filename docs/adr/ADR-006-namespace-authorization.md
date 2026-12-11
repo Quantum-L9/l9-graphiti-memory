@@ -249,3 +249,12 @@ then need to be checked before the revert.
 Amends this ADR's namespace grant model by documenting the glob matching and
 making request namespaces literal; amends the original request, record,
 identity and projection contract bounds. Supersedes no other ADR.
+
+## Amendment 2026-12-11 — Organization namespace (ADR-111)
+
+ADR-111 makes one organization namespace, `quantum-l9`, the write unit of agent
+and hook memory. Repository identity becomes `provenance.repository`. A
+multi-namespace read searches the authorized subset and reports the refused
+namespaces instead of failing whole. Authorization is unchanged: every
+namespace a read or write touches still passes `NamespacePolicy` for the
+principal. See [ADR-111](ADR-111-organization-namespace.md).
