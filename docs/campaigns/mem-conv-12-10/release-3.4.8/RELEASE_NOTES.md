@@ -48,9 +48,10 @@ listed below. Anything merged after `9a9727b0` must be added here before the rec
 `tests/deployment/carrier/test_deployment_profile.py::test_the_committed_profile_targets_only_the_c1_memory_endpoint`,
 which fails on this cut until P4 lands, exactly as on #306.
 
-`CHANGELOG.md` gets no `## 3.4.8 - <date>` section in this cut (`CARRIER_EDITS.md`, R1). Core's release engine
-refuses a release without that dated section, and the date is the annotated tag's date. Writing it now would assert a
-release date that no one has decided, and would leave the repository in a state the runner could release from.
+`CHANGELOG.md` gains `## 3.4.8 - 2026-12-11` (R1). Core's release engine refuses a release without a dated section for
+the version. The campaign CTO decided to put R1 in the cut and to date it the day of the cut (CTO ANSWER, 2026-12-11).
+If the tag lands on a later day, the date is amended in the receipt PR. The engine still releases nothing until the
+receipt is merged and the founder or operator dispatches it.
 
 ## Not in this release
 

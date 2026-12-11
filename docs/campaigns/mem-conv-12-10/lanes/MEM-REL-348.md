@@ -110,6 +110,12 @@ not reported ready-to-merge over that red.
 
 ### Release-time edit (not applied)
 
+**Superseded on 2026-12-11.** The CTO answered my CTO-QUESTION on R1: put it in the cut, dated 2026-12-11 (the day of
+the cut), and amend the date in the receipt PR if the tag lands later. R1 is applied on #322 as `## 3.4.8 - 2026-12-11`.
+Its bullets cover #319, #317 with #321, and #320. The cut-time reasoning below is kept as the record. The R1 row in
+`CARRIER_EDITS.md` still reads "not applied", because that file carries an uncommitted P1–P4 note; it is corrected when
+the carrier commit lands.
+
 **R1.** `CHANGELOG.md` gets `## 3.4.8 - YYYY-MM-DD` above `## 3.4.7 - 2026-12-10`.
 - Core's release engine refuses a version with no dated section (`tools/l9_release/identity.py:25-30,114-141` at the
   pinned Core `e878e94b`).

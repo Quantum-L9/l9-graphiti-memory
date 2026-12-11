@@ -3,6 +3,17 @@
 Releases of the `l9-graphite-memory` package. One dated section per tagged release, newest first.
 Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the long-form entries.
 
+## 3.4.8 - 2026-12-11
+
+One correction and one data refresh on top of 3.4.7.
+
+- #319: topology publication-plan ingestion accepts plan contract `1.1.0` (Topology v4.1.0). A plan carrying a
+  non-empty `scope_observations` is refused fail-closed at parse, preflight and apply
+  (`scope_observations_unconsumed`); a `1.0.0` plan carrying the field and unknown versions are refused.
+- #317, #321: the packaged repository-corpus projection and group registry are regenerated; 3.4.8 ships the
+  projection from `Quantum-L9/.github` @ `8dfbd788`.
+- #320: campaign grant record (documentation only).
+
 ## 3.4.7 - 2026-12-10
 
 Six corrections on top of 3.4.6, all on the read path; nothing changes how a record is written.
