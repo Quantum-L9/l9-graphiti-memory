@@ -73,10 +73,12 @@ def _uses(document: Any) -> list[str]:
     return []
 
 
-def test_manual_dispatch_is_the_only_trigger_with_the_release_inputs() -> None:
+def test_manual_dispatch_and_the_release_call_are_the_only_triggers() -> None:
     # PyYAML reads the bare `on:` key as boolean True.
     triggers = _workflow()[True]
-    assert set(triggers) == {"workflow_dispatch"}
+    # workflow_call: release.yml's `container` job, after its verify job
+    # (MEM-AUTO-RELEASE); workflow_dispatch stays for manual recovery.
+    assert set(triggers) == {"workflow_dispatch", "workflow_call"}
     inputs = triggers["workflow_dispatch"]["inputs"]
     assert set(inputs) == {"tag", "environment"}
     assert inputs["tag"]["required"] is True
@@ -85,6 +87,33 @@ def test_manual_dispatch_is_the_only_trigger_with_the_release_inputs() -> None:
     assert inputs["environment"]["type"] == "choice"
     release_options = _workflow(RELEASE)[True]["workflow_dispatch"]["inputs"]["environment"]
     assert inputs["environment"]["options"] == release_options["options"]
+    # A called workflow has no `choice` type; the same two required inputs, and
+    # release-container.yml's own choice input refuses any other environment.
+    called = triggers["workflow_call"]["inputs"]
+    assert set(called) == {"tag", "environment"}
+    assert all(called[name]["required"] is True for name in called)
+    assert all(called[name]["type"] == "string" for name in called)
+
+
+def test_release_yml_calls_the_dispatcher_only_after_verify_with_production() -> None:
+    jobs = _workflow(RELEASE_AUTOMATION)["jobs"]
+    container = jobs["container"]
+    assert container["uses"] == f"./.github/workflows/{DISPATCHER.name}"
+    assert set(container["needs"]) == {"resolve", "verify"}
+    assert container["with"] == {
+        "tag": "v${{ needs.resolve.outputs.version }}",
+        "environment": "production",
+    }
+    # A caller grants exactly what the dispatch job declares, nothing more.
+    assert container["permissions"] == _job()["permissions"]
+    assert "secrets" not in container
+    callers = [
+        (path.name, name)
+        for path in sorted(WORKFLOWS.glob("*.y*ml"))
+        for name, job in (_workflow(path).get("jobs") or {}).items()
+        if DISPATCHER.name in str(job.get("uses", ""))
+    ]
+    assert callers == [(RELEASE_AUTOMATION.name, "container")]
 
 
 def test_the_token_is_scoped_to_the_dispatch_job_only() -> None:

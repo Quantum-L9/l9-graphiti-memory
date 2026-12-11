@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.1
-#   updated: 2026-11-13
+#   version: 3.1.0
+#   updated: 2026-12-11
 
 # Thin caller: the hosted Memory service's one OCI image and one deployment
 # request come from Quantum-L9/l9-ci-core's container-release action. This file
@@ -197,3 +197,50 @@ jobs:
           # Organization secret; it must be able to POST repository_dispatch to
           # Quantum-L9/l9-deploy.
           deployment-broker-token: ${{ secrets.GH_TOKEN }}
+      # The action writes the l9.deployment-request/v2 document it dispatched to
+      # .l9/release/deployment-request.json and exposes no output for it. Carry
+      # that exact file to the release-asset job, which alone may write the
+      # Release, so this job (packages, id-token) never holds contents: write.
+      - name: Keep the emitted deployment request
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deployment-request
+          path: .l9/release/deployment-request.json
+          if-no-files-found: error
+          retention-days: 90
+
+  release-asset:
+    name: Attach the deployment request to the GitHub Release
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: deployment-request
+          path: request
+      # Core's binding dispatcher (l9-ci-core tools/l9_bindings/dispatch.py)
+      # re-emits the published deployment-request.json only when it names this
+      # repository and the release's commit; refuse here to publish anything else.
+      - name: Require the request to describe this release
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
+            .schema == "l9.deployment-request/v2"
+            and (.source.repository | ascii_downcase) == ($repo | ascii_downcase)
+            and .source.commit_sha == $sha
+          ' request/deployment-request.json >/dev/null
+      # A re-run of this workflow emits a new request; the asset is the latest
+      # one dispatched, so it replaces any earlier copy.
+      - name: Attach deployment-request.json to the Release for the tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" --json tagName --jq '.tagName' >/dev/null
+          gh release upload "$GITHUB_REF_NAME" request/deployment-request.json --clobber
