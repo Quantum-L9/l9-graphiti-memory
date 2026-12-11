@@ -63,3 +63,35 @@ drive green, report `CTO-STATUS: ready-to-merge Quantum-L9/l9-graphiti-memory#<n
 Never merge.
 
 Brief-SHA256: cb5c93bba12c65ffb5713f58fb7e4149e54e96a4d80cb8b2e14140ac8d225dae
+
+---
+
+## Widening: CTO ASSIGN MEM-TOPO-QUAL-FIX [MCV-A5] (2026-12-11, same PR)
+
+Received from the CTO session session_01X2K62JGXC5EbPGMKJzDqH8. Its operative terms, as received:
+
+- Founder constraints: the smallest contract-compatible correction; backward compatibility,
+  integrity verification, idempotency and fail-closed behaviour preserved; do NOT silently
+  discard `scope_observations`; no new retirement semantics; independent regression witnesses.
+- Change, in `src/l9_graphite_memory/ingestion/topology_publication.py` plus tests only:
+  1. `SUPPORTED_PLAN_VERSIONS = ("1.0.0", "1.1.0")`; any other version still fails closed exactly as today.
+  2. Model `scope_observations` on `TopologyPublicationPlanModel` with a typed field whose element
+     models mirror the producer's `ScopeObservation` / `ScopeObservedFact` at v4.1.0, `extra="forbid"`
+     kept everywhere, allowed ONLY when plan_version is 1.1.0 (a 1.0.0 plan carrying it is refused).
+  3. Empty `scope_observations` ingests exactly as today. NON-empty is refused fail-closed in
+     preflight AND apply with an explicit typed reason (`scope_observations_unconsumed: Memory does
+     not consume scope observations (plan carries N)`), through the module's existing error
+     mechanism, with no new receipt schema field. Not consumed in any other way.
+  4. Integrity (sha256) and idempotency (identity v3) code paths unchanged; re-ingest stays idempotent.
+- Regression witnesses: (a) existing 1.0.0 fixtures pass unchanged; (b) a new fixture set
+  `tests/fixtures/topology_publication_v41/` from the real plan and bundle generated from the
+  v4.1.0 wheel, with PROVENANCE.md (ec92dc8 / Meta d2aa9e6, exact command), including the paired
+  `source_locators` / `truncated_source_locator_count` metadata, passing preflight, SQLite apply,
+  readback and an idempotent second apply; (c) a 1.1.0 plan with one synthetic non-empty scope
+  observation refused with the typed reason; (d) a 1.0.0 plan carrying `scope_observations`
+  refused; (e) an unknown version, e.g. 1.2.0, refused.
+- Write paths added: `src/l9_graphite_memory/ingestion/topology_publication.py`,
+  `tests/fixtures/topology_publication_v41/**`, `tests/unit/topology_publication/**` (new tests
+  only), `tests/integration/test_topology_publication_e2e_v41.py`, and this lane spec and the
+  evidence (fix section appended).
+- A CHANGELOG or doc touch required by an existing validator goes to the CTO as a CTO-QUESTION first.

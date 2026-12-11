@@ -12,9 +12,14 @@ consumer defect. Memory fails closed, and the producer documents that this is wh
 The one missing seam is declared consumer support for plan 1.1.0. Changing ingestion code is
 outside this lane, so it goes to the CTO as a CTO-QUESTION.
 
-No ingestion code was changed. Nothing was written to the hosted store: every apply went to a
-temporary local SQLite store behind `NullProjection`. Step 5 (new fixture set and test) was
-**not done**, because its precondition "all checks pass" does not hold.
+During qualification no ingestion code was changed, and nothing was written to the hosted
+store: every apply went to a temporary local SQLite store behind `NullProjection`. Step 5 (new
+fixture set and test) was not done at that stage, because its precondition "all checks pass" did
+not hold.
+
+**Superseded by §7 (CTO ASSIGN MEM-TOPO-QUAL-FIX, MCV-A5).** The fix is in this same PR. With it,
+the sanctioned CLI admits the real v4.1.0 plan: preflight, apply, replay and readback all pass.
+§1-§6 record the pre-fix qualification as it stood.
 
 ## Row 0: fresh-session CNV-6 probe
 
@@ -250,8 +255,79 @@ break the parser.**
 **Classification: (a) only.** The single consumer seam is the plan-envelope gate (version list
 plus the forbid-extra `scope_observations`). Neither (b) nor (c) needs a consumer change.
 
+## 7. Fix (CTO ASSIGN MEM-TOPO-QUAL-FIX, MCV-A5)
+
+The change touches only `src/l9_graphite_memory/ingestion/topology_publication.py` and adds
+tests. Integrity (`load_verified_bundle`), identity v3 (`publication_identity.py`) and the
+execution path are byte-unchanged.
+
+1. `SUPPORTED_PLAN_VERSIONS = ("1.0.0", "1.1.0")`. Any other version is refused, as before, with `unsupported plan version: <v>; supported: 1.0.0, 1.1.0`.
+2. `scope_observations: tuple[TopologyScopeObservationModel, ...] | None = None` on `TopologyPublicationPlanModel`.
+   - `TopologyScopeObservationModel` and `TopologyScopeObservedFactModel` mirror the producer's `ScopeObservation` / `ScopeObservedFact` at `v4.1.0` (`contracts.py:288-306`). They type the `coverage` (`reconciliation/scope.py:45`) and `disposition` (`scope.py:48`) literals and keep `extra="forbid"`.
+   - `None` means the plan omits the field. That is how a 1.0.0 plan stays distinguishable from one carrying a field 1.0.0 does not define.
+3. `_validate_scope_observations`, called first in `_validate_plan_structure`. It therefore runs in `load_publication_plan` and again in `validate_publication_inputs`, the first step of both execution modes.
+   - Field present under a version that does not define it: refused with `plan version 1.0.0 does not define scope_observations; …`.
+   - Non-empty: refused with `scope_observations_unconsumed: Memory does not consume scope observations (plan carries N)`, raised through the module's existing `TopologyPlanError`. No receipt field was added.
+   - Empty or absent under 1.1.0: the plan ingests exactly as a 1.0.0 plan does.
+
+Nothing consumes scope observations; nothing silently discards them.
+
+### Regression witnesses
+
+| Witness | Test | Result |
+|---|---|---|
+| (a) existing 1.0.0 fixtures unchanged | `tests/integration/test_topology_publication_e2e.py`, `…_e2e_v2.py`, `tests/unit/topology_publication/*` (pre-existing) | pass |
+| (b) real v4.1.0 plans: preflight, SQLite apply, readback, idempotent second apply, paired locators stored | `tests/integration/test_topology_publication_e2e_v41.py` on `tests/fixtures/topology_publication_v41/{release-path,producer-fixtures}` | 7 pass |
+| (c) 1.1.0 plan with one synthetic non-empty observation refused with the typed reason, at parse and in both execution modes, zero records written | `tests/unit/topology_publication/test_scope_observations.py` | pass |
+| (d) 1.0.0 plan carrying `scope_observations` (empty and non-empty) refused | same | pass |
+| (e) unknown versions `1.2.0`, `2.0.0`, `0.9.0` refused | same | pass |
+| malformed observation (extra field, unknown coverage, unknown disposition, wrong operation) fails parsing | same | pass |
+
+Fixture provenance: `tests/fixtures/topology_publication_v41/PROVENANCE.md`.
+- `release-path/` is Meta v4.6.0 (`d2aa9e6`) observing its own sample repository, then the Topology v4.1.0 (`ec92dc81`) release wheel. It is the small counterpart of bundle R, which at 27 MB is too large to commit.
+- `producer-fixtures/` is bundle F, which carries relationships and the cross-repository edge.
+
+**Local runs.**
+
+- `.venv/bin/pytest -q tests/unit/topology_publication tests/integration/test_topology_publication_e2e.py tests/integration/test_topology_publication_e2e_v2.py tests/integration/test_topology_publication_e2e_v41.py tests/unit/test_cli_parser.py`: `124 passed`.
+- `ruff format --check`, `ruff check` and `mypy` on the changed module: clean.
+- Full suite: NOT RUN locally (gate); CI covers it.
+
+**Independent witness.** The base commit `383efa4b` was checked out in a separate clone with its
+own venv, and the new tests were copied in unchanged. `test_topology_publication_e2e_v41.py`
+gives `7 failed`, every one with
+`scope_observations Extra inputs are not permitted [type=extra_forbidden, input_value=[], input_type=list]`.
+`test_scope_observations.py` fails to collect (`ImportError: cannot import name
+'SCOPE_OBSERVATIONS_UNCONSUMED'`). The witnesses therefore fail without the fix and pass with it.
+
+**Sanctioned CLI on the real 1752-candidate plan (bundle R), after the fix.** The config binds a
+scratch-only local SQLite store (`data_dir` in scratch, `projection_backend: none`), and
+`l9-memory stats` shows the store empty beforehand.
+
+```bash
+l9-memory --config memory.yaml ingest-topology-plan --plan rel/plan-bundle --topology-bundle rel/topology-bundle --group-id l9.constellation/unscoped            # exit 0
+l9-memory --config memory.yaml ingest-topology-plan --plan rel/plan-bundle --topology-bundle rel/topology-bundle --group-id l9.constellation/unscoped --apply    # exit 0
+l9-memory --config memory.yaml ingest-topology-plan … --apply   # replay, exit 0
+```
+
+| Run | Exit | eligible | attempted | admitted | duplicate | failed | held | skipped |
+|---|---|---|---|---|---|---|---|---|
+| preflight | 0 | 1524 | 1524 | 1524 | 0 | 0 | 228 | 4576 |
+| apply | 0 | 1524 | 1524 | 1524 | 0 | 0 | 228 | 4576 |
+| replay | 0 | 1524 | 1524 | 0 | 1524 | 0 | 228 | 4576 |
+
+- `l9-memory stats` after the runs: `records 1524`, `receipts 3048`, `by_state {active: 1524}`.
+- `l9-memory get 487df43c-c915-4778-94a6-a70b24c4946a` read back:
+  - idempotency key `l9-topology-publication/v3:e77eba970fd71d2885ff4fb697ecd19673205d504170244c7c28f7d1ec17d56a`;
+  - `topology_packet_id packet:8ea50790…23d4`;
+  - `source_locators [{"source_path":"DEVELOPMENT.md","source_revision":"git:ec92dc81…"}]`;
+  - `truncated_source_locator_count 0`.
+
+**Not changed, flagged:** `docs/TOPOLOGY_PUBLICATION_ADMISSION.md:25` still names the flow's
+input as plan `1.0.0`. That file is outside this lane's write paths and is raised to the CTO.
+
 ## Limitations
 
 - Bundle R observes one repository. The release path was exercised end to end through Meta v4.6.0, but only for that repository.
 - The Topology steps ran the release wheel, not `uv run --frozen` on a source checkout as `compile.yml` does. The wheel is the released artifact of the same tag.
-- Full test suite: NOT RUN (lane adds documentation only).
+- Full test suite: NOT RUN locally. The targeted topology suites above ran; CI runs the full catalog.
