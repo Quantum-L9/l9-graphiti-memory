@@ -6,9 +6,9 @@ repo: Quantum-L9/l9-graphiti-memory
 path: docs/adr/ADR-109-hook-continuation-supersession.md
 layer: adr
 owner: memory-control-plane
-status: proposed
-version: 0.1.0
-updated: 2026-12-08
+status: accepted
+version: 1.0.0
+updated: 2026-12-11
 /L9_META -->
 
 **Date:** 2026-12-08
@@ -19,8 +19,10 @@ on the hosted `l9-memory-server` in `Quantum-L9/l9-graphiti-memory`
 
 ## Status
 
-Proposed. The Memory owner accepts or rejects it by merge decision. Nothing in
-this record changes code, a grant, an envelope or a deployment profile.
+Accepted (2026-12-11) by the Memory owner: Option A — hook- and relay-written
+continuations append without `supersedes`; supersession stays with MAINTAIN;
+consumers select the newest continuation per repository and task signature.
+Nothing in this record changes code, a grant, an envelope or a deployment profile.
 
 Evidence is cited at `Quantum-L9/l9-graphiti-memory` `main` `655e54c` and at
 `Quantum-L9/Cursor-Governance` `main` `4f4b22fddba800532302ef53e4091ae09de3a171`
