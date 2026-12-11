@@ -1225,12 +1225,15 @@ from that commit, the digests are not admissible.
 
 ## Package release (automated, `release.yml`)
 
-The receipt decides the release. The only human action is the existing `release` environment approval on **Publish** (`publish.yml`), which stays the only PyPI publisher. Nobody runs git, `gh release` or a PyPI upload by hand. There is no deploy step: the C1 deploy is separate (`release-dispatch.yml`).
+Merge receipt → automatic release (ADR-022 amendment 2026-12-11). The merged receipt decides the release, and merging it is the only human action. Nobody dispatches a workflow, runs git, `gh release` or a PyPI upload by hand. **Publish** (`publish.yml`) stays the only PyPI publisher, bound to its trusted publisher and the `release` environment by name; with no required reviewers on that environment, no approval is waited for.
 
 1. **Admit.** The operator merges `docs/receipts/l9-memory-release-<version>.md` to `main` (ADR-094).
-2. **Dispatch.** Run **Release** on `main` with `version` = `<version>` and `admitted_commit` = the receipt's `Admitted source`.
-   - **3.2.0 and later:** the run creates the tag and dispatches Publish on it. Approve `release` on that Publish run, once. The Release follows when Publish succeeds.
-   - **3.1.0 backfill:** the tag exists and PyPI already holds the receipt's digests. The run creates only the Release, with no approval.
+2. **Release (automatic).** The push that adds the receipt starts **Release**. Its `resolve` job takes `<version>` from the receipt's file name and `admitted_commit` from its `Admitted source` row, and `scripts/release_receipt_check.py receipt` must accept both. A push that adds no receipt releases nothing. One that adds more than one, or a receipt that does not parse, refuses: admit one release per merge.
+   - **3.2.0 and later:** the run creates the tag and dispatches Publish on it. The Release follows when Publish succeeds.
+   - **3.1.0 backfill:** the tag exists and PyPI already holds the receipt's digests. The run creates only the Release.
+3. **Container release (automatic).** After `verify`, the `container` job calls `release-dispatch.yml`, which dispatches `release-container.yml` on the tag with `environment=production` as the repository bot (so the deployment's requester is never its approver). `release-container.yml` publishes the image, sends `l9.release.requested.v2` to l9-deploy, and attaches the `l9.deployment-request/v2` it sent to the Release as `deployment-request.json`, which Core's binding dispatcher (`l9-ci-core` `tools/l9_bindings/dispatch.py`) can re-emit.
+
+**Manual recovery.** Run **Release** on `main` with `version` and `admitted_commit`; every step is idempotent. Run **Release dispatch** (`release-dispatch.yml`) on `main` with the tag to start only the container release. A Release that already carries `deployment-request.json` still verifies: the tag and verify jobs set that one file aside before the exact-asset check, and every other asset must still be exactly the admitted wheel, sdist and `SHA256SUMS`.
 
 `scripts/release_receipt_check.py plan` decides each step from the observed state, or refuses the whole run before anything is written:
 
@@ -1239,7 +1242,7 @@ The receipt decides the release. The only human action is the existing `release`
 | tag `v<version>` | absent | `create`: annotated, at `admitted_commit`, through REST |
 | | annotated, peels to `admitted_commit` | `reuse`: never moved or re-created |
 | | lightweight, or peels elsewhere | refuse |
-| PyPI `<version>` | absent | `publish`: dispatch `publish.yml` on the tag (one `release` approval) |
+| PyPI `<version>` | absent | `publish`: dispatch `publish.yml` on the tag (environment `release`) |
 | | wheel and sdist digests equal to the receipt | `skip` |
 | | anything else | refuse |
 | GitHub Release | absent | `create`: rebuild at `admitted_commit` with the receipt's `SOURCE_DATE_EPOCH`; require bytes equal to the receipt and to PyPI; attach wheel, sdist and `SHA256SUMS` |
@@ -1250,6 +1253,8 @@ The plan also refuses when PyPI or a Release holds the version but the tag is ab
 
 | Job | Permissions |
 |---|---|
+| `resolve` | `contents: read` (receipt, compare API) |
 | `tag` | `contents: write` (tag), `actions: write` (dispatch Publish) |
 | `github-release` | `contents: write`, `actions: read` (wait for Publish) |
 | `verify` | `contents: read` |
+| `container` (calls `release-dispatch.yml`) | `actions: write` (dispatch Release container), `contents: read` |

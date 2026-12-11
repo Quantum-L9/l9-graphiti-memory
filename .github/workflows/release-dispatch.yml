@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.1
-#   updated: 2026-11-13
+#   version: 3.1.0
+#   updated: 2026-12-11
 
 # Starts release-container.yml on a release tag as the repository's own bot.
 #
@@ -19,13 +19,22 @@
 # GITHUB_TOKEN always creates a run (GitHub documents workflow_dispatch as an
 # exception to "events triggered by GITHUB_TOKEN do not create runs"), and that
 # run's actor is the GitHub App the token acts for, not the maintainer who
-# started this workflow. The human remains the only approver: the `release`
-# environment on the dispatched run, then `production` in l9-deploy.
+# started this workflow. Any approval stays a human's: the `release`
+# environment on the dispatched run when it has required reviewers, then
+# `production` in l9-deploy.
 #
 # This file authorizes nothing. It checks only what is cheap and certain to be
 # rejected later anyway, then dispatches. The exact-release admission, the
 # carrier proof, the analysis gate and the `release` environment all stay in
 # release-container.yml.
+#
+# Two callers (MEM-AUTO-RELEASE, 2026-12-11): release.yml calls this workflow
+# (workflow_call) after its verify job passes, so a merged receipt reaches the
+# container release with no hand dispatch; workflow_dispatch stays for manual
+# recovery. Either way the dispatch below uses this run's GITHUB_TOKEN, so the
+# release-container.yml run's actor is the repository bot. A workflow_call
+# input has no `choice` type; release-container.yml's own `choice` input
+# refuses any other environment when the dispatch is made.
 name: Release dispatch
 
 on:
@@ -41,6 +50,16 @@ on:
         type: choice
         options:
           - production
+  workflow_call:
+    inputs:
+      tag:
+        description: Annotated release tag v<MAJOR.MINOR.PATCH> to release
+        required: true
+        type: string
+      environment:
+        description: Deployment target named in .l9/deployment.yaml
+        required: true
+        type: string
 
 permissions: {}
 
@@ -121,5 +140,5 @@ jobs:
             echo "- tag: \`$RELEASE_TAG\`"
             echo "- environment: \`$RELEASE_ENVIRONMENT\`"
             echo
-            echo "Next: approve the \`release\` environment on the dispatched run, then \`production\` in Quantum-L9/l9-deploy."
+            echo "Next: the dispatched run publishes the image and requests the deployment from Quantum-L9/l9-deploy."
           } >> "$GITHUB_STEP_SUMMARY"
