@@ -201,3 +201,70 @@ synthetic archives, an end-to-end build of two copies of the tracked tree
 under different mtimes and umasks with identical digests, fail-closed epoch
 handling, and workflow contract checks (single recipe, same Python and epoch,
 exactly pinned backend).
+
+## Amendment — the merged receipt starts the release (2026-12-11)
+
+**Decision date:** 2026-12-11 (campaign mem-conv-12-10, lane MEM-AUTO-RELEASE;
+master CTO answer M-ANS-MEM-43, Option L, relaying the operator).
+
+### The gap
+
+Every Memory release waited on hand dispatches and environment approvals after
+the receipt was already merged: `release.yml` by hand, the `release`
+environment on `publish.yml`, `release-dispatch.yml` by hand, then the `release`
+environment on `release-container.yml`. The merge of the receipt is the
+admission (ADR-094, this ADR's 2026-10-15 amendment); every later step only
+re-checks it.
+
+### Decision
+
+1. A push to `main` that adds exactly one
+   `docs/receipts/l9-memory-release-<version>.md` starts `release.yml`. Its
+   `resolve` job takes the version from the file name and the admitted commit
+   from the receipt's `Admitted source` row, and
+   `scripts/release_receipt_check.py receipt` must accept them. A push adding no
+   receipt does nothing; more than one, or a receipt that does not parse,
+   refuses. `workflow_dispatch` with `version` and `admitted_commit` stays for
+   recovery. The tag, PyPI, Release and verify logic is unchanged.
+2. After `verify`, `release.yml` calls `release-dispatch.yml`, which dispatches
+   `release-container.yml` on the tag with `environment=production` using the
+   run's `GITHUB_TOKEN`, so the container run's actor stays the repository bot
+   and never the deployment approver. `release-dispatch.yml` stays dispatchable
+   by hand.
+3. `release-container.yml` attaches the `l9.deployment-request/v2` document the
+   Core container-release action dispatched to the GitHub Release as
+   `deployment-request.json`, after checking that it names this repository and
+   the tag's commit, so Core's binding dispatcher can re-emit it. `release.yml`
+   sets that one file aside before its exact-asset check; any other unadmitted
+   asset still refuses.
+4. This supersedes the 2026-10-15 amendment's decision 4 only as to the
+   approval: the `release` environment stays on `publish.yml` and on the
+   `release-container.yml` `release` job by name (the PyPI trusted publisher is
+   bound to it), and whether it has required reviewers is the repository
+   owner's setting. Admission, validation and the reproducible build stay as
+   they are, and none of them is replaced by the trigger.
+
+### Consequences
+
+With no required reviewers on `release`, merging a receipt publishes to PyPI,
+creates the Release and requests the production deployment with no further
+human action in this repository. l9-deploy's own `production` environment is
+outside this repository. A receipt merged by mistake is no longer stopped by a
+dispatch that nobody runs: it is stopped only by the checks in decision 1 and
+the existing plan, which refuse any state the receipt does not admit.
+
+### Rollback
+
+Remove the `push` trigger from `release.yml` and the `container` job; the
+workflow_dispatch path is unchanged. Restoring required reviewers on `release`
+restores the approvals without a code change.
+
+### Validation
+
+`tests/deployment/release_automation/test_release_automation_workflow.py` runs
+the `resolve` job's own shell against the 3.4.8 receipt with a stubbed `gh`
+(one receipt, none, two, an unparseable or refused receipt, a push with no
+previous commit, a possibly truncated listing, a manual dispatch) and pins the
+wiring. `tests/deployment/release_dispatch/test_release_dispatch_workflow.py`
+pins the call; `tests/deployment/carrier/test_release_workflow.py` pins the
+deployment-request asset.
