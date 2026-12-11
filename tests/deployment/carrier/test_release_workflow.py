@@ -126,6 +126,46 @@ def test_only_the_release_job_may_write_packages() -> None:
         assert writes == (name == "release"), name
 
 
+def test_the_emitted_deployment_request_becomes_a_release_asset() -> None:
+    """Core's binding dispatcher re-emits the request published with the Release.
+
+    l9-ci-core tools/l9_bindings/dispatch.py reads ``deployment-request.json``
+    from the release; container-release writes it to
+    ``.l9/release/deployment-request.json`` and exposes no output for it.
+    """
+    keep = _step("release", "Keep the emitted deployment request")
+    assert keep["uses"].startswith("actions/upload-artifact@")
+    assert FULL_SHA.search(keep["uses"])
+    assert keep["with"]["path"] == ".l9/release/deployment-request.json"
+    assert keep["with"]["if-no-files-found"] == "error"
+    names = [step.get("name") for step in _jobs()["release"]["steps"]]
+    assert names.index("Publish and request deployment") < names.index(
+        "Keep the emitted deployment request"
+    )
+    # The job holding packages and id-token never writes the Release.
+    assert _jobs()["release"]["permissions"]["contents"] == "read"
+
+    asset = _jobs()["release-asset"]
+    assert asset["needs"] == "release"
+    assert asset["permissions"] == {"contents": "write"}
+    download = asset["steps"][0]
+    assert download["uses"].startswith("actions/download-artifact@")
+    assert FULL_SHA.search(download["uses"])
+    assert download["with"]["name"] == keep["with"]["name"]
+    bound = _step("release-asset", "Require the request to describe this release")["run"]
+    assert '.schema == "l9.deployment-request/v2"' in bound
+    assert ".source.commit_sha == $sha" in bound
+    assert '--arg sha "$GITHUB_SHA"' in bound
+    attach = _step("release-asset", "Attach deployment-request.json to the Release for the tag")
+    assert (
+        'gh release upload "$GITHUB_REF_NAME" request/deployment-request.json --clobber'
+        in attach["run"]
+    )
+    for step in asset["steps"][1:]:
+        assert "${{" not in step["run"], step["name"]
+        assert "set -euo pipefail" in step["run"], step["name"]
+
+
 def test_the_private_tag_fetch_authenticates_as_github_git_requires() -> None:
     """github.com git HTTP takes the job token only as Basic x-access-token.
 

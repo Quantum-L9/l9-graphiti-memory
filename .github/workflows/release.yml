@@ -5,22 +5,32 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.2.0
-#   updated: 2026-12-01
+#   version: 3.3.0
+#   updated: 2026-12-11
 
-# Package release from an admitted commit to a verified GitHub Release.
+# Package release from an admitted commit to a verified GitHub Release, then
+# the container release.
 #
 # Admission is the receipt docs/receipts/l9-memory-release-<version>.md on the
-# default branch (ADR-094), merged by the operator. This workflow is dispatched
-# on the default branch with the version and the receipt's admitted commit.
-# The one human action is the existing `release` environment approval on
-# publish.yml, which stays the only PyPI publisher: its trusted publisher and
-# its environment are unchanged. A run with nothing to upload (the 3.1.0
-# backfill) needs no approval. There is no deploy step (D29).
+# default branch (ADR-094), merged by the operator. The merge is the release
+# (MEM-AUTO-RELEASE, ADR-022 amendment 2026-12-11): a push to the default
+# branch that ADDS exactly one such receipt starts this workflow, and the
+# `resolve` job reads the version from the receipt's file name and the admitted
+# commit from its table, then checks both with scripts/release_receipt_check.py
+# `receipt`. A push that adds none does nothing; one that adds more than one,
+# or a receipt that does not parse, refuses. workflow_dispatch with the same
+# two inputs stays for manual recovery.
 #
-#   tag ---------> github-release ---------> verify
-#   contents:w     contents:w                contents:read
-#   actions:w      actions:read
+# publish.yml stays the only PyPI publisher: its trusted publisher and its
+# `release` environment are unchanged. With no required reviewers on that
+# environment the dispatched run needs no approval. There is no deploy step
+# here: after `verify`, the `container` job calls release-dispatch.yml, which
+# dispatches release-container.yml on the tag as the repository bot, and l9-deploy
+# owns the deployment (D29).
+#
+#   resolve --> tag ---------> github-release ---------> verify --------> container
+#   contents:r  contents:w     contents:w                contents:read    actions:w
+#               actions:w      actions:read                               contents:r
 #
 # - tag: refuses unless the receipt admits <version> at admitted_commit and
 #   admitted_commit is an ancestor of the default branch. It then observes the
@@ -46,10 +56,16 @@
 # release-container.yml. The docs read do not confirm that `workflow_run` fires
 # for such a run, so the release job polls the dispatched run instead.
 #
-# Inputs reach the shell through env, never through inline expressions.
+# Inputs and event values reach the shell through env, never through inline
+# expressions.
 name: Release
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - docs/receipts/l9-memory-release-*.md
   workflow_dispatch:
     inputs:
       version:
@@ -64,19 +80,98 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ inputs.version }}
+  group: release-${{ inputs.version || github.sha }}
   cancel-in-progress: false
 
 env:
-  VERSION: ${{ inputs.version }}
-  ADMITTED_COMMIT: ${{ inputs.admitted_commit }}
-  TAG: v${{ inputs.version }}
   GH_REPO: ${{ github.repository }}
   PACKAGE: l9-graphite-memory
 
 jobs:
+  resolve:
+    name: Resolve the admitted version and commit (inputs, or the added receipt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.resolve.outputs.release }}
+      version: ${{ steps.resolve.outputs.version }}
+      admitted_commit: ${{ steps.resolve.outputs.admitted_commit }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EVENT_NAME: ${{ github.event_name }}
+      INPUT_VERSION: ${{ inputs.version }}
+      INPUT_ADMITTED_COMMIT: ${{ inputs.admitted_commit }}
+      PUSH_BEFORE: ${{ github.event.before }}
+      PUSH_AFTER: ${{ github.sha }}
+    steps:
+      # The pushed commit carries the receipt; the tag job re-reads it from the
+      # protected default branch before anything is written.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Resolve the release from the dispatch inputs or the one added receipt
+        id: resolve
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            version="$INPUT_VERSION"
+            commit="$INPUT_ADMITTED_COMMIT"
+          else
+            if [[ ! "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ || "$PUSH_BEFORE" =~ ^0+$ ]]; then
+              echo "push has no previous commit ($PUSH_BEFORE); cannot tell which receipt it added" >&2
+              exit 1
+            fi
+            gh api "repos/$GH_REPO/compare/$PUSH_BEFORE...$PUSH_AFTER" > compare.json
+            # The compare API lists at most 300 files; a listing that may be cut
+            # short cannot prove which receipts the push added.
+            if (( $(jq '.files | length' compare.json) >= 300 )); then
+              echo "push changes 300 or more files; refusing to infer the added receipt" >&2
+              exit 1
+            fi
+            jq -r '.files[] | select(.status == "added") | .filename' compare.json \
+              | { grep -E '^docs/receipts/l9-memory-release-[0-9]+\.[0-9]+\.[0-9]+\.md$' || true; } \
+              > added-receipts.txt
+            count="$(wc -l < added-receipts.txt)"
+            if (( count == 0 )); then
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              echo "no release admission receipt was added by this push; nothing to release" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if (( count > 1 )); then
+              echo "this push adds $count release receipts; admit one release per merge:" >&2
+              cat added-receipts.txt >&2
+              exit 1
+            fi
+            receipt="$(cat added-receipts.txt)"
+            version="${receipt#docs/receipts/l9-memory-release-}"
+            version="${version%.md}"
+            # The row is "| Admitted source | <backtick>40-hex<backtick> |"; the
+            # parser below re-reads the whole receipt and must agree.
+            commit="$(sed -n 's/^| Admitted source | .\([0-9a-f]\{40\}\). |$/\1/p' "$receipt")"
+            if [[ "$(printf '%s\n' "$commit" | grep -c .)" != 1 ]]; then
+              echo "$receipt has no single Admitted source row with a 40-hex commit" >&2
+              exit 1
+            fi
+          fi
+          # The repository's own parser decides: it refuses a receipt that does
+          # not parse, admits another package or version, or names another commit.
+          python3 scripts/release_receipt_check.py receipt \
+            --receipt-root . --version "$version" --admitted-commit "$commit"
+          {
+            echo "release=true"
+            echo "version=$version"
+            echo "admitted_commit=$commit"
+          } >> "$GITHUB_OUTPUT"
+          echo "release $PACKAGE $version at $commit" | tee -a "$GITHUB_STEP_SUMMARY"
+
   tag:
     name: Admit, tag, and dispatch publish.yml when PyPI lacks the version
+    needs: resolve
+    if: needs.resolve.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -90,6 +185,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      ADMITTED_COMMIT: ${{ needs.resolve.outputs.admitted_commit }}
+      TAG: v${{ needs.resolve.outputs.version }}
     steps:
       - name: Require this workflow to run from the default branch
         run: |
@@ -137,6 +235,13 @@ jobs:
           esac
           if gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json 2>/dev/null; then
             gh release download "$TAG" --dir release-assets
+            # release-container.yml attaches the deployment request it emitted
+            # (not a package file); set it aside so a recovery run still checks
+            # that the package assets are exactly the admitted ones.
+            if [[ -f release-assets/deployment-request.json ]]; then
+              mkdir -p release-sidecar
+              mv release-assets/deployment-request.json release-sidecar/
+            fi
             args+=(--release-json release.json --release-assets release-assets)
           fi
           python3 scripts/release_receipt_check.py plan \
@@ -179,15 +284,18 @@ jobs:
 
   github-release:
     name: Create the GitHub Release from receipt-equal bytes
-    needs: tag
+    needs: [resolve, tag]
     runs-on: ubuntu-latest
-    # Waits for the person approving `release` on the dispatched publish run.
+    # Waits for the dispatched publish run, including any `release` approval.
     timeout-minutes: 360
     permissions:
       contents: write
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      ADMITTED_COMMIT: ${{ needs.resolve.outputs.admitted_commit }}
+      TAG: v${{ needs.resolve.outputs.version }}
       PUBLISH_RUN: ${{ needs.tag.outputs.publish_run }}
       RELEASE_ACTION: ${{ needs.tag.outputs.release_action }}
       SOURCE_DATE_EPOCH: ${{ needs.tag.outputs.epoch }}
@@ -215,7 +323,7 @@ jobs:
         if: env.RELEASE_ACTION == 'create'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.admitted_commit }}
+          ref: ${{ needs.resolve.outputs.admitted_commit }}
           path: source
           fetch-depth: 0
           persist-credentials: false
@@ -265,13 +373,16 @@ jobs:
 
   verify:
     name: Verify the tag, PyPI and the Release against the receipt
-    needs: github-release
+    needs: [resolve, github-release]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     env:
       GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      ADMITTED_COMMIT: ${{ needs.resolve.outputs.admitted_commit }}
+      TAG: v${{ needs.resolve.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -286,6 +397,11 @@ jobs:
             "https://pypi.org/pypi/$PACKAGE/$VERSION/json" -o pypi.json
           gh api "repos/$GH_REPO/releases/tags/$TAG" > release.json
           gh release download "$TAG" --dir release-assets
+          # See the tag job: the deployment request is not a package asset.
+          if [[ -f release-assets/deployment-request.json ]]; then
+            mkdir -p release-sidecar
+            mv release-assets/deployment-request.json release-sidecar/
+          fi
           python3 scripts/release_receipt_check.py plan \
             --receipt-root . --version "$VERSION" --admitted-commit "$ADMITTED_COMMIT" \
             --tag-ref-json tag-ref.json --tag-object-json tag-object.json \
@@ -296,3 +412,14 @@ jobs:
           grep -qx 'pypi_action=skip' verified.txt
           grep -qx 'release_action=verify' verified.txt
           echo "PASS: $TAG, PyPI and the Release equal the receipt" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  container:
+    name: Dispatch the container release on the tag as the repository bot
+    needs: [resolve, verify]
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/release-dispatch.yml
+    with:
+      tag: v${{ needs.resolve.outputs.version }}
+      environment: production
