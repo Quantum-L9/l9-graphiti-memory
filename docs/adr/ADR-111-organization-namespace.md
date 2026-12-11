@@ -70,17 +70,34 @@ a. **One organization namespace.** Agent and hook memory is written to
    Quantum-L9/l9-graphiti-memory) …`. A GitHub URL or SSH remote is reduced to
    `owner/name`; anything else is refused (`contracts/requests.py`
    `require_repository`). `memory.ingest_governed_candidate` already requires
-   `source.repository` in its contract. Operator CLI writes, which call
-   `MemoryService` directly, do not require it. The namespace argument stays
+   `source.repository` in its contract, and the service now stamps it as
+   `provenance.repository`. Local operator CLI writes, which call
+   `MemoryService` in-process, do not require it. The remote `l9-memory write`
+   and `close` go through the hosted door, so they send `repository`: from
+   `--repository` when given, otherwise from the corpus member that owns the
+   resolved namespace. When neither resolves, they refuse client-side with the
+   same message. The namespace argument stays
    required on writes: the grant, not the server, decides where a record may
    land.
-b. **Repository is a filter and a ranking boost.** `provenance.repository` is
-   an optional `repository` selector on search and hydrate, and a bounded,
-   documented additive ranking factor when it equals the caller's stated
-   repository. The ranking policy stays versioned. The selector and the boost
-   are delivered with the planner change that carries them; until then the
-   request contract does not advertise them, so a filter is never silently
-   dropped (M-0).
+b. **Repository is a filter and a ranking boost.**
+   - `repository` (owner/name) is an optional selector on `memory.search` and
+     `memory.hydrate`. Only records whose `provenance.repository` equals it
+     are returned. The planner applies it to the store window and to every
+     projection hit (`retrieval/planner.py` `_matches_selectors`). Like tags,
+     it exempts a selected record from the relevance cut.
+   - `prefer_repository` is the caller's own repository. It filters nothing:
+     a record about that repository gets `ScoreFactors.repository = 1.0`, and
+     `RankingPolicy.repository_boost` (0.05, validated within [0, 0.25]) is
+     added to the weighted total, then clamped to 1.0.
+   - The five weights still sum to 1.0, so a record that does not match
+     scores exactly as before.
+   - Either field moves a request to search-selector canonicalization v4
+     (the v3 identity shape plus both fields). The server now advertises v4.
+   - The ranking policy is `memory-ranking/v3`.
+   - The stores do not index `provenance.repository`. A match beyond a full
+     recency window is therefore reported through the existing
+     truncated-window path (ADR-039 amendment), never silently lost. A
+     store-side prefilter is left to the store owner (lane MEM-PG-PREFILTER).
 c. **Default scope.** A search or hydrate that names no namespace covers the
    organization namespace, the caller's concrete read grants (the previous
    default) and the legacy per-repository namespaces the caller may read.
@@ -241,7 +258,15 @@ selects and ranks, it never authorizes.
   writes and closes in `quantum-l9`;
 - the proposed OAuth grant loads;
 - the migration dry run counts and writes nothing; `--apply` copies with
-  `repository`, is idempotent, and needs MAINTAIN on `quantum-l9`.
+  `repository`, is idempotent, and needs MAINTAIN on `quantum-l9`;
+- the `repository` selector returns only that repository, on search and
+  hydrate, even without a query-token match;
+- `prefer_repository` ranks that repository first by exactly the boost and
+  filters nothing; the boost is bounded and the policy versioned;
+- a governed candidate's `source.repository` reaches `provenance.repository`;
+- the remote CLI uses `--repository`, derives it from the corpus, or refuses.
+
+`tests/unit/test_search_request_identity.py` binds both new fields under v4.
 
 ## Rollback Conditions
 

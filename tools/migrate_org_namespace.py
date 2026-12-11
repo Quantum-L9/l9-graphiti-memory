@@ -187,6 +187,10 @@ def migrate(
     return report
 
 
+def _emit(line: str) -> None:
+    sys.stdout.write(line + "\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--config", help="settings file (as for the l9-memory CLI)")
@@ -220,18 +224,18 @@ def main(argv: list[str] | None = None) -> int:
         apply=args.apply,
     )
     if args.json:
-        print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
+        _emit(json.dumps(report.as_dict(), indent=2, sort_keys=True))
     else:
         mode = "APPLIED" if report.applied else "DRY RUN (nothing written)"
-        print(f"org namespace migration -> {report.org_namespace}: {mode}")
+        _emit(f"org namespace migration -> {report.org_namespace}: {mode}")
         for item in report.namespaces:
             line = (
                 f"  {item.namespace:<40} repo={item.repository or '-'} records={item.records} "
                 f"to_copy={item.to_copy} copied={item.copied} "
                 f"already={item.already_migrated} rejected={item.rejected}"
             )
-            print(line + (f" SKIPPED: {item.skipped}" if item.skipped else ""))
-        print(f"  totals: {report.totals}")
+            _emit(line + (f" SKIPPED: {item.skipped}" if item.skipped else ""))
+        _emit(f"  totals: {report.totals}")
     return 0
 
 

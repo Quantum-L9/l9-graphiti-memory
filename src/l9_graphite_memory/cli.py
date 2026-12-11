@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+from l9_graphite_memory.authz.org_namespace import ORG_NAMESPACE
 from l9_graphite_memory.client_config import (
     ClientConfigStatus,
     CursorClientConfigurator,
@@ -66,6 +67,7 @@ from l9_graphite_memory.contracts.class_vocabulary import (
     resolve_memory_class,
 )
 from l9_graphite_memory.contracts.listing import LIST_DEFAULT_LIMIT, MemoryListRequest
+from l9_graphite_memory.contracts.requests import require_repository
 from l9_graphite_memory.curation import EvidenceBoundProviderReviewer, load_review_provider
 from l9_graphite_memory.curation.procedural import (
     PatternProceduralSynthesizer,
@@ -92,6 +94,7 @@ from l9_graphite_memory.remote_client import (
     RemoteMemoryError,
     remote_url_from_environment,
 )
+from l9_graphite_memory.repository_corpus import RepositoryCorpusError, load_repository_corpus
 from l9_graphite_memory.runtime import (
     MemoryRuntime,
     build_runtime,
@@ -1314,6 +1317,50 @@ def _remote_namespace(args: argparse.Namespace, settings: MemorySettings) -> str
     return resolution.group_id
 
 
+_REPOSITORY_HELP = (
+    "repository the record is about, as owner/name (ADR-111); required on the hosted "
+    "door, defaulting to the repository the resolved namespace belongs to"
+)
+
+
+def _corpus_repository(namespace: str) -> str | None:
+    """``owner/name`` of the corpus member writing (or once writing) *namespace*."""
+
+    try:
+        corpus = load_repository_corpus()
+    except RepositoryCorpusError:
+        return None
+    for member in corpus.members:
+        if namespace == member.namespace or namespace in member.legacy_namespaces:
+            return member.coordinate.canonical
+    return None
+
+
+def _remote_repository(args: argparse.Namespace, namespace: str) -> str:
+    """The ``repository`` a hosted write or close carries (ADR-111).
+
+    ``--repository`` when given; else the corpus member the resolved namespace
+    belongs to. Refused here, before the call, when neither resolves: the
+    hosted door would refuse it anyway.
+    """
+
+    explicit = getattr(args, "repository", None)
+    if explicit:
+        try:
+            return require_repository(explicit)
+        except ValueError as exc:
+            raise L9MemoryError(str(exc)) from exc
+    derived = _corpus_repository(namespace)
+    if derived is None:
+        raise L9MemoryError(
+            f"repository is required (owner/name, for example Quantum-L9/l9-graphiti-memory): "
+            f"records in the {ORG_NAMESPACE} organization namespace are told apart by "
+            f"provenance.repository (ADR-111), and namespace {namespace!r} maps to no "
+            "repository in the corpus projection; pass --repository"
+        )
+    return derived
+
+
 def _remote_health(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
     del args
     report = client.health()
@@ -1432,9 +1479,11 @@ def _remote_verify_phase_lock(args: argparse.Namespace, client: RemoteMemoryClie
 
 
 def _remote_close(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
+    namespace = _remote_namespace(args, _remote_settings(args))
     receipt = client.close(
         CloseRequest(
-            namespace=_remote_namespace(args, _remote_settings(args)),
+            namespace=namespace,
+            repository=_remote_repository(args, namespace),
             summary=args.summary,
             session_id=args.session_id
             or os.environ.get("CURSOR_CONVERSATION_ID")
@@ -1472,8 +1521,10 @@ def _remote_write(args: argparse.Namespace, client: RemoteMemoryClient) -> int:
     # One instant for both defaults: consent issued by this invocation covers
     # a fact valid from this invocation, and nothing earlier.
     invoked_at = datetime.now(timezone.utc)
+    namespace = _remote_namespace(args, _remote_settings(args))
     arguments: dict[str, Any] = {
-        "namespace": _remote_namespace(args, _remote_settings(args)),
+        "namespace": namespace,
+        "repository": _remote_repository(args, namespace),
         "content": args.body,
         "memory_class": args.kind.value,
         "confidence": args.confidence,
@@ -1609,6 +1660,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     write.add_argument("--group-id", default=None)
+    write.add_argument("--repository", default=None, help=_REPOSITORY_HELP)
     write.add_argument("--subject", default=None)
     write.add_argument("--predicate", default=None)
     write.add_argument("--object", default=None)
@@ -1723,6 +1775,7 @@ def build_parser() -> argparse.ArgumentParser:
     close.add_argument("--capsule-digest", default=None)
     close.add_argument("--idempotency-key", default=None)
     close.add_argument("--dry-run", action="store_true")
+    close.add_argument("--repository", default=None, help=_REPOSITORY_HELP)
 
     sub.add_parser("capabilities", help="Control-plane capability receipt (no store access)")
 

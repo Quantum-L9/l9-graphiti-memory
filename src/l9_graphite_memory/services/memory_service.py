@@ -1634,6 +1634,8 @@ class MemoryService:
                 author=request.author,
                 recorded_after=request.recorded_after,
                 idempotency_key=request.idempotency_key,
+                repository=request.repository,
+                prefer_repository=request.prefer_repository,
             )
             # M-G: one deadline bounds the whole hydrate. The planner checks it
             # between stages, each store bounds its queries by the time left,

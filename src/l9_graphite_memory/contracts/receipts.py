@@ -173,6 +173,10 @@ class ScoreFactors(BaseModel):
     trust: float = Field(default=0.0, ge=0.0, le=1.0)
     importance: float = Field(default=0.0, ge=0.0, le=1.0)
     recency: float = Field(default=0.0, ge=0.0, le=1.0)
+    # ADR-111: 1.0 when the record's ``provenance.repository`` equals the
+    # caller's ``prefer_repository``, else 0.0. Added to the weighted total as
+    # a bounded boost (``RankingPolicy.repository_boost``), never a weight.
+    repository: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 class SearchHit(BaseModel):

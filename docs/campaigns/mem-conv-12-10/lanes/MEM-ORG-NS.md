@@ -91,3 +91,22 @@ Fresh worktree (agent_worktree_start.sh). Scoped commits, l4_local.py begin --co
   (`@l9-repositories`) for one release, write `["quantum-l9"]`, promote
   `["quantum-l9"]`. Promote is needed because `memory.synthesize_procedures`
   checks PROMOTE.
+- CTO ANSWER (MEM-ORG-NS questions, 2026-12-11), all approved. The write
+  paths widen to:
+  - `src/l9_graphite_memory/cli.py` and `remote_client.py`: `--repository` on
+    remote `write` and `close`. The default is the owner/name of the corpus
+    member `_remote_namespace` resolves; the CLI refuses client-side when
+    neither resolves. `RemoteMemoryClient.close` already serialises
+    `CloseRequest.repository`, because it sends every non-null field, so
+    `remote_client.py` is unchanged.
+  - `retrieval/planner.py`: the repository filter and the ranking-boost
+    wiring only.
+  - `version.py`: only `RANKING_POLICY_VERSION`, now `memory-ranking/v3`.
+  - `services/generated_data.py`: the one line stamping
+    `provenance.repository`.
+- Search/hydrate carry two fields. `repository` is a selector.
+  `prefer_repository` is the caller's own repository and only adds the
+  bounded 0.05 boost. Either field means selector canonicalization v4, which
+  is now advertised.
+- The migration tool writes through `sys.stdout.write`: the
+  recursive-alignment security rule forbids `print`.

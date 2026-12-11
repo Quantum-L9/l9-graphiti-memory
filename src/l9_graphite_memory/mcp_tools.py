@@ -156,6 +156,38 @@ def _repository_schema() -> dict[str, Any]:
     }
 
 
+def _repository_read_properties() -> dict[str, Any]:
+    """ADR-111 read inputs of memory.search and memory.hydrate (selectors v4)."""
+
+    return {
+        "repository": {
+            "type": "string",
+            "maxLength": 300,
+            "description": (
+                "Selector: only records whose provenance.repository is this owner/name."
+            ),
+        },
+        "prefer_repository": {
+            "type": "string",
+            "maxLength": 300,
+            "description": (
+                "Your own repository (owner/name): records about it rank slightly higher; "
+                "nothing is filtered."
+            ),
+        },
+    }
+
+
+def _repository_selectors(args: dict[str, Any]) -> dict[str, Any]:
+    """The ADR-111 read inputs in ``args``; absent ones stay unset."""
+
+    return {
+        key: str(args[key])
+        for key in ("repository", "prefer_repository")
+        if args.get(key) is not None
+    }
+
+
 #: Write tools whose records must carry ``provenance.repository`` (ADR-111):
 #: the agent lane and the hook ``write``. The operator CLI is not an MCP tool.
 REPOSITORY_REQUIRED_WRITE_TOOLS: frozenset[str] = frozenset(
@@ -389,6 +421,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                 "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 300},
                 # M-E as-of read (canonicalization v3 when given).
                 "as_of": {"type": "string", "format": "date-time"},
+                **_repository_read_properties(),
             },
             ["query"],
         ),
@@ -478,6 +511,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
                 # served.
                 "sections": {"type": "array", "items": {"type": "string"}},
                 "deadline_ms": {"type": "integer", "minimum": 1, "maximum": 120000},
+                **_repository_read_properties(),
             },
             ["task"],
         ),
@@ -1287,6 +1321,7 @@ class MCPToolApplication:
             limit=int(args.get("limit", 20)),
             tags=tuple(str(value) for value in args.get("tags", [])),
             as_of=_dt(args.get("as_of")),
+            **_repository_selectors(args),
             **_read_selectors(args),
         )
         return self.service.search(principal, request)
@@ -1337,6 +1372,7 @@ class MCPToolApplication:
                 tags=tuple(str(value) for value in args.get("tags", [])),
                 **_read_selectors(args),
                 sections=tuple(MemoryClass(str(value)) for value in args.get("sections", [])),
+                **_repository_selectors(args),
                 deadline_ms=(
                     int(args["deadline_ms"]) if args.get("deadline_ms") is not None else None
                 ),

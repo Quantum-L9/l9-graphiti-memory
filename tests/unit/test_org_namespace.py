@@ -545,3 +545,157 @@ def test_the_migration_needs_maintain_on_the_org_namespace() -> None:
     assert item.copied == 0
     assert item.skipped is not None and "MAINTAIN" in item.skipped
     assert _org_records(service) == []
+
+
+# --- repository selector and ranking factor ---------------------------------------
+
+
+def _repo_seeded_service() -> MemoryService:
+    service = _service()
+    admin = MemoryPrincipal(
+        principal_id="seed",
+        tenant_id="quantum-l9",
+        read_namespaces=("*",),
+        write_namespaces=("*",),
+        is_admin=True,
+    )
+    app = MCPToolApplication(service)
+    for repository in ("Quantum-L9/repo-one", "Quantum-L9/repo-two"):
+        app.call(
+            admin,
+            "memory.ingest",
+            {
+                "namespace": ORG_NAMESPACE,
+                "content": "deploy checklist for the release train",
+                "repository": repository,
+            },
+        )
+    return service
+
+
+def test_a_repository_selector_returns_only_that_repository() -> None:
+    service = _repo_seeded_service()
+    receipt = MCPToolApplication(service).call(
+        _principal(),
+        "memory.search",
+        {"query": "deploy checklist", "repository": "Quantum-L9/repo-two"},
+    )
+    assert receipt.hits
+    assert {hit.record.provenance.repository for hit in receipt.hits} == {"Quantum-L9/repo-two"}
+    assert all("repository" in hit.matched_by for hit in receipt.hits)
+    assert receipt.selector_canonicalization == "memory.search-selectors/v4"
+
+
+def test_a_repository_selector_matches_records_that_share_no_query_token() -> None:
+    service = _repo_seeded_service()
+    receipt = service.search(
+        _principal(),
+        MemorySearchRequest(query="unrelated words", repository="Quantum-L9/repo-one"),
+    )
+    assert {hit.record.provenance.repository for hit in receipt.hits} == {"Quantum-L9/repo-one"}
+
+
+def test_hydrate_accepts_a_repository_selector() -> None:
+    service = _repo_seeded_service()
+    result = MCPToolApplication(service).call(
+        _principal(),
+        "memory.hydrate",
+        {"task": "deploy checklist", "repository": "Quantum-L9/repo-one"},
+    )
+    served = [record_id for section in result.sections for record_id in section.record_ids]
+    assert len(served) == 1
+    record = service.get(_principal(), served[0])
+    assert record is not None
+    assert record.provenance.repository == "Quantum-L9/repo-one"
+
+
+@pytest.mark.parametrize("preferred", ["Quantum-L9/repo-one", "Quantum-L9/repo-two"])
+def test_prefer_repository_ranks_that_repository_first_without_filtering(preferred: str) -> None:
+    service = _repo_seeded_service()
+    receipt = service.search(
+        _principal(),
+        MemorySearchRequest(query="deploy checklist", prefer_repository=preferred),
+    )
+    assert len(receipt.hits) == 2
+    first, second = receipt.hits
+    assert first.record.provenance.repository == preferred
+    assert first.factors.repository == 1.0
+    assert second.factors.repository == 0.0
+    assert "preferred-repository" in first.matched_by
+    assert first.score - second.score == pytest.approx(0.05, abs=1e-6)
+
+
+def test_the_boost_is_bounded_and_versioned() -> None:
+    from l9_graphite_memory.retrieval.ranking import RankingPolicy
+    from l9_graphite_memory.version import RANKING_POLICY_VERSION
+
+    assert RANKING_POLICY_VERSION == "memory-ranking/v3"
+    assert RankingPolicy().repository_boost == 0.05
+    with pytest.raises(ValueError, match="repository_boost"):
+        RankingPolicy(repository_boost=0.5)
+
+
+def test_a_malformed_repository_selector_is_refused() -> None:
+    with pytest.raises(ValueError, match="owner/name"):
+        MemorySearchRequest(query="x", repository="not-a-repository")
+
+
+def test_a_selector_free_request_keeps_its_earlier_canonicalization() -> None:
+    assert MemorySearchRequest(query="x").selector_canonicalization == "memory.search-selectors/v1"
+
+
+# --- governed candidates and the remote CLI ---------------------------------------
+
+
+def test_a_governed_candidate_stamps_its_source_repository_into_provenance() -> None:
+    from tests.unit.test_hook_principal import _candidate, _semantic_only_principal
+
+    service = _service()
+    principal = _semantic_only_principal()
+    result = MCPToolApplication(service).call(
+        principal,
+        "memory.ingest_governed_candidate",
+        {"candidate": _candidate("session_continuation")},
+    )
+    assert result.status.value == "admitted", result.reason
+    record = service.store.get_record_for_tenant(principal.tenant_id, result.record_id)
+    assert record is not None
+    assert record.provenance.repository == "Quantum-L9/l9-graphiti-memory"
+
+
+def _cli_args(**values: Any) -> Any:
+    import argparse
+
+    return argparse.Namespace(**values)
+
+
+def test_the_remote_cli_prefers_an_explicit_repository() -> None:
+    from l9_graphite_memory import cli
+
+    args = _cli_args(repository="https://github.com/Quantum-L9/Cursor-Governance.git")
+    assert cli._remote_repository(args, "anything") == "Quantum-L9/Cursor-Governance"
+
+
+def test_the_remote_cli_derives_the_repository_of_a_corpus_namespace() -> None:
+    from l9_graphite_memory import cli
+    from l9_graphite_memory.repository_corpus import load_repository_corpus
+
+    member = load_repository_corpus().members[0]
+    derived = cli._remote_repository(_cli_args(repository=None), member.namespace)
+    assert derived == member.coordinate.canonical
+
+
+def test_the_remote_cli_refuses_when_no_repository_resolves() -> None:
+    from l9_graphite_memory import cli
+    from l9_graphite_memory.errors import L9MemoryError
+
+    with pytest.raises(L9MemoryError, match="pass --repository"):
+        cli._remote_repository(_cli_args(repository=None), "not-a-corpus-namespace")
+    with pytest.raises(L9MemoryError, match="is not owner/name"):
+        cli._remote_repository(_cli_args(repository="nope"), "repo-a")
+
+
+def test_the_remote_close_request_serialises_its_repository() -> None:
+    request = CloseRequest(namespace=ORG_NAMESPACE, summary="s", repository=REPOSITORY)
+    dumped = {k: v for k, v in request.model_dump(mode="json").items() if v is not None}
+    assert dumped["repository"] == REPOSITORY
