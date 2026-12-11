@@ -86,3 +86,8 @@ Fresh worktree (agent_worktree_start.sh). Scoped commits, l4_local.py begin --co
   adding ADR-111.
 - The repository filter and ranking boost need `retrieval/planner.py` and
   `version.py`, outside the write paths (CTO-QUESTION).
+- CTO ANSWER M-ANS-MEM-79 (narrows item 2): the OAuth subject's grant is read
+  `["quantum-l9", "l9.constellation/*"]` plus the legacy alias read
+  (`@l9-repositories`) for one release, write `["quantum-l9"]`, promote
+  `["quantum-l9"]`. Promote is needed because `memory.synthesize_procedures`
+  checks PROMOTE.

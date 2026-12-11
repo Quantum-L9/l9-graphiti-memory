@@ -69,7 +69,7 @@ PROPOSED_HOOK_BINDING: dict[str, Any] = {
 PROPOSED_OAUTH_GRANT: dict[str, Any] = {
     "read_namespaces": [ORG_NAMESPACE, "l9.constellation/*", "@l9-repositories"],
     "write_namespaces": [ORG_NAMESPACE],
-    "promote_namespaces": [ORG_NAMESPACE, "@l9-repositories"],
+    "promote_namespaces": [ORG_NAMESPACE],
 }
 
 

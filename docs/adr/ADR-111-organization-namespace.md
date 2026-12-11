@@ -126,15 +126,19 @@ One entry per principal. The final values for the operator (the PR body
 carries the same JSON):
 
 `L9_MEMORY_OAUTH_GRANTS_JSON`, operator subject
-`google-oauth2|109720409360060239454` (keep the entry's current `roles`
-unchanged if it has any):
+`google-oauth2|109720409360060239454` (CTO answer M-ANS-MEM-79; keep the
+entry's current `roles` unchanged if it has any):
 
 ```json
 {"google-oauth2|109720409360060239454": {
   "read_namespaces": ["quantum-l9", "l9.constellation/*", "@l9-repositories"],
   "write_namespaces": ["quantum-l9"],
-  "promote_namespaces": ["quantum-l9", "@l9-repositories"]}}
+  "promote_namespaces": ["quantum-l9"]}}
 ```
+
+`promote_namespaces` is `["quantum-l9"]` because
+`memory.synthesize_procedures` checks PROMOTE on the namespace it writes to. It
+replaces any hand-applied promote grant on `@l9-repositories`.
 
 `L9_MEMORY_HOOK_PRINCIPALS_JSON`, `l9-memory-hooks` entry (keyed by its client
 id; every key other than `operations`, `read_namespaces` and
@@ -157,7 +161,7 @@ one release, so the deployed grants do not break before the operator applies
 these values. It does not grant `quantum-l9`. Until the new values are
 applied, agents keep writing their per-repository namespaces, now with
 `repository`. In the OAuth value above the token remains only as the legacy
-read and promote alias, and it is removed with the legacy namespaces after
+read alias for one release, and it is removed with the legacy namespaces after
 the migration.
 
 ## Alternatives Considered
