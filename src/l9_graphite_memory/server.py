@@ -18,7 +18,10 @@ import json
 import logging
 import os
 import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from typing import Any
 
 # Import the HTTP request/response types at module scope so that, under
@@ -70,10 +73,11 @@ from l9_graphite_memory.errors import (
     StoreConnectionError,
     StoreError,
 )
-from l9_graphite_memory.mcp_tools import MCPToolApplication, tool_definitions_for
+from l9_graphite_memory.mcp_tools import ALIASES, MCPToolApplication, tool_definitions_for
 from l9_graphite_memory.observability import configure_logging, get_logger
 from l9_graphite_memory.public_probe import public_health, public_readiness
 from l9_graphite_memory.redaction import redact_connection_error
+from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
 from l9_graphite_memory.runtime import (
     MemoryRuntime,
     build_runtime,
@@ -197,58 +201,67 @@ class MCPServer:
         if method == "tools/list":
             return self.response(request_id, {"tools": tool_definitions_for(principal)})
         if method == "tools/call":
-            name = params.get("name")
-            arguments = params.get("arguments", {})
-            if not isinstance(name, str) or not name:
-                return self.error(request_id, -32602, "tool name is required")
-            if not isinstance(arguments, dict):
-                return self.error(request_id, -32602, "tool arguments must be an object")
-            try:
-                result = self.tools.call(principal, name, arguments)
-            except KeyError as exc:
-                missing = exc.args[0] if exc.args else ""
-                if isinstance(missing, str) and missing.startswith("unknown tool:"):
-                    return self.error(request_id, -32601, missing)
-                field = missing if isinstance(missing, str) else "argument"
-                return self.error(request_id, -32602, f"invalid params: missing {field}")
-            except AuthenticationError as exc:
-                return self.error(request_id, -32001, str(exc))
-            except AuthorizationError as exc:
-                return self.error(request_id, -32010, str(exc), data={"type": type(exc).__name__})
-            except L9MemoryError as exc:
-                return self.response(request_id, tool_error(exc, "tool_failure"))
-            except (ValueError, TypeError) as exc:
-                return self.response(request_id, tool_error(exc, "invalid_request"))
-            except Exception as exc:
-                log.exception("unhandled tool failure", extra={"tool": name})
-                return self.error(
-                    request_id,
-                    -32603,
-                    "internal error",
-                    data={"type": type(exc).__name__},
-                )
-            tool_result: dict[str, Any] = {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": json.dumps(
-                            result.model_dump(mode="json")
-                            if hasattr(result, "model_dump")
-                            else result,
-                            indent=2,
-                            default=str,
-                        ),
-                    }
-                ]
-            }
-            if _reuse_not_recorded(result):
-                # memory.record_reuse only (MEM-I4, CTO answer MEM-Q3): a
-                # quarantined or rejected reuse is the tool's own truthful
-                # outcome, not a success, so the result carries isError while
-                # the full receipt stays in content. It is not a tool failure
-                # and is not shaped like one; every other tool is unchanged.
-                tool_result["isError"] = True
-            return self.response(request_id, tool_result)
+
+            def tools_call() -> dict[str, Any]:
+                name = params.get("name")
+                arguments = params.get("arguments", {})
+                if not isinstance(name, str) or not name:
+                    return self.error(request_id, -32602, "tool name is required")
+                if not isinstance(arguments, dict):
+                    return self.error(request_id, -32602, "tool arguments must be an object")
+                try:
+                    result = call_with_read_deadline(self.tools, principal, name, arguments)
+                except KeyError as exc:
+                    missing = exc.args[0] if exc.args else ""
+                    if isinstance(missing, str) and missing.startswith("unknown tool:"):
+                        return self.error(request_id, -32601, missing)
+                    field = missing if isinstance(missing, str) else "argument"
+                    return self.error(request_id, -32602, f"invalid params: missing {field}")
+                except AuthenticationError as exc:
+                    return self.error(request_id, -32001, str(exc))
+                except AuthorizationError as exc:
+                    return self.error(
+                        request_id, -32010, str(exc), data={"type": type(exc).__name__}
+                    )
+                except L9MemoryError as exc:
+                    return self.response(request_id, tool_error(exc, "tool_failure"))
+                except (ValueError, TypeError) as exc:
+                    return self.response(request_id, tool_error(exc, "invalid_request"))
+                except Exception as exc:
+                    log.exception("unhandled tool failure", extra={"tool": name})
+                    return self.error(
+                        request_id,
+                        -32603,
+                        "internal error",
+                        data={"type": type(exc).__name__},
+                    )
+                tool_result: dict[str, Any] = {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                result.model_dump(mode="json")
+                                if hasattr(result, "model_dump")
+                                else result,
+                                indent=2,
+                                default=str,
+                            ),
+                        }
+                    ]
+                }
+                if _reuse_not_recorded(result):
+                    # memory.record_reuse only (MEM-I4, CTO answer MEM-Q3): a
+                    # quarantined or rejected reuse is the tool's own truthful
+                    # outcome, not a success, so the result carries isError while
+                    # the full receipt stays in content. It is not a tool failure
+                    # and is not shaped like one; every other tool is unchanged.
+                    tool_result["isError"] = True
+                return self.response(request_id, tool_result)
+
+            started = time.monotonic()
+            reply = tools_call()
+            log_tool_call(params.get("name"), principal, tool_call_status(reply), started)
+            return reply
         if method == "ping":
             return self.response(request_id, {})
         return self.error(request_id, -32601, f"method not found: {method}")
@@ -276,6 +289,209 @@ async def await_blocking(func: Any, /, *args: Any) -> Any:
 
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(_tool_executor(), func, *args)
+
+
+# --- MEM-HANG: no authenticated call waits without bound ---------------------
+#
+# Hosted 3.4.7 (2026-12-11) answered /readyz and unauthenticated /mcp at once
+# while every authenticated call hung until a redeploy. Without C1 logs the
+# root cause is unknown, so each unbounded wait on that path is bounded here:
+# a tool call that outlives TOOL_TIMEOUT answers a JSON-RPC error, the methods
+# that need no tool worker answer on the event loop, and a search or hydrate
+# with no caller deadline runs under the server default one.
+
+TOOL_TIMEOUT_ENV = "L9_MEMORY_TOOL_TIMEOUT_SECONDS"
+DEFAULT_TOOL_TIMEOUT_SECONDS = 25.0
+READ_DEADLINE_ENV = "L9_MEMORY_DEFAULT_READ_DEADLINE_MS"
+DEFAULT_READ_DEADLINE_MS = 20_000
+#: The largest ``deadline_ms`` a hydrate request accepts (MemoryHydrateRequest).
+MAX_READ_DEADLINE_MS = 120_000
+#: JSON-RPC code of a tool call that outlived the server timeout. The same code
+#: as any other server-side failure of the call (``internal error``); the type
+#: in ``data`` names it, and the remote client maps it to a tool failure.
+TOOL_TIMEOUT_CODE = -32603
+TOOL_TIMEOUT_TYPE = "ToolTimeoutError"
+#: Methods that read no store and run no tool: answered on the event loop, so
+#: a saturated tool pool can never stall the handshake or a keep-alive.
+EVENT_LOOP_METHODS = frozenset({"initialize", "tools/list", "ping"})
+#: Reads bounded by the server default deadline when the caller sets none.
+SEARCH_TOOL = "memory.search"
+HYDRATE_TOOL = "memory.hydrate"
+
+
+def _env_number(name: str, default: float, *, maximum: float) -> float:
+    """A positive number from the environment, or ``default`` when unset or invalid."""
+
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        log.warning("ignoring a non-numeric setting", extra={"setting": name})
+        return default
+    if not 0 < value <= maximum:
+        log.warning("ignoring an out-of-range setting", extra={"setting": name})
+        return default
+    return value
+
+
+def tool_timeout_seconds() -> float:
+    """How long one HTTP tool call may run before the caller gets an error."""
+
+    return _env_number(TOOL_TIMEOUT_ENV, DEFAULT_TOOL_TIMEOUT_SECONDS, maximum=600.0)
+
+
+def default_read_deadline_ms() -> int:
+    """The deadline a search or hydrate runs under when the caller sends none."""
+
+    return int(
+        _env_number(
+            READ_DEADLINE_ENV, float(DEFAULT_READ_DEADLINE_MS), maximum=MAX_READ_DEADLINE_MS
+        )
+    )
+
+
+def call_with_read_deadline(
+    tools: MCPToolApplication,
+    principal: MemoryPrincipal,
+    name: str,
+    arguments: dict[str, Any],
+) -> Any:
+    """Run one tool; a search or hydrate without a deadline gets the default one.
+
+    Hydrate takes its deadline as ``deadline_ms`` (it activates it itself, and
+    reports an expiry as deferred). Search has no such argument, so the
+    deadline is activated around the call: each store query is bounded by the
+    time left, and an expired deadline is an error, never an empty success.
+    """
+
+    canonical = ALIASES.get(name, name)
+    if canonical == HYDRATE_TOOL and arguments.get("deadline_ms") is None:
+        arguments = {**arguments, "deadline_ms": default_read_deadline_ms()}
+    elif canonical == SEARCH_TOOL:
+        with active_deadline(Deadline.after_ms(default_read_deadline_ms())):
+            return tools.call(principal, name, arguments)
+    return tools.call(principal, name, arguments)
+
+
+def _principal_type(principal: MemoryPrincipal | None) -> str:
+    if principal is None:
+        return "none"
+    return principal.principal_type or principal.auth_method or "unknown"
+
+
+def tool_call_status(reply: dict[str, Any] | None) -> str:
+    """``ok``, ``tool_error`` (isError result) or ``error`` (JSON-RPC error)."""
+
+    if not isinstance(reply, dict) or "error" in reply:
+        return "error"
+    result = reply.get("result")
+    if isinstance(result, dict) and result.get("isError"):
+        return "tool_error"
+    return "ok"
+
+
+class _OneLine:
+    """Claims a call's single duration line for whichever side finishes first.
+
+    A timed-out HTTP call answers on the event loop while its worker thread may
+    still finish later; both would otherwise log. The first :meth:`take` wins.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._taken = False
+
+    def take(self) -> bool:
+        with self._lock:
+            if self._taken:
+                return False
+            self._taken = True
+            return True
+
+
+#: The line claim of the HTTP call this worker thread is running, if any.
+#: Stdio and direct ``handle`` calls carry none and always log.
+_CALL_LINE: ContextVar[_OneLine | None] = ContextVar("l9_mcp_call_line", default=None)
+
+
+def log_tool_call(
+    name: Any, principal: MemoryPrincipal | None, status: str, started: float
+) -> None:
+    """One INFO line per tool call: tool, principal type, status, duration.
+
+    No arguments, results, identities or credentials are logged. A worker that
+    finishes after its HTTP call already timed out logs nothing: the timeout
+    line was that call's one line.
+    """
+
+    line = _CALL_LINE.get()
+    if line is not None and not line.take():
+        return
+    _emit_tool_line(name, principal, status, started)
+
+
+def _emit_tool_line(
+    name: Any, principal: MemoryPrincipal | None, status: str, started: float
+) -> None:
+    log.info(
+        "mcp tool call",
+        extra={
+            "tool": name if isinstance(name, str) else "",
+            "principal_type": _principal_type(principal),
+            "status": status,
+            "duration_ms": round((time.monotonic() - started) * 1000.0),
+        },
+    )
+
+
+def _handle_with_line(
+    server: MCPServer, body: dict[str, Any], principal: MemoryPrincipal, line: _OneLine
+) -> dict[str, Any] | None:
+    """Run ``server.handle`` on a worker with this call's line claim active."""
+
+    token = _CALL_LINE.set(line)
+    try:
+        return server.handle(body, principal)
+    finally:
+        _CALL_LINE.reset(token)
+
+
+async def dispatch_http(
+    server: MCPServer, body: dict[str, Any], principal: MemoryPrincipal
+) -> dict[str, Any] | None:
+    """Answer one JSON-RPC request within a bound.
+
+    ``initialize``, ``tools/list`` and ``ping`` answer on the event loop. A
+    tool call runs on the bounded pool and, past :func:`tool_timeout_seconds`,
+    answers a JSON-RPC error instead of holding the request. The worker thread
+    is not interrupted (Python cannot stop it); the call may still finish, so
+    its outcome is unknown, and a write is retried with the same
+    ``idempotency_key``.
+    """
+
+    if body.get("method") in EVENT_LOOP_METHODS:
+        return server.handle(body, principal)
+    timeout = tool_timeout_seconds()
+    started = time.monotonic()
+    line = _OneLine()
+    try:
+        return await asyncio.wait_for(
+            await_blocking(_handle_with_line, server, body, principal, line), timeout
+        )
+    except (asyncio.TimeoutError, TimeoutError):
+        params = body.get("params")
+        name = params.get("name") if isinstance(params, dict) else None
+        if line.take():
+            _emit_tool_line(name, principal, "timeout", started)
+        return server.error(
+            body.get("id"),
+            TOOL_TIMEOUT_CODE,
+            f"tool timed out after {timeout:g}s; the call may still complete, so its outcome "
+            "is unknown (retry a write with the same idempotency_key)",
+            data={"type": TOOL_TIMEOUT_TYPE, "timeout_seconds": timeout},
+        )
 
 
 # /healthz and /readyz run on their own pool. Sharing the tool pool would queue
@@ -831,7 +1047,7 @@ def create_http_app(runtime: MemoryRuntime) -> Any:
             # A stateless server has nothing to update for a notification or
             # a client response; accepting it is the whole contract.
             return Response(status_code=202)
-        return JSONResponse(content=await await_blocking(server.handle, body, principal))
+        return JSONResponse(content=await dispatch_http(server, body, principal))
 
     def noncanonical_endpoint(request: Request) -> Any:
         refused = refuse_origin(request)

@@ -298,7 +298,11 @@ class IssuerKeys:
         try:
             keys = self._read_keys()
         except IssuerUnavailableError as exc:
-            self._failed_at = now
+            # Stamped after the failure, not with ``now``: a read can take two
+            # bounded fetches, and a stamp from before it would leave a backoff
+            # that has already run out, so every caller queued on the lock
+            # would read the unreachable issuer again in turn (MEM-HANG).
+            self._failed_at = self._clock()
             log.warning("issuer signing keys could not be read", extra={"reason": str(exc)})
             raise AuthenticationError(_KEYS_UNAVAILABLE) from exc
         self._failed_at = None
