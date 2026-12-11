@@ -23,7 +23,6 @@ from l9_graphite_memory.admission.normalization import NUMERIC_DECLARATIONS_KEY
 from l9_graphite_memory.admission.policy import caller_asserted_explicit
 from l9_graphite_memory.authz.hook_principal import enforce_hook_envelope, hook_tool_names
 from l9_graphite_memory.authz.org_namespace import ORG_NAMESPACE
-from l9_graphite_memory.contracts.requests import require_repository
 from l9_graphite_memory.contracts import (
     AuthorizationAction,
     CloseRequest,
@@ -66,6 +65,7 @@ from l9_graphite_memory.contracts.listing import (
     LIST_MAX_LIMIT,
     MemoryListRequest,
 )
+from l9_graphite_memory.contracts.requests import require_repository
 from l9_graphite_memory.curation.procedural import (
     PatternProceduralSynthesizer,
     ProceduralSynthesisWorker,

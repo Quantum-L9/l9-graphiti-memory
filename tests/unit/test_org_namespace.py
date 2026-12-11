@@ -322,9 +322,7 @@ def test_an_unusable_legacy_projection_is_reported_not_hidden() -> None:
     def broken() -> tuple[str, ...]:
         raise RepositoryCorpusError("projection receipt digest mismatch")
 
-    service = MemoryService(
-        InMemoryRecordStore(), NullProjection(), legacy_namespace_loader=broken
-    )
+    service = MemoryService(InMemoryRecordStore(), NullProjection(), legacy_namespace_loader=broken)
     service.initialize()
     receipt = service.search(
         _principal(read=(ORG_NAMESPACE,)), MemorySearchRequest(query="anything")
