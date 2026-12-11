@@ -30,7 +30,12 @@ def test_compatibility_write_alias_uses_canonical_service(memory_service, princi
     receipt = app.call(
         principal,
         "write",
-        {"namespace": "repo-a", "content": "MCP memory", "memory_class": "observation"},
+        {
+            "namespace": "repo-a",
+            "repository": "Quantum-L9/l9-graphiti-memory",
+            "content": "MCP memory",
+            "memory_class": "observation",
+        },
     )
     assert receipt.record_id is not None
     result = app.call(principal, "search", {"query": "MCP", "namespaces": ["repo-a"]})

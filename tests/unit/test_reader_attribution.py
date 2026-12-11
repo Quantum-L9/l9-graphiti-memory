@@ -35,6 +35,7 @@ from l9_graphite_memory.observability.logging import ACCESS_LOGGER_NAME, READ_EV
 from l9_graphite_memory.services import MemoryService
 
 NAMESPACE = "repo-a"
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
 
 
 def _service() -> MemoryService:
@@ -61,7 +62,9 @@ def _principal(agent_id: str | None, **overrides: Any) -> MemoryPrincipal:
 
 def _write(service: MemoryService, writer: MemoryPrincipal, content: str) -> UUID:
     receipt = MCPToolApplication(service).call(
-        writer, "memory.write_agent", {"namespace": NAMESPACE, "content": content}
+        writer,
+        "memory.write_agent",
+        {"namespace": NAMESPACE, "repository": REPOSITORY, "content": content},
     )
     assert receipt.status.value == "admitted", receipt
     assert receipt.record_id is not None
@@ -303,7 +306,11 @@ def _write_and_read_over_the_wire(
         http,
         tool(
             "memory.write_agent",
-            {"namespace": HOME_NAMESPACE, "content": f"cross-agent note {nonce}"},
+            {
+                "namespace": HOME_NAMESPACE,
+                "repository": REPOSITORY,
+                "content": f"cross-agent note {nonce}",
+            },
         ),
         writer,
     )

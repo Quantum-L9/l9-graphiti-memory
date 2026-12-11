@@ -39,6 +39,8 @@ from l9_graphite_memory.services.memory_service import (
 )
 from tests.unit.test_signed_assertion import canonical_provenance
 
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
+
 # ---------------------------------------------------------------------------
 # memory.write_agent tool — discovery
 # ---------------------------------------------------------------------------
@@ -85,6 +87,7 @@ def test_write_agent_allowed_class_succeeds(memory_class, memory_service, princi
         "memory.write_agent",
         {
             "namespace": "repo-a",
+            "repository": REPOSITORY,
             "content": f"agent write with class {memory_class}",
             "memory_class": memory_class,
         },
@@ -100,6 +103,7 @@ def test_write_agent_preference_class_requires_consent(memory_service, principal
         "memory.write_agent",
         {
             "namespace": "repo-a",
+            "repository": REPOSITORY,
             "content": "preference write without consent",
             "memory_class": "preference",
         },
@@ -114,7 +118,7 @@ def test_write_agent_default_class_is_observation(memory_service, principal) -> 
     receipt = app.call(
         principal,
         "memory.write_agent",
-        {"namespace": "repo-a", "content": "default class write"},
+        {"namespace": "repo-a", "repository": REPOSITORY, "content": "default class write"},
     )
     assert receipt.record_id is not None
 
@@ -132,7 +136,12 @@ def test_write_agent_alias_lesson_is_stored_as_procedural(memory_service, princi
     receipt = app.call(
         principal,
         "memory.write_agent",
-        {"namespace": "repo-a", "content": "lesson write", "memory_class": "lesson"},
+        {
+            "namespace": "repo-a",
+            "repository": REPOSITORY,
+            "content": "lesson write",
+            "memory_class": "lesson",
+        },
     )
     assert receipt.record_id is not None
 
@@ -153,7 +162,12 @@ def test_write_agent_refuses_identity_class(memory_service, principal) -> None:
         app.call(
             principal,
             "memory.write_agent",
-            {"namespace": "repo-a", "content": "who I am", "memory_class": "identity"},
+            {
+                "namespace": "repo-a",
+                "repository": REPOSITORY,
+                "content": "who I am",
+                "memory_class": "identity",
+            },
         )
 
 
@@ -172,7 +186,12 @@ def test_write_agent_disallowed_class_raises(bad_class, memory_service, principa
         app.call(
             principal,
             "memory.write_agent",
-            {"namespace": "repo-a", "content": "bad class", "memory_class": bad_class},
+            {
+                "namespace": "repo-a",
+                "repository": REPOSITORY,
+                "content": "bad class",
+                "memory_class": bad_class,
+            },
         )
 
 
@@ -189,6 +208,7 @@ def test_write_governed_without_lock_raises(memory_service, principal) -> None:
             "memory.write_governed",
             {
                 "namespace": "repo-a",
+                "repository": REPOSITORY,
                 "content": "governed write without lock",
                 "task_signature": "nonexistent-lock",
             },
@@ -207,6 +227,7 @@ def test_write_governed_with_lock_succeeds(memory_service, principal) -> None:
         "memory.write_governed",
         {
             "namespace": "repo-a",
+            "repository": REPOSITORY,
             "content": "governed write with lock",
             "task_signature": "test-lock",
         },
@@ -427,7 +448,7 @@ def _stored_trust(service, principal, **extra) -> tuple[float, tuple[str, ...]]:
     receipt = MCPToolApplication(service).call(
         principal,
         "memory.write_agent",
-        {"namespace": "repo-a", "content": "trust probe", **extra},
+        {"namespace": "repo-a", "repository": REPOSITORY, "content": "trust probe", **extra},
     )
     record = service.store.get_record(receipt.record_id)
     assert record is not None
@@ -483,7 +504,9 @@ def test_every_door_has_a_cap_and_an_unknown_door_fails_closed(auth_method, cap)
 
 def _tagged_write(service, principal, tags, tool: str = "memory.write_agent"):
     receipt = MCPToolApplication(service).call(
-        principal, tool, {"namespace": "repo-a", "content": "tag probe", "tags": tags}
+        principal,
+        tool,
+        {"namespace": "repo-a", "repository": REPOSITORY, "content": "tag probe", "tags": tags},
     )
     record = service.store.get_record(receipt.record_id)
     assert record is not None

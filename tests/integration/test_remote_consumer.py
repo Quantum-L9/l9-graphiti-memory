@@ -67,6 +67,7 @@ from tests.integration.remote_mcp_harness import (
     OUTSIDER,
     OUTSIDER_KEY,
     READER,
+    REPOSITORY,
     WRITER,
     free_port,
     identity_body,
@@ -301,6 +302,7 @@ def test_agent_write_doors_and_typed_receipts(server_url) -> None:
     agent = client.write_agent(
         {
             "namespace": HOME_NAMESPACE,
+            "repository": REPOSITORY,
             "content": "agent lane remote write",
             "memory_class": "insight",
         }
@@ -313,6 +315,7 @@ def test_agent_write_doors_and_typed_receipts(server_url) -> None:
     governed = client.write_governed(
         {
             "namespace": HOME_NAMESPACE,
+            "repository": REPOSITORY,
             "content": "governed remote write",
             "task_signature": signature,
         }
@@ -327,7 +330,9 @@ def test_agent_write_doors_and_typed_receipts(server_url) -> None:
     assert record.provenance.source_agent_id == WRITER
     bundle = client.hydrate(HydrationRequest(task="remote write", namespaces=(HOME_NAMESPACE,)))
     assert bundle.sections
-    closed = client.close(CloseRequest(namespace=HOME_NAMESPACE, summary="typed close"))
+    closed = client.close(
+        CloseRequest(namespace=HOME_NAMESPACE, summary="typed close", repository=REPOSITORY)
+    )
     assert closed.status.value == "complete"
     assert closed.record_id is not None
 

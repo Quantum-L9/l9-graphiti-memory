@@ -240,6 +240,7 @@ def test_installed_wheel_serves_remote_mcp_to_signed_agents(
         FOREIGN_NAMESPACE,
         HOME_NAMESPACE,
         READER,
+        REPOSITORY,
         WRITER,
         credentials,
         free_port,
@@ -308,7 +309,11 @@ def test_installed_wheel_serves_remote_mcp_to_signed_agents(
             post(
                 tool(
                     "memory.write_agent",
-                    {"namespace": HOME_NAMESPACE, "content": "heron wades in the mill pond"},
+                    {
+                        "namespace": HOME_NAMESPACE,
+                        "repository": REPOSITORY,
+                        "content": "heron wades in the mill pond",
+                    },
                 )
             ).json()
         )
@@ -323,7 +328,14 @@ def test_installed_wheel_serves_remote_mcp_to_signed_agents(
 
         denied = tool_payload(
             post(
-                tool("memory.write_agent", {"namespace": FOREIGN_NAMESPACE, "content": "no grant"})
+                tool(
+                    "memory.write_agent",
+                    {
+                        "namespace": FOREIGN_NAMESPACE,
+                        "repository": REPOSITORY,
+                        "content": "no grant",
+                    },
+                )
             ).json()
         )
         assert (denied["status"], denied["record_id"]) == ("rejected", None)

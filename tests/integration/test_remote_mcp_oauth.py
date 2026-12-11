@@ -46,6 +46,7 @@ from tests.integration.remote_mcp_harness import (
     ALLOWED_ORIGIN,
     FORBIDDEN_ORIGIN,
     HOME_NAMESPACE,
+    REPOSITORY,
     WRITER,
     credentials,
     mcp_headers,
@@ -198,6 +199,7 @@ def test_a_valid_token_initializes_lists_tools_and_reads(client, issuer, service
         "memory.write_agent",
         {
             "namespace": HOME_NAMESPACE,
+            "repository": REPOSITORY,
             "content": "The OAuth door admits an audience-bound token.",
         },
     )
@@ -318,7 +320,10 @@ def test_a_forbidden_origin_is_refused_before_the_token_is_read(client, issuer) 
 def test_an_oauth_write_is_refused_because_a_subject_is_not_an_actor(client, issuer) -> None:
     response = _post(
         client,
-        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": "hello"}),
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, "content": "hello"},
+        ),
         token=issuer.access_token(),
     )
     assert response.status_code == 200, response.text
@@ -549,7 +554,10 @@ def test_a_bound_subject_and_client_write_is_admitted_over_the_wire(
 ) -> None:
     response = _post(
         bound_client,
-        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": "bound write"}),
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, "content": "bound write"},
+        ),
         token=issuer.access_token(),
     )
     assert response.status_code == 200, response.text
@@ -562,7 +570,10 @@ def test_a_bound_subject_and_client_write_is_admitted_over_the_wire(
 def test_an_unbound_pair_is_still_refused_over_the_wire(bound_client, issuer) -> None:
     response = _post(
         bound_client,
-        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": "x"}),
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, "content": "x"},
+        ),
         token=issuer.access_token(azp="another-public-client"),
     )
     error = response.json()["error"]
@@ -633,7 +644,10 @@ def test_a_bound_hook_client_lists_only_its_tools(hook_client, issuer) -> None:
 def test_a_bound_hook_client_writes_with_hook_provenance(hook_client, issuer, service) -> None:
     response = _post(
         hook_client,
-        tool("memory.ingest", {"namespace": HOME_NAMESPACE, "content": "hook close note"}),
+        tool(
+            "memory.ingest",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, "content": "hook close note"},
+        ),
         token=_hook_token(issuer),
     )
     assert response.status_code == 200, response.text
@@ -648,7 +662,10 @@ def test_a_bound_hook_client_writes_with_hook_provenance(hook_client, issuer, se
 def test_a_bound_hook_client_cannot_use_the_agent_lane(hook_client, issuer) -> None:
     response = _post(
         hook_client,
-        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": "x"}),
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, "content": "x"},
+        ),
         token=_hook_token(issuer),
     )
     error = response.json()["error"]
@@ -675,7 +692,10 @@ def test_an_unbound_client_credentials_token_is_still_refused(
 def test_a_person_token_is_unchanged_beside_a_hook_binding(hook_client, issuer, service) -> None:
     response = _post(
         hook_client,
-        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": "person write"}),
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, "content": "person write"},
+        ),
         token=issuer.access_token(),
     )
     receipt = tool_payload(response.json())
@@ -733,7 +753,10 @@ def _claude_write(http: Any, issuer: FakeIssuer, content: str) -> dict[str, Any]
 
     response = _post(
         http,
-        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": content}),
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, "content": content},
+        ),
         token=issuer.access_token(sub=SUBJECT, azp=CLAUDE_CLIENT),
     )
     assert response.status_code == 200, response.text
@@ -803,7 +826,12 @@ def test_claude_writes_and_cursor_reads_back_for_one_subject(
         cross_agent_client,
         tool(
             "memory.write_agent",
-            {"namespace": HOME_NAMESPACE, "content": f"cursor dry run {nonce}", "dry_run": True},
+            {
+                "namespace": HOME_NAMESPACE,
+                "repository": REPOSITORY,
+                "content": f"cursor dry run {nonce}",
+                "dry_run": True,
+            },
         ),
         token=cursor_token,
     )
@@ -838,7 +866,10 @@ BOUND_SURFACE = ACTORS[SUBJECT][CLIENT_ID]["surface_ref"]
 def _bound_write(http: Any, issuer: FakeIssuer, **arguments: Any) -> dict[str, Any]:
     response = _post(
         http,
-        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, **arguments}),
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, **arguments},
+        ),
         token=issuer.access_token(),
     )
     assert response.status_code == 200, response.text
@@ -906,6 +937,7 @@ def test_a_seeded_github_token_is_stored_redacted_on_the_oauth_door(
             "memory.write_agent",
             {
                 "namespace": HOME_NAMESPACE,
+                "repository": REPOSITORY,
                 "content": f"ci pushes with {SEEDED_GITHUB_TOKEN} on the oauth door",
             },
         ),
@@ -923,6 +955,7 @@ def test_a_seeded_github_token_is_stored_redacted_on_the_hook_door(
             "memory.ingest",
             {
                 "namespace": HOME_NAMESPACE,
+                "repository": REPOSITORY,
                 "content": f"hook close note: ci pushes with {SEEDED_GITHUB_TOKEN}",
             },
         ),
@@ -938,7 +971,10 @@ def test_a_seeded_github_token_is_stored_redacted_on_the_hook_door(
 def _oauth_write(http: Any, token: str, content: str) -> str:
     response = _post(
         http,
-        tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": content}),
+        tool(
+            "memory.write_agent",
+            {"namespace": HOME_NAMESPACE, "repository": REPOSITORY, "content": content},
+        ),
         token=token,
     )
     assert response.status_code == 200, response.text
