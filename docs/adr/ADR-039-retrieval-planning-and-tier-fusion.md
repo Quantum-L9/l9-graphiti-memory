@@ -270,10 +270,16 @@ now ships, but only where pg_trgm is already installed. Memory never runs
 - **Predicate.** The EXISTS-over-`unnest` form with `strpos` could not be
   served by any index. The PostgreSQL pre-filter is now
   `lower(content COLLATE "C") LIKE ANY (%s::text[])`, or the same on
-  `COALESCE(assertion_json, '')`, over one bound array of `%needle%` patterns.
-  Each needle's backslash, `%` and `_` are escaped, so `LIKE` is exact
-  substring containment, the same test as `strpos(...) > 0`. The superset
-  semantics above are unchanged.
+  `COALESCE(assertion_json, '')`, over one bound array of `%term%` patterns.
+  Each term's backslash, `%` and `_` are escaped, so `LIKE` is exact
+  substring containment, the same test as `strpos(...) > 0`. The two
+  Unicode-fold needles (U+0130, U+212A) are single characters with no
+  trigram. In the array, they would turn every indexed search into a
+  full-index scan (#337 review). They are therefore tested by their own arm,
+  `content ~ '[İK]'`, built from the fold constant. Raw content is the same
+  test as before: an ASCII-only `lower` leaves both characters unchanged, and
+  the serialized assertion never holds them unescaped. The superset semantics
+  above are unchanged.
 - **Index.** Schema initialization looks for pg_trgm in `pg_extension`. If it
   is present, initialization creates `idx_records_content_trgm` and
   `idx_records_assertion_trgm`, GIN indexes on exactly those two expressions
