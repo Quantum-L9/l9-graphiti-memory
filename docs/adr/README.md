@@ -134,6 +134,7 @@ This directory is the binding decision ledger for the v2 memory replatform. The 
 | ADR-108 | [Envelope-Bound Hook Principal Over Client Credentials](ADR-108-envelope-bound-hook-principal.md) | Proposed; accepted when merged by the decision owner |
 | ADR-109 | [Hook-Written Continuations Append; Supersession Stays With MAINTAIN](ADR-109-hook-continuation-supersession.md) | Accepted (2026-12-11) |
 | ADR-110 | [Reuse Attribution Dimensions](ADR-110-reuse-attribution-dimensions.md) | Proposed; accepted when merged by the decision owner |
+| ADR-111 | [Organization Namespace](ADR-111-organization-namespace.md) | Proposed; accepted when merged by the decision owner; amends ADR-006 and ADR-107 |
 
 ## Pending target amendments (Memory 3.0.0)
 
@@ -190,4 +191,4 @@ Run:
 python tools/assurance/validate_adrs.py
 ```
 
-The validator requires a contiguous ADR-001 through ADR-110 ledger and all mandatory sections.
+The validator requires a contiguous ADR-001 through ADR-111 ledger and all mandatory sections.

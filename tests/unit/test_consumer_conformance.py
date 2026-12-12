@@ -235,13 +235,23 @@ def test_hydrate_fan_in_across_authorized_namespaces(memory_service, principal) 
     assert any(section.record_ids for section in result.sections)
 
 
-def test_hydrate_with_one_unauthorized_namespace_fails_whole_request(
+def test_hydrate_with_one_unauthorized_namespace_reads_the_rest_and_reports_it(
+    memory_service, principal
+) -> None:
+    # ADR-111 decision e (filter-and-report) replaces the whole-request refusal.
+    result = memory_service.hydrate(
+        principal, HydrationRequest(task="resume", namespaces=("repo-a", "repo-b"))
+    )
+    assert "repo-a" in result.namespaces_authorized
+    assert "repo-b" not in result.namespaces_authorized
+    assert result.namespaces_refused == ("repo-b",)
+
+
+def test_hydrate_with_no_authorized_namespace_fails_whole_request(
     memory_service, principal
 ) -> None:
     with pytest.raises(AuthorizationError, match="repo-b"):
-        memory_service.hydrate(
-            principal, HydrationRequest(task="resume", namespaces=("repo-a", "repo-b"))
-        )
+        memory_service.hydrate(principal, HydrationRequest(task="resume", namespaces=("repo-b",)))
 
 
 # ---------------------------------------------------------------------------
@@ -342,7 +352,12 @@ def test_mcp_rejects_unauthorized_fan_in(memory_service) -> None:
         promote_namespaces=(),
     )
     app = MCPToolApplication(memory_service)
+    # ADR-111 decision e: the unauthorized fan-in namespace is never read and
+    # is named as refused; a fan-in of only unauthorized namespaces is refused.
+    result = app.call(
+        narrow, "memory.hydrate", {"task": "resume", "namespaces": ["repo-a", "workspace"]}
+    )
+    assert "workspace" not in result.namespaces_authorized
+    assert result.namespaces_refused == ("workspace",)
     with pytest.raises(AuthorizationError, match="workspace"):
-        app.call(
-            narrow, "memory.hydrate", {"task": "resume", "namespaces": ["repo-a", "workspace"]}
-        )
+        app.call(narrow, "memory.hydrate", {"task": "resume", "namespaces": ["workspace"]})

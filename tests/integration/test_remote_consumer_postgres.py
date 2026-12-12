@@ -39,6 +39,7 @@ from tests.integration.remote_mcp_harness import (
     FOREIGN_NAMESPACE,
     HOME_NAMESPACE,
     READER,
+    REPOSITORY,
     WRITER,
     identity_body,
     seal,
@@ -148,7 +149,15 @@ def test_lifecycle_spans_server_processes_on_one_postgres_store(
         assert admitted["record_id"] in hydrated
 
         # Close through A, replay through B: one close record.
-        close = ["close", "--summary", "multi-process session", "--group-id", HOME_NAMESPACE]
+        close = [
+            "close",
+            "--summary",
+            "multi-process session",
+            "--group-id",
+            HOME_NAMESPACE,
+            "--repository",
+            REPOSITORY,
+        ]
         close += ["--session-id", "mp-1", "--idempotency-key", close_key]
         code, first, err = consumer(url_a, WRITER, close)
         assert code == 0, err
@@ -174,7 +183,16 @@ def test_lifecycle_spans_server_processes_on_one_postgres_store(
 
         # Grants are the server's, whichever process answers.
         code, refused, _ = consumer(
-            url_b, READER, ["write", "the reader writes", "--group-id", HOME_NAMESPACE]
+            url_b,
+            READER,
+            [
+                "write",
+                "the reader writes",
+                "--group-id",
+                HOME_NAMESPACE,
+                "--repository",
+                REPOSITORY,
+            ],
         )
         assert code == 2
         assert refused["status"] == "rejected"
@@ -195,7 +213,18 @@ def test_records_outlive_server_processes_and_a_stopped_server_is_not_answered_l
     content = f"durable remote record {uuid.uuid4().hex}"
     with server(tmp_path, schema, root=import_root) as (url_a, _):
         code, written, err = consumer(
-            url_a, WRITER, ["write", content, "--group-id", HOME_NAMESPACE, "--kind", "decision"]
+            url_a,
+            WRITER,
+            [
+                "write",
+                content,
+                "--group-id",
+                HOME_NAMESPACE,
+                "--repository",
+                REPOSITORY,
+                "--kind",
+                "decision",
+            ],
         )
         assert code == 0, err
     stopped_url = url_a
@@ -232,7 +261,14 @@ def test_read_selectors_cross_the_wire_and_filter_on_the_shared_store(
             code, receipt, err = consumer(
                 url,
                 WRITER,
-                ["write", f"selector wire {marker} {key}", "--group-id", HOME_NAMESPACE]
+                [
+                    "write",
+                    f"selector wire {marker} {key}",
+                    "--group-id",
+                    HOME_NAMESPACE,
+                    "--repository",
+                    REPOSITORY,
+                ]
                 + ["--idempotency-key", key],
             )
             assert code == 0, err
@@ -341,7 +377,16 @@ def test_a_pinned_3_1_0_client_searches_this_server(
     marker = uuid.uuid4().hex[:12]
     with server(tmp_path, schema, root=import_root) as (url, _):
         code, written, err = writer(
-            url, WRITER, ["write", f"pinned client {marker}", "--group-id", HOME_NAMESPACE]
+            url,
+            WRITER,
+            [
+                "write",
+                f"pinned client {marker}",
+                "--group-id",
+                HOME_NAMESPACE,
+                "--repository",
+                REPOSITORY,
+            ],
         )
         assert code == 0, err
         code, found, err = old_client(

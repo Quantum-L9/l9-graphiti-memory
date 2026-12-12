@@ -96,6 +96,8 @@ AGENT_KEYS = {
 OUTSIDER_KEY = "outsider-signing-key-0123456789abcd"
 HOME_NAMESPACE = "repo-a"
 FOREIGN_NAMESPACE = "repo-b"
+#: The ``owner/name`` every MCP write and close names (ADR-111).
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
 AGENT_GRANTS = {
     WRITER: {
         "roles": ["implementer", "memory-client"],
