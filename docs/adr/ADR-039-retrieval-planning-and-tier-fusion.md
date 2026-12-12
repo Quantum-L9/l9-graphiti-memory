@@ -352,3 +352,39 @@ runs against PostgreSQL 16 and covers:
 - a search blocked by a held table lock, which fails within each bound with
   the failure in the receipt;
 - bounded and wide reads returning the same hits.
+
+### Startup, error class and settings (MEM-FIX-CARRY, 2026-12-12)
+
+From the master's audit of #330 (comment 7636800428):
+
+- **Startup waits for a concurrent initializer.** Schema initialization takes
+  two blocking advisory locks on purpose: the schema-init lock and the
+  schema-9 backfill lock. A second process therefore waits for the first.
+  Under the session `lock_timeout`, a slow first initializer made the second
+  fail startup with `StoreError`. The initialization transaction now runs
+  `SET LOCAL lock_timeout = 0`. The waiting lock statement itself is also
+  exempt from `statement_timeout` (audit F1 on #335): with only
+  `lock_timeout` lifted, the 30 s session `statement_timeout` still cancelled
+  a second initializer waiting longer than that. `_wait_for_startup_lock`
+  sets `statement_timeout` to 0 for the wait alone and restores the session
+  value at once, so every DDL, migration and backfill statement after it stays
+  bounded. Every other transaction keeps the session `lock_timeout`. The governed-write snapshot lock
+  (`_require_phase_lock_snapshot`) is not a startup path and stays bounded.
+- **Error class.** A statement cancelled by `lock_timeout` or
+  `statement_timeout` outside an active retrieval deadline surfaces as the base
+  `StoreError`, not `StoreConnectionError`. A failed or timed-out connect
+  surfaces as `StoreConnectionError`. A remote consumer cannot retry its way
+  past either within the call. The Cursor-Governance client (CG-HOSTED-HARDEN
+  S1) must treat both as `UNAVAILABLE`, never as an empty result.
+- **Settings.** The bounds remain constructor arguments. Exposing them as
+  `L9_MEMORY_POSTGRES_*` settings touches the configuration models, the loader
+  and the store factory, so it is a follow-up for the configuration owner.
+
+`tests/regression/test_mem_fix_carry_pg_startup_bounds.py` covers this section
+against PostgreSQL 16:
+
+- an initializer waits out a held schema-init lock and a held backfill lock;
+  without the exemption both failed at a 200 ms `lock_timeout`;
+- ordinary reads keep the session `lock_timeout`;
+- a connect to a server that accepts TCP and never answers fails within
+  `connect_timeout`, where an unbounded connect is still waiting after 15 s.

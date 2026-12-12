@@ -574,6 +574,25 @@ class PostgresRecordStore:
 
     # -- lifecycle ------------------------------------------------------------
 
+    def _wait_for_startup_lock(
+        self, tx: Any, statement: str, params: tuple[Any, ...] | None = None
+    ) -> None:
+        """Wait, unbounded, for a startup advisory lock another initializer holds.
+
+        The schema-init and schema-9 backfill locks make a second initializer
+        wait for the first on purpose. A first initializer migrating a large
+        store can hold them past any fixed bound, so neither ``lock_timeout``
+        (exempted for the whole initialization transaction) nor the session
+        ``statement_timeout`` may cancel this one statement. The statement
+        bound is lifted for the wait only and restored to the session value at
+        once, so every DDL, migration and backfill statement after it stays
+        bounded (MEM-FIX-CARRY, audit F1 on #335).
+        """
+
+        tx.execute("SET LOCAL statement_timeout = 0")
+        tx.execute(statement, params)
+        tx.execute("SET LOCAL statement_timeout = %s", (self.statement_timeout_ms,))
+
     def initialize(self) -> None:
         statements = [
             """
@@ -779,14 +798,26 @@ class PostgresRecordStore:
         psycopg2 = _driver()
         try:
             with self._transaction() as tx:
+                # Initialization waits for a concurrent initializer on purpose:
+                # the schema-init and schema-9 backfill advisory locks below
+                # are blocking waits, and a migration on a large store can hold
+                # them past the session lock_timeout. The session bound would
+                # then fail startup with StoreError although the other
+                # initializer is making progress. This transaction alone runs
+                # with no lock_timeout. The two advisory-lock waits also run
+                # with no statement_timeout (_wait_for_startup_lock); every
+                # other statement in it keeps the session statement_timeout
+                # (MEM-FIX-CARRY, #330 audit and #335 audit F1).
+                tx.execute("SET LOCAL lock_timeout = 0")
                 # Concurrent `CREATE ... IF NOT EXISTS` races in the catalog:
                 # two processes cold-starting on one empty schema would fail
                 # with a pg_type unique violation. The transaction-scoped
                 # advisory lock, keyed to the schema, makes the second
                 # initializer wait and then find the tables in place.
-                tx.execute(
+                self._wait_for_startup_lock(
+                    tx,
                     "SELECT pg_advisory_xact_lock(hashtextextended("
-                    "'l9-memory-schema-init:' || coalesce(current_schema(), ''), 0))"
+                    "'l9-memory-schema-init:' || coalesce(current_schema(), ''), 0))",
                 )
                 # Fails closed before any DDL on a newer schema (F03). On the
                 # current or an older one every statement below re-asserts its
@@ -871,7 +902,9 @@ class PostgresRecordStore:
         initializers (ADR-095).
         """
 
-        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("schema-9-backfill",))
+        self._wait_for_startup_lock(
+            tx, "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("schema-9-backfill",)
+        )
         tx.execute("SELECT 1 FROM schema_migrations WHERE version = %s", (_SCHEMA_VERSION,))
         if tx.fetchone() is not None:
             return

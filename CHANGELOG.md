@@ -17,6 +17,12 @@ Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the l
   session sets `lock_timeout` (10 000 ms), and the search-window read sets its own `statement_timeout`
   (10 000 ms). A search cancelled by its bound returns a `FAILED` receipt naming the store and `lexical-ranking`
   failures instead of waiting out the 30 s session timeout. A `pg_trgm` index for the pre-filter is a follow-up.
+- MEM-FIX-CARRY: schema initialization and the schema-9 backfill wait out a concurrent initializer's advisory
+  locks instead of failing startup at the session `lock_timeout` or `statement_timeout` (that transaction alone
+  runs with no `lock_timeout`, and the two lock waits alone with no `statement_timeout`; every other statement
+  stays bounded). `publish.yml` runs one publish per release tag at a time
+  (a tag push and the release dispatch share one group, never cancelled mid-upload), and each `release.yml` stage
+  after `resolve` is serialized per version.
 
 ## 3.4.8 - 2026-12-11
 
