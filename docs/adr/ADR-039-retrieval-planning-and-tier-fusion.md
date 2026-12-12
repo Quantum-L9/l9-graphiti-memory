@@ -352,3 +352,71 @@ runs against PostgreSQL 16 and covers:
 - a search blocked by a held table lock, which fails within each bound with
   the failure in the receipt;
 - bounded and wide reads returning the same hits.
+
+### Startup, error class and settings (MEM-FIX-CARRY, 2026-12-12)
+
+From the master's audit of #330 (comment 7636800428):
+
+- **Startup waits for a concurrent initializer.** Schema initialization takes
+  two blocking advisory locks on purpose: the schema-init lock and the
+  schema-9 backfill lock. A second process therefore waits for the first.
+  Under the session `lock_timeout`, a slow first initializer made the second
+  fail startup with `StoreError`. The initialization transaction now runs
+  `SET LOCAL lock_timeout = 0`. The waiting lock statement itself is also
+  exempt from `statement_timeout` (audit F1 on #335): with only
+  `lock_timeout` lifted, the 30 s session `statement_timeout` still cancelled
+  a second initializer waiting longer than that. `_wait_for_startup_lock`
+  runs the wait alone under `startup_lock_timeout_ms` (default 600 000 ms,
+  MEM-CONV-335 F02) and restores the session value at once, so every DDL, migration and backfill statement after it stays
+  bounded. Every other transaction keeps the session `lock_timeout`. The governed-write snapshot lock
+  (`_require_phase_lock_snapshot`) is not a startup path and stays bounded.
+- **The startup wait is finite (MEM-CONV-335 F02).** Nothing outside the
+  process bounds a stalled initializer: the image `HEALTHCHECK` only marks the
+  container unhealthy, the compose `restart: unless-stopped` policy reacts to an
+  exit, never a hang, and the carrier loop restarts only an exited process. A
+  lock holder that never releases, such as a session idle in transaction,
+  would hold a restarting container unready forever. Each advisory-lock wait
+  therefore runs under `startup_lock_timeout_ms` (default 600 000 ms, a
+  positive integer like every other bound): long enough for a legitimate
+  migration, after which startup fails with `StoreError` and the process
+  exits for the restart policy to act on.
+- **Error class.** A statement cancelled by `lock_timeout` or
+  `statement_timeout` outside an active retrieval deadline surfaces as the base
+  `StoreError`, not `StoreConnectionError`. A failed or timed-out connect
+  surfaces as `StoreConnectionError`. A remote consumer cannot retry its way
+  past either within the call. The Cursor-Governance client (CG-HOSTED-HARDEN
+  S1) must treat both as `UNAVAILABLE`, never as an empty result.
+- **Settings.** The bounds remain constructor arguments. Exposing them as
+  `L9_MEMORY_POSTGRES_*` settings touches the configuration models, the loader
+  and the store factory, so it is a follow-up for the configuration owner.
+
+`tests/regression/test_mem_fix_carry_pg_startup_bounds.py` covers this section
+against PostgreSQL 16:
+
+- an initializer waits out a held schema-init lock and a held backfill lock;
+  without the exemption both failed at a 200 ms `lock_timeout`;
+- ordinary reads keep the session `lock_timeout`;
+- a connect to a server that accepts TCP and never answers fails within
+  `connect_timeout`, where an unbounded connect is still waiting after 15 s.
+
+### Settings (MEM-PG-SETTINGS, 2026-12-12)
+
+This supersedes the **Settings** bullet above, which recorded the work as a
+follow-up. The PostgreSQL bounds are now settings, loaded like
+`L9_MEMORY_POSTGRES_STATEMENT_TIMEOUT_MS` and passed by `build_store`:
+
+| Environment | Setting | Default | Range |
+|---|---|---|---|
+| `L9_MEMORY_POSTGRES_CONNECT_TIMEOUT_S` | `postgres_connect_timeout_s` | 10 | 1–300 |
+| `L9_MEMORY_POSTGRES_LOCK_TIMEOUT_MS` | `postgres_lock_timeout_ms` | 10 000 | 100–600 000 |
+| `L9_MEMORY_POSTGRES_SEARCH_STATEMENT_TIMEOUT_MS` | `postgres_search_statement_timeout_ms` | 10 000 | 1 000–600 000 |
+| `L9_MEMORY_POSTGRES_STARTUP_LOCK_TIMEOUT_MS` | `postgres_startup_lock_timeout_ms` | 600 000 | 1 000–3 600 000 |
+
+The defaults equal the store's `DEFAULT_*` constants, so an unset deployment is
+unchanged. A value outside its range, zero included, or a value that is not
+an integer fails startup with `ConfigurationError`. Zero is refused because
+PostgreSQL and libpq read it as "no limit". The search bound still never
+exceeds `postgres_statement_timeout_ms` for a read (the `_cursor` rule from
+the #330 review). `tests/unit/test_mem_pg_settings.py` covers
+the defaults, the environment values reaching the store through `build_store`,
+and the refused values.

@@ -501,7 +501,10 @@ def test_plan_for_a_finished_release_changes_nothing(
         ({"tag": ("tag", "f" * 40)}, "peels to"),
         ({"pypi": _pypi([(WHEEL, "c" * 64), (SDIST, "d" * 64)])}, "is not the admitted"),
         ({"release": {"tag_name": TAG}}, "assets were not downloaded"),
-        ({"pypi": _pypi([])}, "does not list the admitted file"),
+        # PyPI files come only from publish.yml on the tag: any PyPI state for
+        # the version without the tag refuses (MEM-CONV-335 F01 made an
+        # empty or partial PyPI state otherwise recoverable).
+        ({"pypi": _pypi([])}, "but the tag is absent"),
     ],
     ids=["tag-mismatch", "pypi-differs", "release-unverifiable", "pypi-empty"],
 )

@@ -109,6 +109,12 @@ DEFAULT_LOCK_TIMEOUT_MS = 10_000
 #: ``statement_timeout`` for one search-window read; tighter than the
 #: session-wide ``statement_timeout`` because the lexical pre-filter is unindexed.
 DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS = 10_000
+#: ``statement_timeout`` for each startup advisory-lock wait (schema init and
+#: schema-9 backfill). Long, so a concurrent initializer migrating a large
+#: store finishes first; finite, so a holder that never releases fails startup
+#: with ``StoreError`` instead of hanging it. Neither the container healthcheck
+#: nor the restart policy bounds a stalled initializer (MEM-CONV-335 F02).
+DEFAULT_STARTUP_LOCK_TIMEOUT_MS = 600_000
 
 log = logging.getLogger("l9.memory.store.postgres")
 
@@ -412,6 +418,7 @@ class PostgresRecordStore:
         connect_timeout_s: int = DEFAULT_CONNECT_TIMEOUT_S,
         lock_timeout_ms: int = DEFAULT_LOCK_TIMEOUT_MS,
         search_statement_timeout_ms: int = DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS,
+        startup_lock_timeout_ms: int = DEFAULT_STARTUP_LOCK_TIMEOUT_MS,
     ) -> None:
         if not dsn or not dsn.strip():
             raise ConfigurationError("postgres store requires a non-empty DSN")
@@ -423,6 +430,7 @@ class PostgresRecordStore:
             ("connect_timeout_s", connect_timeout_s),
             ("lock_timeout_ms", lock_timeout_ms),
             ("search_statement_timeout_ms", search_statement_timeout_ms),
+            ("startup_lock_timeout_ms", startup_lock_timeout_ms),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ConfigurationError(f"postgres store {name} must be a positive integer")
@@ -431,6 +439,7 @@ class PostgresRecordStore:
         self.connect_timeout_s = connect_timeout_s
         self.lock_timeout_ms = lock_timeout_ms
         self.search_statement_timeout_ms = search_statement_timeout_ms
+        self.startup_lock_timeout_ms = startup_lock_timeout_ms
         self._local = threading.local()
         # Every connection any thread opened, so close() can release them all.
         # The thread-local slot alone let close() reach only the calling
@@ -573,6 +582,29 @@ class PostgresRecordStore:
                 raise
 
     # -- lifecycle ------------------------------------------------------------
+
+    def _wait_for_startup_lock(
+        self, tx: Any, statement: str, params: tuple[Any, ...] | None = None
+    ) -> None:
+        """Wait, under the long startup bound, for a startup advisory lock.
+
+        The schema-init and schema-9 backfill locks make a second initializer
+        wait for the first on purpose. A first initializer migrating a large
+        store can hold them past the ordinary bounds, so neither
+        ``lock_timeout`` (exempted for the whole initialization transaction)
+        nor the session ``statement_timeout`` may cancel this one statement.
+        It runs under ``startup_lock_timeout_ms`` instead: long enough for a
+        legitimate migration, finite so a holder that never releases fails
+        startup with ``StoreError`` rather than hanging it, since nothing
+        outside the process restarts a stalled initializer (MEM-CONV-335 F02).
+        The session value is restored at once, so every DDL, migration and
+        backfill statement after the wait stays bounded (MEM-FIX-CARRY, audit
+        F1 on #335).
+        """
+
+        tx.execute("SET LOCAL statement_timeout = %s", (self.startup_lock_timeout_ms,))
+        tx.execute(statement, params)
+        tx.execute("SET LOCAL statement_timeout = %s", (self.statement_timeout_ms,))
 
     def initialize(self) -> None:
         statements = [
@@ -779,14 +811,27 @@ class PostgresRecordStore:
         psycopg2 = _driver()
         try:
             with self._transaction() as tx:
+                # Initialization waits for a concurrent initializer on purpose:
+                # the schema-init and schema-9 backfill advisory locks below
+                # are blocking waits, and a migration on a large store can hold
+                # them past the session lock_timeout. The session bound would
+                # then fail startup with StoreError although the other
+                # initializer is making progress. This transaction alone runs
+                # with no lock_timeout. The two advisory-lock waits run under
+                # the long startup_lock_timeout_ms (_wait_for_startup_lock);
+                # every other statement in it keeps the session
+                # statement_timeout (MEM-FIX-CARRY, #330 audit and #335 audit
+                # F1; MEM-CONV-335 F02).
+                tx.execute("SET LOCAL lock_timeout = 0")
                 # Concurrent `CREATE ... IF NOT EXISTS` races in the catalog:
                 # two processes cold-starting on one empty schema would fail
                 # with a pg_type unique violation. The transaction-scoped
                 # advisory lock, keyed to the schema, makes the second
                 # initializer wait and then find the tables in place.
-                tx.execute(
+                self._wait_for_startup_lock(
+                    tx,
                     "SELECT pg_advisory_xact_lock(hashtextextended("
-                    "'l9-memory-schema-init:' || coalesce(current_schema(), ''), 0))"
+                    "'l9-memory-schema-init:' || coalesce(current_schema(), ''), 0))",
                 )
                 # Fails closed before any DDL on a newer schema (F03). On the
                 # current or an older one every statement below re-asserts its
@@ -871,7 +916,9 @@ class PostgresRecordStore:
         initializers (ADR-095).
         """
 
-        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("schema-9-backfill",))
+        self._wait_for_startup_lock(
+            tx, "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("schema-9-backfill",)
+        )
         tx.execute("SELECT 1 FROM schema_migrations WHERE version = %s", (_SCHEMA_VERSION,))
         if tx.fetchone() is not None:
             return
