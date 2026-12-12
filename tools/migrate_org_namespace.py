@@ -50,8 +50,10 @@ from l9_graphite_memory.contracts import (
     MemoryWriteRequest,
     WriteStatus,
 )
+from l9_graphite_memory.errors import L9MemoryError
 from l9_graphite_memory.repository_corpus import load_repository_corpus
 from l9_graphite_memory.services import MemoryService
+from l9_graphite_memory.services.corrections import CORRECTS_TAG_PREFIX
 
 MIGRATION_KEY_PREFIX = "org-migration:"
 #: Metadata the admission recomputes; copying it would assert a stale verdict.
@@ -71,6 +73,11 @@ class NamespaceReport:
     rejected: int = 0
     quarantined: int = 0
     refused_rows: int = 0
+    #: Records whose ``corrects:`` tag(s) the copy drops (see ``_copy_request``).
+    corrections_unlinked: int = 0
+    #: Records whose copy the service refused with an error; the run continues.
+    errors: int = 0
+    first_error: str | None = None
     skipped: str | None = None
 
 
@@ -82,7 +89,16 @@ class MigrationReport:
 
     @property
     def totals(self) -> dict[str, int]:
-        keys = ("records", "to_copy", "copied", "already_migrated", "rejected", "quarantined")
+        keys = (
+            "records",
+            "to_copy",
+            "copied",
+            "already_migrated",
+            "rejected",
+            "quarantined",
+            "corrections_unlinked",
+            "errors",
+        )
         return {key: sum(getattr(item, key) for item in self.namespaces) for key in keys}
 
     def as_dict(self) -> dict[str, Any]:
@@ -105,6 +121,16 @@ def corpus_repository_resolver() -> RepositoryResolver:
     return mapping.get
 
 
+def _corrected_ids(record: MemoryRecord) -> tuple[str, ...]:
+    """The record ids a legacy record's ``corrects:`` tags name."""
+
+    return tuple(
+        tag.removeprefix(CORRECTS_TAG_PREFIX)
+        for tag in record.tags
+        if tag.startswith(CORRECTS_TAG_PREFIX)
+    )
+
+
 def _copy_request(record: MemoryRecord, repository: str, org_namespace: str) -> MemoryWriteRequest:
     metadata = {
         key: value for key, value in record.metadata.items() if key not in _RECOMPUTED_METADATA
@@ -113,6 +139,14 @@ def _copy_request(record: MemoryRecord, repository: str, org_namespace: str) -> 
         "record_id": str(record.record_id),
         "namespace": record.namespace,
     }
+    # A ``corrects:<id>`` tag must name a record in the write's own
+    # ``references`` (``validate_correction``), and the copy carries no
+    # references: a reference never crosses a namespace. So the tag is dropped
+    # with them, and the corrected ids are kept here for traceability. The
+    # correction chain itself stays intact in the legacy namespace (ADR-111).
+    corrected = _corrected_ids(record)
+    if corrected:
+        metadata["migrated_from"]["corrects"] = list(corrected)
     provenance = record.provenance
     if provenance.repository is None:
         provenance = provenance.model_copy(update={"repository": repository})
@@ -127,7 +161,7 @@ def _copy_request(record: MemoryRecord, repository: str, org_namespace: str) -> 
         valid_from=record.temporal.valid_from,
         valid_to=record.temporal.valid_to,
         source_observed_at=record.temporal.source_observed_at,
-        tags=record.tags,
+        tags=tuple(tag for tag in record.tags if not tag.startswith(CORRECTS_TAG_PREFIX)),
         metadata=metadata,
         idempotency_key=f"{MIGRATION_KEY_PREFIX}{record.record_id}",
         consent=record.consent,
@@ -167,15 +201,24 @@ def migrate(
             item.skipped = "namespace maps to no repository in the corpus projection"
             continue
         item.to_copy = item.records
+        item.corrections_unlinked = sum(1 for record in records if _corrected_ids(record))
         if not apply:
             continue
         if not may_maintain_org:
             item.skipped = f"principal may not MAINTAIN {org_namespace}"
             continue
         for record in records:
-            receipt = service.maintain_write(
-                principal, _copy_request(record, item.repository, org_namespace)
-            )
+            try:
+                receipt = service.maintain_write(
+                    principal, _copy_request(record, item.repository, org_namespace)
+                )
+            except L9MemoryError as exc:
+                # One record the service refuses must not abort the run: it is
+                # counted and named, and the report still completes.
+                item.errors += 1
+                if item.first_error is None:
+                    item.first_error = f"{record.record_id}: {type(exc).__name__}: {exc}"
+                continue
             if receipt.status is WriteStatus.ADMITTED:
                 item.copied += 1
             elif receipt.status is WriteStatus.DUPLICATE:
@@ -232,7 +275,8 @@ def main(argv: list[str] | None = None) -> int:
             line = (
                 f"  {item.namespace:<40} repo={item.repository or '-'} records={item.records} "
                 f"to_copy={item.to_copy} copied={item.copied} "
-                f"already={item.already_migrated} rejected={item.rejected}"
+                f"already={item.already_migrated} rejected={item.rejected} "
+                f"corrections_unlinked={item.corrections_unlinked} errors={item.errors}"
             )
             _emit(line + (f" SKIPPED: {item.skipped}" if item.skipped else ""))
         _emit(f"  totals: {report.totals}")

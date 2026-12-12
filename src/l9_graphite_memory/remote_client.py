@@ -168,7 +168,14 @@ REMOTE_BLOCKED_OPERATIONS: dict[str, str] = {
 
 
 def _read_selector_arguments(request: MemorySearchRequest | HydrationRequest) -> dict[str, Any]:
-    """The M-C1 read selectors a request sets, in wire form (unset ones omitted)."""
+    """The M-C1 and ADR-111 read selectors a request sets, in wire form.
+
+    Unset ones are omitted, so a request that uses none keeps its earlier
+    canonicalization on the wire. ``repository`` and ``prefer_repository``
+    (selectors v4) must travel, or the server answers a different request:
+    a search then fails its canonicalization check and a hydrate silently
+    drops the filter.
+    """
 
     arguments: dict[str, Any] = {}
     if request.author is not None:
@@ -177,6 +184,10 @@ def _read_selector_arguments(request: MemorySearchRequest | HydrationRequest) ->
         arguments["recorded_after"] = request.recorded_after.isoformat()
     if request.idempotency_key is not None:
         arguments["idempotency_key"] = request.idempotency_key
+    if request.repository is not None:
+        arguments["repository"] = request.repository
+    if request.prefer_repository is not None:
+        arguments["prefer_repository"] = request.prefer_repository
     return arguments
 
 

@@ -137,6 +137,16 @@ f. **Legacy alias.** A read on the organization namespace also reads the
    counted, never guessed. Legacy records are not retired by this tool. It is
    not run against production by this change.
 
+   **Correction records (MEM-ORG-NS-FIXES).** A `corrects:<id>` tag must name a
+   record in the write's own `references` (`services/corrections.py`
+   `validate_correction`), and a copy
+   carries no references. The copy therefore drops its `corrects:` tags too.
+   The corrected ids are kept in `metadata.migrated_from.corrects`, the report
+   counts such records (`corrections_unlinked`), and the correction chain stays
+   intact in the legacy namespace. A record the service refuses on admission is
+   counted (`errors`, with the first reason) and the run continues: `--apply`
+   always ends with its report.
+
 ### Grants
 
 One entry per principal. The final values for the operator (the PR body
