@@ -536,6 +536,25 @@ class PostgresRecordStore:
 
     # -- lifecycle ------------------------------------------------------------
 
+    def _wait_for_startup_lock(
+        self, tx: Any, statement: str, params: tuple[Any, ...] | None = None
+    ) -> None:
+        """Wait, unbounded, for a startup advisory lock another initializer holds.
+
+        The schema-init and schema-9 backfill locks make a second initializer
+        wait for the first on purpose. A first initializer migrating a large
+        store can hold them past any fixed bound, so neither ``lock_timeout``
+        (exempted for the whole initialization transaction) nor the session
+        ``statement_timeout`` may cancel this one statement. The statement
+        bound is lifted for the wait only and restored to the session value at
+        once, so every DDL, migration and backfill statement after it stays
+        bounded (MEM-FIX-CARRY, audit F1 on #335).
+        """
+
+        tx.execute("SET LOCAL statement_timeout = 0")
+        tx.execute(statement, params)
+        tx.execute("SET LOCAL statement_timeout = %s", (self.statement_timeout_ms,))
+
     def initialize(self) -> None:
         statements = [
             """
@@ -781,25 +800,6 @@ class PostgresRecordStore:
                 f"postgres schema initialization failed: {self._redact(str(exc))}"
             ) from exc
         self._initialized = True
-
-    def _wait_for_startup_lock(
-        self, tx: Any, statement: str, params: tuple[Any, ...] | None = None
-    ) -> None:
-        """Wait, unbounded, for a startup advisory lock another initializer holds.
-
-        The schema-init and schema-9 backfill locks make a second initializer
-        wait for the first on purpose. A first initializer migrating a large
-        store can hold them past any fixed bound, so neither ``lock_timeout``
-        (exempted for the whole initialization transaction) nor the session
-        ``statement_timeout`` may cancel this one statement. The statement
-        bound is lifted for the wait only and restored to the session value at
-        once, so every DDL, migration and backfill statement after it stays
-        bounded (MEM-FIX-CARRY, audit F1 on #335).
-        """
-
-        tx.execute("SET LOCAL statement_timeout = 0")
-        tx.execute(statement, params)
-        tx.execute("SET LOCAL statement_timeout = %s", (self.statement_timeout_ms,))
 
     def _backfill_source_selectors(self, tx: Any) -> None:
         """Schema 8 -> 9: derive selectors from existing structured metadata.
