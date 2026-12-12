@@ -25,12 +25,25 @@ release proceeds unless it exits 0:
     * tag: ``create`` when absent; ``reuse`` when ``v<version>`` is an
       annotated tag peeling to the admitted commit; otherwise refuse (never
       re-created or moved).
-    * pypi: ``publish`` when PyPI has no such version; ``skip`` when PyPI
-      lists exactly the admitted wheel and sdist digests; otherwise refuse.
+    * pypi: ``publish`` when PyPI lacks an admitted file (no such version,
+      or a partial earlier upload to recover); ``skip`` when PyPI lists
+      exactly the admitted wheel and sdist digests; refuse when PyPI holds a
+      file that is not admitted or whose sha256 differs.
     * release: ``create`` when no GitHub Release exists for the tag;
       ``verify`` when one exists, is bound to the tag, and its assets (hashed
       locally) are exactly the admitted wheel, sdist and SHA256SUMS; otherwise
       refuse. A present Release is never changed.
+
+``upload``
+    In publish.yml, after the admission gate and before PyPI. It checks that
+    ``--dist`` holds exactly the admitted bytes, then compares PyPI's files for
+    the version with the receipt digests. Any PyPI file that is not admitted,
+    duplicated or of another sha256 refuses before the upload step runs.
+    Otherwise every file PyPI already holds is the admitted file, so the upload
+    step's ``skip-existing`` skips exactly those and uploads the rest: a second
+    publish of one version is a no-op success, and a publish interrupted
+    between files resumes with the missing one (MEM-CONV-335 F01). The outputs
+    ``upload`` and ``upload_files`` name what remains to upload.
 
 ``assets``
     It checks that a directory holds exactly the admitted wheel and sdist,
@@ -107,13 +120,23 @@ def check_receipt(rows: dict[str, str], version: str, admitted_commit: str) -> l
     return failures
 
 
-def check_pypi(rows: dict[str, str], document: dict[str, Any]) -> list[str]:
-    """Failures comparing a PyPI version JSON document with the receipt."""
+def _admitted(rows: dict[str, str]) -> dict[str, str]:
+    return {rows["Wheel"]: rows["Wheel sha256"], rows["Sdist"]: rows["Sdist sha256"]}
 
-    admitted = {rows["Wheel"]: rows["Wheel sha256"], rows["Sdist"]: rows["Sdist sha256"]}
+
+def pypi_missing(rows: dict[str, str], document: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """(admitted files PyPI lacks, failures) for a PyPI version JSON document.
+
+    A failure is any state an upload cannot repair: a malformed or duplicated
+    entry, an unadmitted file, or an admitted file name with another sha256.
+    An admitted file PyPI lacks is not a failure here; it is what remains to
+    upload.
+    """
+
+    admitted = _admitted(rows)
     urls = document.get("urls")
     if not isinstance(urls, list):
-        return ["PyPI document has no 'urls' list"]
+        return [], ["PyPI document has no 'urls' list"]
     published: dict[str, str] = {}
     failures: list[str] = []
     for entry in urls:
@@ -127,12 +150,20 @@ def check_pypi(rows: dict[str, str], document: dict[str, Any]) -> list[str]:
         published[name] = digest
     for name in sorted(set(published) - set(admitted)):
         failures.append(f"PyPI lists an unadmitted file: {name}")
+    missing: list[str] = []
     for name, digest in sorted(admitted.items()):
         if name not in published:
-            failures.append(f"PyPI does not list the admitted file {name}")
+            missing.append(name)
         elif published[name] != digest:
             failures.append(f"PyPI {name} sha256 {published[name]} is not the admitted {digest}")
-    return failures
+    return missing, failures
+
+
+def check_pypi(rows: dict[str, str], document: dict[str, Any]) -> list[str]:
+    """Failures unless PyPI lists exactly the admitted files and digests."""
+
+    missing, failures = pypi_missing(rows, document)
+    return failures + [f"PyPI does not list the admitted file {name}" for name in missing]
 
 
 DEFAULT_EPOCH = "1784592000"
@@ -196,12 +227,35 @@ def tag_state(tag: str, ref: Any, tag_object: Any) -> tuple[str | None, str | No
 def decide_pypi(
     rows: dict[str, str], document: dict[str, Any] | None
 ) -> tuple[str | None, list[str]]:
-    """``publish`` when absent, ``skip`` when the digests are admitted, else refuse."""
+    """``publish`` while an admitted file is absent, ``skip`` when all equal, else refuse.
+
+    A partial earlier upload (one admitted file present with the admitted
+    digest, the other absent) is ``publish``: publish.yml checks the present
+    file's digest and uploads only the absent one, so the release recovers instead of refusing
+    for ever (MEM-CONV-335 F01).
+    """
 
     if document is None:
         return "publish", []
-    failures = check_pypi(rows, document)
-    return (None, failures) if failures else ("skip", [])
+    missing, failures = pypi_missing(rows, document)
+    if failures:
+        return None, failures
+    return ("publish", []) if missing else ("skip", [])
+
+
+def plan_upload(
+    rows: dict[str, str], document: dict[str, Any] | None, dist: Path
+) -> tuple[list[str], list[str]]:
+    """(admitted files to upload, failures) for one publish.yml run."""
+
+    failures = check_assets(rows, dist, sums_required=False)
+    if document is None:
+        return ([] if failures else sorted(_admitted(rows))), failures
+    if not isinstance(document, dict):
+        return [], [*failures, "the PyPI document is not a JSON object"]
+    missing, pypi_failures = pypi_missing(rows, document)
+    failures += pypi_failures
+    return ([] if failures else missing), failures
 
 
 def check_assets(rows: dict[str, str], directory: Path, *, sums_required: bool) -> list[str]:
@@ -280,7 +334,9 @@ def plan(args: argparse.Namespace, rows: dict[str, str]) -> tuple[dict[str, str]
     pypi_action, pypi_failures = decide_pypi(rows, pypi_doc)
     release_action, release_failures = decide_release(rows, tag, release_doc, args.release_assets)
     failures += pypi_failures + release_failures
-    if tag_action == "create" and (pypi_action == "skip" or release_action == "verify"):
+    # PyPI files only come from publish.yml on the tag, so any PyPI file for
+    # this version, a partial upload included, without the tag is not admitted.
+    if tag_action == "create" and (pypi_doc is not None or release_action == "verify"):
         failures.append("PyPI or a Release already holds this version, but the tag is absent")
     decisions = {
         "tag_action": tag_action or "",
@@ -300,6 +356,22 @@ def _write_outputs(path: Path, rows: dict[str, str]) -> None:
             ("sdist_sha256", "Sdist sha256"),
         ):
             handle.write(f"{output}={rows[key]}\n")
+
+
+def _decide_upload(
+    args: argparse.Namespace, rows: dict[str, str]
+) -> tuple[dict[str, str], list[str]]:
+    document, failures = _load_json(args.pypi_json)
+    if failures:
+        return {}, failures
+    names, failures = plan_upload(rows, document, args.dist)
+    if failures:
+        return {}, failures
+    decisions = {"upload": "true" if names else "false", "upload_files": " ".join(names)}
+    if args.github_output is not None:
+        with args.github_output.open("a", encoding="utf-8") as handle:
+            handle.write("".join(f"{key}={value}\n" for key, value in decisions.items()))
+    return decisions, []
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -322,6 +394,12 @@ def main(argv: list[str] | None = None) -> int:
     planner.add_argument("--release-json", type=Path, help="GitHub Release; omit if absent")
     planner.add_argument("--release-assets", type=Path, help="downloaded assets of that Release")
     planner.add_argument("--github-output", type=Path)
+    upload = sub.add_parser(
+        "upload", help="refuse unless every PyPI file for the version is an admitted one"
+    )
+    upload.add_argument("--pypi-json", type=Path, help="PyPI version document; omit if absent")
+    upload.add_argument("--dist", type=Path, required=True, help="the validated artifact set")
+    upload.add_argument("--github-output", type=Path)
     assets = sub.add_parser("assets", help="a directory holds exactly the admitted files")
     assets.add_argument("--dir", type=Path, required=True)
     assets.add_argument("--require-sums", action="store_true")
@@ -330,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="after a pass, write the admitted SHA256SUMS into the directory",
     )
-    for each in (receipt, pypi, planner, assets):
+    for each in (receipt, pypi, planner, upload, assets):
         each.add_argument(
             "--receipt-root",
             type=Path,
@@ -351,6 +429,8 @@ def main(argv: list[str] | None = None) -> int:
                 (args.dir / "SHA256SUMS").write_text(sha256sums(rows), encoding="utf-8")
         elif args.mode == "receipt":
             failures = check_receipt(rows, args.version, args.admitted_commit)
+        elif args.mode == "upload":
+            decisions, failures = _decide_upload(args, rows)
         else:
             try:
                 document = json.loads(args.pypi_json.read_text(encoding="utf-8"))
