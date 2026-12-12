@@ -31,7 +31,6 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -183,32 +182,36 @@ def _publish_steps() -> list[dict[str, Any]]:
     return steps
 
 
-def _publish_wiring() -> tuple[str | None, str, str | None]:
-    """(upload-decision step id, packages-dir, upload-dir the decision stages into)."""
+@dataclass
+class PublishWiring:
+    """What publish.yml does before and at the PyPI upload, read from the file."""
 
+    decision: bool  # a step runs the receipt-digest check before the upload
+    skip_existing: bool  # the upload skips files PyPI already holds
+    packages_dir: str
+
+
+def _publish_wiring() -> PublishWiring:
     steps = _publish_steps()
-    [upload_step] = [step for step in steps if str(step.get("uses", "")).startswith(PYPI_ACTION)]
-    packages_dir = str(upload_step["with"]["packages-dir"]).rstrip("/")
-    gate = re.search(r"steps\.([\w-]+)\.outputs\.upload == 'true'", str(upload_step.get("if", "")))
-    if gate is None:
-        return None, packages_dir, None
-    [decision] = [step for step in steps if step.get("id") == gate.group(1)]
-    run = str(decision.get("run", ""))
-    assert "release_receipt_check.py upload" in run
-    staged = re.search(r"--upload-dir (\S+)", run)
-    return gate.group(1), packages_dir, staged.group(1) if staged else None
+    upload = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith(PYPI_ACTION))
+    decision = any(
+        "release_receipt_check.py upload" in str(step.get("run", "")) for step in steps[:upload]
+    )
+    inputs = steps[upload].get("with", {})
+    return PublishWiring(
+        decision=decision,
+        skip_existing=str(inputs.get("skip-existing", "false")).lower() == "true",
+        packages_dir=str(inputs["packages-dir"]).rstrip("/"),
+    )
 
 
 def publish_run(world: World) -> str:
     """One publish.yml run on the tag: ``success``, ``refused`` or ``failed``."""
 
     dist = _dist(world)
-    decision, packages_dir, staged = _publish_wiring()
-    if decision is None:
-        # No decision step: the action uploads the whole validated set.
-        directory = dist if packages_dir == "dist" else dist.parent / packages_dir
-    else:
-        assert staged == packages_dir, "the action must upload what the decision staged"
+    wiring = _publish_wiring()
+    assert wiring.packages_dir == "dist", "the upload ships the validated dist/"
+    if wiring.decision:
         out = world.scratch("publish-out")
         argv = [
             "upload",
@@ -218,8 +221,6 @@ def publish_run(world: World) -> str:
             VERSION,
             "--dist",
             str(dist),
-            "--upload-dir",
-            str(out / staged),
             "--github-output",
             str(out / "GITHUB_OUTPUT"),
         ]
@@ -228,11 +229,11 @@ def publish_run(world: World) -> str:
             argv += ["--pypi-json", str(_write_json(out / "pypi.json", document))]
         if CHECK.main(argv) != 0:
             return "refused"
-        if _outputs(out / "GITHUB_OUTPUT").get("upload") != "true":
-            return "success"
-        directory = out / staged
     try:
-        for path in sorted(directory.iterdir()):
+        for path in sorted(dist.iterdir()):
+            # twine --skip-existing: a file name PyPI already holds is skipped.
+            if wiring.skip_existing and path.name in world.pypi.files:
+                continue
             world.pypi.upload(path)
     except (Interrupted, FileExists):
         return "failed"
@@ -509,30 +510,31 @@ def test_8_a_stage_failure_and_retry_has_no_duplicate_downstream_effects(world: 
 # -- the wiring the model reads, and the decision code ------------------------
 
 
-def test_publish_decides_the_upload_from_pypi_and_the_receipt_before_uploading() -> None:
-    decision, packages_dir, staged = _publish_wiring()
-    assert decision is not None, "the PyPI upload must be gated by the receipt-digest decision"
-    assert staged == packages_dir == "dist-upload"
+def test_publish_checks_pypi_against_the_receipt_before_a_skip_existing_upload() -> None:
+    wiring = _publish_wiring()
+    assert wiring.decision, "the PyPI upload must follow the receipt-digest check"
+    assert wiring.skip_existing, "a file PyPI holds (proven admitted) must not fail the upload"
+    assert wiring.packages_dir == "dist"
     steps = _publish_steps()
-    names = [step.get("id") or step.get("name") or step.get("uses") for step in steps]
+    names = [step.get("name") for step in steps]
     admission = names.index("Verify the exact-release admission")
-    assert (
-        admission
-        < names.index(decision)
-        < next(
-            index
-            for index, step in enumerate(steps)
-            if str(step.get("uses", "")).startswith(PYPI_ACTION)
-        )
-    )
-    run = str(next(step for step in steps if step.get("id") == decision)["run"])
+    [decision] = [
+        i for i, s in enumerate(steps) if "release_receipt_check.py upload" in str(s.get("run", ""))
+    ]
+    upload = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith(PYPI_ACTION))
+    assert admission < decision < upload
+    # The check runs exactly when publication would; a refusal stops the job.
+    assert steps[decision]["if"] == steps[upload]["if"] == steps[admission]["if"]
+    assert not steps[decision].get("continue-on-error")
+    run = str(steps[decision]["run"])
     # The checker comes from the default-branch admission checkout, never the tag.
     assert "python build/release-admission/scripts/release_receipt_check.py upload" in run
     assert "--receipt-root build/release-admission" in run
     # PyPI 404 means absent; any other non-200 answer stops the run.
-    assert "200) args+=(--pypi-json pypi.json)" in run
+    assert '200) args+=(--pypi-json "$RUNNER_TEMP/pypi.json")' in run
     assert "404) ;;" in run
     assert "exit 1" in run
+    assert "${{" not in run
 
 
 def _rows(tmp_path: Path) -> dict[str, str]:
@@ -570,14 +572,15 @@ def test_the_upload_plan_refuses_a_dist_that_is_not_the_admitted_bytes(tmp_path:
     assert names == [] and any("is not the admitted" in failure for failure in failures)
 
 
-def test_the_upload_mode_refuses_a_non_empty_upload_directory(tmp_path: Path) -> None:
+def test_the_upload_mode_names_what_remains_and_writes_nothing_else(tmp_path: Path) -> None:
     root = _receipt_root(tmp_path / "main")
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / WHEEL).write_bytes(WHEEL_BYTES)
     (dist / SDIST).write_bytes(SDIST_BYTES)
-    staged = tmp_path / "dist-upload"
-    staged.mkdir()
-    (staged / "leftover.whl").write_bytes(b"x")
-    argv = ["upload", "--receipt-root", str(root), "--version", VERSION]
-    assert CHECK.main([*argv, "--dist", str(dist), "--upload-dir", str(staged)]) == 1
+    pypi = _write_json(tmp_path / "pypi.json", _doc({WHEEL: WHEEL_BYTES}))
+    out = tmp_path / "GITHUB_OUTPUT"
+    argv = ["upload", "--receipt-root", str(root), "--version", VERSION, "--dist", str(dist)]
+    assert CHECK.main([*argv, "--pypi-json", str(pypi), "--github-output", str(out)]) == 0
+    assert _outputs(out) == {"upload": "true", "upload_files": SDIST}
+    assert sorted(path.name for path in dist.iterdir()) == sorted([WHEEL, SDIST])

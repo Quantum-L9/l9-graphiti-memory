@@ -35,15 +35,15 @@ release proceeds unless it exits 0:
       refuse. A present Release is never changed.
 
 ``upload``
-    In publish.yml, after the admission gate and before PyPI. It compares
-    PyPI's files for the version with the receipt digests and copies into
-    ``--upload-dir`` only the admitted files PyPI lacks, after checking that
-    ``--dist`` holds exactly the admitted bytes. Every file PyPI already holds
-    equals the receipt: ``upload=false`` and success, no upload. Any PyPI file
-    that is not admitted, duplicated or of another sha256 refuses before any
-    upload. PyPI files are immutable, so a second publish of one version is a
-    no-op success and a publish interrupted between files resumes with the
-    rest (MEM-CONV-335 F01).
+    In publish.yml, after the admission gate and before PyPI. It checks that
+    ``--dist`` holds exactly the admitted bytes, then compares PyPI's files for
+    the version with the receipt digests. Any PyPI file that is not admitted,
+    duplicated or of another sha256 refuses before the upload step runs.
+    Otherwise every file PyPI already holds is the admitted file, so the upload
+    step's ``skip-existing`` skips exactly those and uploads the rest: a second
+    publish of one version is a no-op success, and a publish interrupted
+    between files resumes with the missing one (MEM-CONV-335 F01). The outputs
+    ``upload`` and ``upload_files`` name what remains to upload.
 
 ``assets``
     It checks that a directory holds exactly the admitted wheel and sdist,
@@ -53,8 +53,7 @@ release proceeds unless it exits 0:
 The receipt table is parsed by ``tools/assurance/verify_release_admission.py``
 (``parse_receipt``), the same parser publish.yml's admission gate uses, so the
 two checks cannot read the receipt differently. This script is read-only: it
-decides nothing and writes only the requested output file and, in
-``upload`` mode, copies of the admitted files into the upload directory. Exit 0 means an
+decides nothing and writes only the requested output file. Exit 0 means an
 exact match, and 1 means a refusal, with every reason printed.
 """
 
@@ -231,8 +230,8 @@ def decide_pypi(
     """``publish`` while an admitted file is absent, ``skip`` when all equal, else refuse.
 
     A partial earlier upload (one admitted file present with the admitted
-    digest, the other absent) is ``publish``: publish.yml's ``upload`` step
-    uploads only the absent file, so the release recovers instead of refusing
+    digest, the other absent) is ``publish``: publish.yml checks the present
+    file's digest and uploads only the absent one, so the release recovers instead of refusing
     for ever (MEM-CONV-335 F01).
     """
 
@@ -359,7 +358,7 @@ def _write_outputs(path: Path, rows: dict[str, str]) -> None:
             handle.write(f"{output}={rows[key]}\n")
 
 
-def _stage_upload(
+def _decide_upload(
     args: argparse.Namespace, rows: dict[str, str]
 ) -> tuple[dict[str, str], list[str]]:
     document, failures = _load_json(args.pypi_json)
@@ -368,12 +367,6 @@ def _stage_upload(
     names, failures = plan_upload(rows, document, args.dist)
     if failures:
         return {}, failures
-    target: Path = args.upload_dir
-    if target.exists() and any(target.iterdir()):
-        return {}, [f"upload directory is not empty: {target}"]
-    target.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        (target / name).write_bytes((args.dist / name).read_bytes())
     decisions = {"upload": "true" if names else "false", "upload_files": " ".join(names)}
     if args.github_output is not None:
         with args.github_output.open("a", encoding="utf-8") as handle:
@@ -402,13 +395,10 @@ def main(argv: list[str] | None = None) -> int:
     planner.add_argument("--release-assets", type=Path, help="downloaded assets of that Release")
     planner.add_argument("--github-output", type=Path)
     upload = sub.add_parser(
-        "upload", help="stage only the admitted files PyPI lacks, refusing any other PyPI state"
+        "upload", help="refuse unless every PyPI file for the version is an admitted one"
     )
     upload.add_argument("--pypi-json", type=Path, help="PyPI version document; omit if absent")
     upload.add_argument("--dist", type=Path, required=True, help="the validated artifact set")
-    upload.add_argument(
-        "--upload-dir", type=Path, required=True, help="new directory for the files to upload"
-    )
     upload.add_argument("--github-output", type=Path)
     assets = sub.add_parser("assets", help="a directory holds exactly the admitted files")
     assets.add_argument("--dir", type=Path, required=True)
@@ -440,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.mode == "receipt":
             failures = check_receipt(rows, args.version, args.admitted_commit)
         elif args.mode == "upload":
-            decisions, failures = _stage_upload(args, rows)
+            decisions, failures = _decide_upload(args, rows)
         else:
             try:
                 document = json.loads(args.pypi_json.read_text(encoding="utf-8"))

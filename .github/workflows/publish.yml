@@ -185,13 +185,15 @@ jobs:
       # serializes two runs for one tag; it does not stop the second from
       # uploading again, and PyPI files are immutable, so a receipt-triggered
       # release and a manual dispatch of the same version failed the later
-      # upload. The receipt checker (default branch) compares PyPI's files for
-      # the version with the receipt digests: every file PyPI holds must equal
-      # the receipt or the run refuses before any upload; the admitted files
-      # PyPI lacks, and only those, are staged into dist-upload/. All present
-      # and equal is success with no upload. An upload interrupted between the
-      # wheel and the sdist resumes with the missing file.
-      - name: Decide the upload from PyPI's digests and the receipt
+      # upload. The receipt checker (default branch) first compares PyPI's
+      # files for the version with the receipt digests: any PyPI file that is
+      # not admitted or whose sha256 differs refuses the run before the upload
+      # step. Every file PyPI still holds is then byte-for-byte the admitted
+      # file, and only then may the upload skip it (skip-existing: twine
+      # --skip-existing). All present is success with no upload; an upload
+      # interrupted between the wheel and the sdist resumes with the missing
+      # one. The upload still ships exactly the validated dist/.
+      - name: Refuse unless PyPI holds only the admitted files for this version
         id: upload
         if: >-
           startsWith(github.ref, 'refs/tags/v') ||
@@ -202,20 +204,22 @@ jobs:
           set -euo pipefail
           VERSION="$(python -c 'from l9_graphite_memory.version import PACKAGE_VERSION; print(PACKAGE_VERSION)')"
           args=(--receipt-root build/release-admission --version "$VERSION"
-            --dist dist --upload-dir dist-upload --github-output "$GITHUB_OUTPUT")
-          code="$(curl -sS -o pypi.json -w '%{http_code}' --retry 5 --retry-all-errors \
+            --dist dist --github-output "$GITHUB_OUTPUT")
+          code="$(curl -sS -o "$RUNNER_TEMP/pypi.json" -w '%{http_code}' --retry 5 --retry-all-errors \
             "https://pypi.org/pypi/$PACKAGE/$VERSION/json")"
           case "$code" in
-            200) args+=(--pypi-json pypi.json) ;;
+            200) args+=(--pypi-json "$RUNNER_TEMP/pypi.json") ;;
             404) ;;
             *) echo "PyPI returned HTTP $code for $PACKAGE $VERSION" >&2; exit 1 ;;
           esac
           python build/release-admission/scripts/release_receipt_check.py upload "${args[@]}"
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3 (release/v1)
         if: >-
-          (startsWith(github.ref, 'refs/tags/v') ||
-          (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))) &&
-          steps.upload.outputs.upload == 'true'
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
         with:
-          packages-dir: dist-upload/
+          packages-dir: dist/
+          # Safe only because the step above refused any PyPI file that is not
+          # the admitted one: a skipped file is already the admitted bytes.
+          skip-existing: true
           print-hash: true
