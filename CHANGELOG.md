@@ -5,6 +5,16 @@ Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the l
 
 ## Unreleased
 
+- MEM-CONV-335 F01: publication is idempotent, not only serialized. Before uploading, `publish.yml` compares PyPI's
+  files for the version with the admission receipt's digests (`release_receipt_check.py upload`, run from the
+  default branch). All present and equal is success with no upload, any other digest or an unadmitted file refuses
+  before any upload, and only admitted files PyPI lacks are uploaded, so an interrupted publish resumes. The
+  `release.yml` plan now treats a partial upload as `publish` instead of refusing it for ever, and refuses any
+  PyPI state for a version whose tag is absent. The GitHub Release stays create-or-verify and the tag is never moved.
+- MEM-CONV-335 F02: the two startup advisory-lock waits (MEM-FIX-CARRY, below) run under the long
+  `startup_lock_timeout_ms` (default 600 000 ms) instead of no `statement_timeout`. A lock holder that never
+  releases fails startup with `StoreError` after that bound instead of hanging it: neither the image healthcheck
+  nor the restart policy restarts a stalled initializer.
 - MEM-PRETRIGRAM: the PostgreSQL lexical pre-filter is `LIKE ANY` over escaped `%term%` patterns, which a
   `pg_trgm` GIN index can serve, plus a separate arm for the two single-character Unicode-fold needles.
   Initialization creates `idx_records_content_trgm`, `idx_records_assertion_trgm` and the partial
@@ -19,17 +29,10 @@ Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the l
   failures instead of waiting out the 30 s session timeout. A `pg_trgm` index for the pre-filter is a follow-up.
 - MEM-FIX-CARRY: schema initialization and the schema-9 backfill wait out a concurrent initializer's advisory
   locks instead of failing startup at the session `lock_timeout` or `statement_timeout` (that transaction alone
-  runs with no `lock_timeout`, and the two lock waits alone under the long `startup_lock_timeout_ms`, default
-  600 000 ms, instead of the session `statement_timeout`; every other statement stays bounded). A lock holder that
-  never releases now fails startup with `StoreError` after that bound instead of hanging it (MEM-CONV-335 F02).
-  `publish.yml` runs one publish per release tag at a time (a tag push and the release dispatch share one group,
-  never cancelled mid-upload), and each `release.yml` stage after `resolve` is serialized per version.
-- MEM-CONV-335 F01: publication is idempotent, not only serialized. Before uploading, `publish.yml` compares PyPI's
-  files for the version with the admission receipt's digests (`release_receipt_check.py upload`, run from the
-  default branch). All present and equal is success with no upload, any other digest or an unadmitted file refuses
-  before any upload, and only admitted files PyPI lacks are uploaded, so an interrupted publish resumes. The
-  `release.yml` plan now treats a partial upload as `publish` instead of refusing it for ever, and refuses any
-  PyPI state for a version whose tag is absent. The GitHub Release stays create-or-verify and the tag is never moved.
+  runs with no `lock_timeout`, and the two lock waits alone with no `statement_timeout`; every other statement
+  stays bounded). `publish.yml` runs one publish per release tag at a time
+  (a tag push and the release dispatch share one group, never cancelled mid-upload), and each `release.yml` stage
+  after `resolve` is serialized per version.
 
 ## 3.4.8 - 2026-12-11
 
