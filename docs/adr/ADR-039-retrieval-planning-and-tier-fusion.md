@@ -306,9 +306,13 @@ From the master's audit of #330 (comment 7636800428):
   schema-9 backfill lock. A second process therefore waits for the first.
   Under the session `lock_timeout`, a slow first initializer made the second
   fail startup with `StoreError`. The initialization transaction now runs
-  `SET LOCAL lock_timeout = 0`. The session `statement_timeout` still bounds
-  every statement in it. Every other transaction keeps the session
-  `lock_timeout`. The governed-write snapshot lock
+  `SET LOCAL lock_timeout = 0`. The waiting lock statement itself is also
+  exempt from `statement_timeout` (audit F1 on #335): with only
+  `lock_timeout` lifted, the 30 s session `statement_timeout` still cancelled
+  a second initializer waiting longer than that. `_wait_for_startup_lock`
+  sets `statement_timeout` to 0 for the wait alone and restores the session
+  value at once, so every DDL, migration and backfill statement after it stays
+  bounded. Every other transaction keeps the session `lock_timeout`. The governed-write snapshot lock
   (`_require_phase_lock_snapshot`) is not a startup path and stays bounded.
 - **Error class.** A statement cancelled by `lock_timeout` or
   `statement_timeout` outside an active retrieval deadline surfaces as the base
