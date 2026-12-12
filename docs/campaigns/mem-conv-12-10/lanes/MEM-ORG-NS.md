@@ -110,3 +110,11 @@ Fresh worktree (agent_worktree_start.sh). Scoped commits, l4_local.py begin --co
   is now advertised.
 - The migration tool writes through `sys.stdout.write`: the
   recursive-alignment security rule forbids `print`.
+- Validation evidence (CTO ANSWER on the MEM-ORG-NS blocker, option b): V-001
+  failed on #332 because three fan-in tests reversed by ADR-111 decision e were
+  removed without a declaration. V-003 and V-011 failed because ADR-111 and
+  `authz/org_namespace.py` each move a pinned count by one (110→111, 153→154).
+  The fix touches `tools/assurance/suite_declared_removals.json` and
+  `tools/assurance/generate_validation_evidence.py`. Both are outside #332's
+  footprint (ADR-0052), so the fix is a child PR stacked on #332, and the CTO
+  merges it into #332's branch.

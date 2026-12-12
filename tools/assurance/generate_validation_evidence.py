@@ -114,8 +114,9 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # Re-pinned 107 -> 108 for ADR-108 (envelope-bound hook principal).
         # Re-pinned 108 -> 109 for ADR-109 (hook continuation supersession).
         # Re-pinned 109 -> 110 for ADR-110 (reuse attribution dimensions).
-        "110 ADRs complete and indexed",
-        r"PASS: 110 ADRs",
+        # Re-pinned 110 -> 111 for ADR-111 (organization namespace).
+        "111 ADRs complete and indexed",
+        r"PASS: 111 ADRs",
     ),
     CheckSpec(
         "V-004",
@@ -227,8 +228,10 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # All three lanes' files are on the production surface.
         # Re-pinned 152 -> 153 for MEM-STATE-01 M-F (2026-12-02, v3.4.0):
         # export_bundle.py (the governed export bundle and its canonical set).
-        "153 production files pass",
-        r"PASS: 153 production Python files",
+        # Re-pinned 153 -> 154 for ADR-111 (MEM-ORG-NS): authz/org_namespace.py
+        # (organization namespace read scope and filter-and-report).
+        "154 production files pass",
+        r"PASS: 154 production Python files",
     ),
     CheckSpec(
         "V-012",
