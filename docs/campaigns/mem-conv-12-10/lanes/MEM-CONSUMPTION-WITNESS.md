@@ -17,4 +17,4 @@ Publish docs/campaigns/mem-conv-12-10/evidence/CONSUMPTION-WITNESS-<UTC>.md as a
 
 ## Result
 
-BLOCKED: hosted authenticated reads hung during the run. Evidence: [CONSUMPTION-WITNESS-20261212T060000Z.md](../evidence/CONSUMPTION-WITNESS-20261212T060000Z.md).
+Re-run 14:51Z after the restart: fresh-session hydrate served `c1f4aa8e` and `17b1bd30` (DEMONSTRATED); plan prefetch NOT DEMONSTRATED (hosted 3.4.8 refuses the whole request over `l9-workspace`). The first run, at 06:00Z, was BLOCKED by the hosted read hang. Evidence: [CONSUMPTION-WITNESS-20261212T060000Z.md](../evidence/CONSUMPTION-WITNESS-20261212T060000Z.md).
