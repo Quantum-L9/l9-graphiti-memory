@@ -32,7 +32,8 @@ import time
 import pytest
 
 from l9_graphite_memory.adapters import PostgresRecordStore
-from l9_graphite_memory.errors import StoreConnectionError
+from l9_graphite_memory.adapters.postgres_store import DEFAULT_STARTUP_LOCK_TIMEOUT_MS
+from l9_graphite_memory.errors import ConfigurationError, StoreConnectionError, StoreError
 from tests.conftest import make_postgres_store, postgres_test_dsn, schema_bound_dsn
 
 # Held well past the 200 ms lock bound below, well inside any CI timeout.
@@ -192,3 +193,68 @@ def test_connect_to_a_silent_server_fails_within_connect_timeout() -> None:
     finally:
         listener.close()
         store.close()
+
+
+# MEM-CONV-335 F02: the startup waits are long but finite. Nothing outside the
+# process restarts a stalled initializer: the image healthcheck only marks the
+# container unhealthy, and the restart policy reacts to an exit, never a hang.
+
+
+@pytest.mark.parametrize(
+    "key_for_schema",
+    [lambda schema: f"l9-memory-schema-init:{schema}", lambda _schema: "schema-9-backfill"],
+    ids=["schema-init", "backfill"],
+)
+def test_a_lock_holder_that_never_releases_fails_startup_with_store_error(key_for_schema) -> None:
+    seed = make_postgres_store()
+    schema = seed.test_schema
+    seed.close()
+    bound_ms = 1_500
+    store = PostgresRecordStore(
+        schema_bound_dsn(postgres_test_dsn(), schema), startup_lock_timeout_ms=bound_ms
+    )
+    holder = _hold_advisory_lock(key_for_schema(schema))
+    try:
+        started = time.monotonic()
+        with pytest.raises(StoreError, match="schema initialization failed"):
+            store.initialize()
+        elapsed = time.monotonic() - started
+        # It waited the startup bound, not the 200 ms-scale ordinary bounds,
+        # and returned instead of hanging.
+        assert bound_ms / 1000 * 0.8 <= elapsed < bound_ms / 1000 + 10.0
+        assert store._initialized is False
+    finally:
+        holder.rollback()
+        holder.close()
+        store.close()
+
+
+def test_the_startup_bound_is_long_finite_and_validated() -> None:
+    assert DEFAULT_STARTUP_LOCK_TIMEOUT_MS == 600_000
+    store = PostgresRecordStore("postgresql://unused@127.0.0.1:1/unused")
+    assert store.startup_lock_timeout_ms == DEFAULT_STARTUP_LOCK_TIMEOUT_MS
+    assert store.startup_lock_timeout_ms > store.statement_timeout_ms
+    for invalid in (0, -1, True, "600000"):
+        with pytest.raises(ConfigurationError):
+            PostgresRecordStore(
+                "postgresql://unused@127.0.0.1:1/unused", startup_lock_timeout_ms=invalid
+            )
+
+
+def test_startup_waits_restore_the_session_statement_timeout() -> None:
+    # The startup bound is SET LOCAL around each wait only; reads after
+    # initialization run under the session statement_timeout.
+    seed = make_postgres_store()
+    store = PostgresRecordStore(
+        schema_bound_dsn(postgres_test_dsn(), seed.test_schema),
+        statement_timeout_ms=7_654,
+        startup_lock_timeout_ms=123_456,
+    )
+    try:
+        store.initialize()
+        with store._cursor() as cursor:
+            cursor.execute("SHOW statement_timeout")
+            assert cursor.fetchone()["statement_timeout"] == "7654ms"
+    finally:
+        store.close()
+        seed.close()

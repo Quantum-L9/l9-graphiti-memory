@@ -366,10 +366,20 @@ From the master's audit of #330 (comment 7636800428):
   exempt from `statement_timeout` (audit F1 on #335): with only
   `lock_timeout` lifted, the 30 s session `statement_timeout` still cancelled
   a second initializer waiting longer than that. `_wait_for_startup_lock`
-  sets `statement_timeout` to 0 for the wait alone and restores the session
-  value at once, so every DDL, migration and backfill statement after it stays
+  runs the wait alone under `startup_lock_timeout_ms` (default 600 000 ms,
+  MEM-CONV-335 F02) and restores the session value at once, so every DDL, migration and backfill statement after it stays
   bounded. Every other transaction keeps the session `lock_timeout`. The governed-write snapshot lock
   (`_require_phase_lock_snapshot`) is not a startup path and stays bounded.
+- **The startup wait is finite (MEM-CONV-335 F02).** Nothing outside the
+  process bounds a stalled initializer: the image `HEALTHCHECK` only marks the
+  container unhealthy, the compose `restart: unless-stopped` policy reacts to an
+  exit, never a hang, and the carrier loop restarts only an exited process. A
+  lock holder that never releases, such as a session idle in transaction,
+  would hold a restarting container unready forever. Each advisory-lock wait
+  therefore runs under `startup_lock_timeout_ms` (default 600 000 ms, a
+  positive integer like every other bound): long enough for a legitimate
+  migration, after which startup fails with `StoreError` and the process
+  exits for the restart policy to act on.
 - **Error class.** A statement cancelled by `lock_timeout` or
   `statement_timeout` outside an active retrieval deadline surfaces as the base
   `StoreError`, not `StoreConnectionError`. A failed or timed-out connect
