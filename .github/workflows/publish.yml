@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.1
-#   updated: 2026-11-13
+#   version: 2.6.0
+#   updated: 2026-12-12
 
 name: Publish
 on:
@@ -21,6 +21,15 @@ on:
 permissions:
   contents: read
   id-token: write
+# One publish per release tag at a time (MEM-FIX-CARRY, #329 audit). release.yml
+# pushes the tag with GITHUB_TOKEN, which starts no `push` run, and then
+# dispatches this workflow on the tag; a tag pushed by any other credential
+# also starts a `push` run. Both resolve to the same group, the tag name, so
+# the two can never upload at once: the second waits and is never cancelled
+# mid-upload, and PyPI refuses a file it already holds.
+concurrency:
+  group: publish-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
 jobs:
   validate-and-publish:
     runs-on: ubuntu-latest

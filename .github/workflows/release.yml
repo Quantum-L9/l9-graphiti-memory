@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.3.0
-#   updated: 2026-12-11
+#   version: 3.4.0
+#   updated: 2026-12-12
 
 # Package release from an admitted commit to a verified GitHub Release, then
 # the container release.
@@ -171,6 +171,16 @@ jobs:
   tag:
     name: Admit, tag, and dispatch publish.yml when PyPI lacks the version
     needs: resolve
+    # Per-version serialization (MEM-FIX-CARRY, #329 audit). The workflow-level
+    # group above cannot see the version of a push-triggered run, which only
+    # resolve derives, so every stage after resolve carries its own group
+    # keyed on that version. Each stage has a distinct group, so a run never
+    # queues behind itself; two runs for one version (the receipt push and a
+    # manual dispatch) pass each stage one at a time, and each stage reads the
+    # state the other left (tag, PyPI, Release) before acting.
+    concurrency:
+      group: release-${{ needs.resolve.outputs.version }}-tag
+      cancel-in-progress: false
     if: needs.resolve.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -285,6 +295,9 @@ jobs:
   github-release:
     name: Create the GitHub Release from receipt-equal bytes
     needs: [resolve, tag]
+    concurrency:
+      group: release-${{ needs.resolve.outputs.version }}-github-release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # Waits for the dispatched publish run, including any `release` approval.
     timeout-minutes: 360
@@ -374,6 +387,9 @@ jobs:
   verify:
     name: Verify the tag, PyPI and the Release against the receipt
     needs: [resolve, github-release]
+    concurrency:
+      group: release-${{ needs.resolve.outputs.version }}-verify
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -416,6 +432,9 @@ jobs:
   container:
     name: Dispatch the container release on the tag as the repository bot
     needs: [resolve, verify]
+    concurrency:
+      group: release-${{ needs.resolve.outputs.version }}-container
+      cancel-in-progress: false
     permissions:
       actions: write
       contents: read
