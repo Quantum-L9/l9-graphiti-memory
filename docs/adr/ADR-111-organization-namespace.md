@@ -6,9 +6,9 @@ repo: Quantum-L9/l9-graphiti-memory
 path: docs/adr/ADR-111-organization-namespace.md
 layer: adr
 owner: memory-control-plane
-status: proposed
-version: 0.1.0
-updated: 2026-12-11
+status: accepted
+version: 1.0.0
+updated: 2026-12-12
 /L9_META -->
 
 **Date:** 2026-12-11
@@ -26,8 +26,10 @@ agent and hook memory).
 
 ## Status
 
-Proposed. The Memory owner accepts or rejects it by merge decision. The same
-pull request carries the code, the tests and the migration tool it describes.
+**Status: Accepted (2026-12-12).** The Memory owner accepted it by merging
+#332 to `main` (squash `28e89954`). That pull request carries the code, the
+tests and the migration tool this ADR describes; #333, merged into #332's
+branch, carries its validation-evidence declarations.
 
 ## Context
 
