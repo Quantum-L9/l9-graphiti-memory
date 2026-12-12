@@ -22,7 +22,7 @@ method in `REHEARSAL.md`. They will differ from the ones below, because the sdis
 | Package | `l9-graphite-memory` `3.4.9` |
 | Admitted source | `0aadf4fca962acc519437a1d6c31674d12b43797` |
 | Admitted source tree | `6a9fe84aa4c7edf9069a96077e4ae398a50b09ea` |
-| Merged pull requests | #325, #326, #328, #329, #330, #331, #332, #334, #335, #336, #337, #338, #339, #340, #341, #344, #349, #347 (merged into this PR's branch), and this PR (the 3.4.9 preparation) |
+| Merged pull requests | #325, #326, #328, #329, #330, #331, #332, #334, #335, #336, #337, #338, #339, #340, #341, #342, #344, #346, #348, #349, #351, #347 (merged into this PR's branch), and this PR (the 3.4.9 preparation) |
 | Schema | `MEMORY_SCHEMA_VERSION` `2.2.0` |
 | Control plane | `memory-control-plane/v1` (unchanged) |
 | Admission policy | `memory-admission/v4` (unchanged) |

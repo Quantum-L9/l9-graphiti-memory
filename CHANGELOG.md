@@ -73,6 +73,9 @@ writes), and release automation. The bounds are the fix for the 3.4.8 MCP pool e
 - #349: integration fixtures build schema-bound DSNs through `schema_bound_dsn`, so they pass with URI and keyword
   DSNs (tests only).
 - #326, #340: release and campaign records (the 3.4.8 admission receipt; the campaign auditor grant).
+- #342, #346, #348, #351: evidence and roadmap records (the lifecycle witness and the HOOK-QUAL-348 hook-lane
+  qualification against hosted 3.4.8, combined-main convergence evidence, and the CTO end-session briefs);
+  documentation only.
 
 ## 3.4.8 - 2026-12-11
 

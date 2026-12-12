@@ -6,11 +6,16 @@ follows this PR's merge and the operator-approved protected carriers (`CARRIER_E
 `DRAFT-RECEIPT.md`. The deploy order is in `DEPLOY.md`.
 
 **Range.** `git log --first-parent v3.4.8..origin/main`, fetched fresh on 2026-12-12. `v3.4.8` peels to the 3.4.8
-admitted commit `493cd290`. The range ends at `b3212302`: 17 commits, every one listed below. Anything merged after
-`b3212302` must be added here before the receipt is filled.
+admitted commit `493cd290`. The range was cut at `b3212302` (17 commits). Four documentation PRs merged after the cut,
+and `origin/main` was merged into this branch, so the range now ends at `d284586a`: 21 commits, every one listed
+below. Anything merged after `d284586a` must be added here before the receipt is filled.
 
 | Commit | PR | Subject |
 |---|---|---|
+| `d284586a` | #348 | docs(evidence): HOOK-QUAL-348 hook-lane write qualification against hosted 3.4.8 |
+| `97b481b7` | #346 | docs(campaign): combined-main convergence evidence at 13973625 (MEM-CONV-VALIDATE) |
+| `d9472223` | #342 | docs(evidence): lifecycle witness against hosted Memory 3.4.8 (MEM-LIFECYCLE-WITNESS) |
+| `8f0714d9` | #351 | docs(roadmap): Memory CTO end-session briefs, mem-conv-12-10 update (2026-12-12) |
 | `b3212302` | #349 | test(integration): build schema-bound DSNs with schema_bound_dsn, not string append (MEM-TEST-DSN-FORM) |
 | `13973625` | #339 | feat(config): PostgreSQL connect, lock and search bounds are settings (MEM-PG-SETTINGS) |
 | `93108776` | #344 | fix(release,store): idempotent publish against receipt digests and a finite startup-lock wait (MEM-CONV-335) |
