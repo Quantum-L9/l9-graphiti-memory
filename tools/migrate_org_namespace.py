@@ -137,12 +137,29 @@ class NamespaceReport:
     #: Why the whole namespace ended in one disposition, when it did.
     reason: str | None = None
     outcomes: list[RecordOutcome] = field(default_factory=list)
+    #: Whether this run wrote (``--apply``) or only reported (dry run).
+    applied: bool = False
 
     def counts(self) -> dict[str, int]:
         counts = {item.value: 0 for item in Disposition}
         for outcome in self.outcomes:
             counts[outcome.disposition.value] += 1
         return counts
+
+    @property
+    def to_copy(self) -> int:
+        """Records this run copies, or would copy in a dry run."""
+        return self.counts()[Disposition.MIGRATED.value]
+
+    @property
+    def copied(self) -> int:
+        """Records this run actually wrote: always 0 in a dry run."""
+        return self.to_copy if self.applied else 0
+
+    @property
+    def skipped(self) -> str | None:
+        """Why the whole namespace ended in one disposition, when it did."""
+        return self.reason
 
     @property
     def complete(self) -> bool:
@@ -159,6 +176,7 @@ class NamespaceReport:
             "reason": self.reason,
             "complete": self.complete,
             "counts": self.counts(),
+            "copied": self.copied,
             "outcomes": [outcome.as_dict() for outcome in self.outcomes],
         }
 
@@ -175,6 +193,7 @@ class MigrationReport:
         for namespace in self.namespaces:
             for key, value in namespace.counts().items():
                 totals[key] += value
+        totals["copied"] = sum(item.copied for item in self.namespaces)
         totals["records"] = sum(item.records or 0 for item in self.namespaces)
         totals["refused_rows"] = sum(item.refused_rows for item in self.namespaces)
         return totals
@@ -315,7 +334,9 @@ def migrate(
     for namespace in dict.fromkeys(namespaces):
         if namespace == org_namespace:
             continue
-        item = NamespaceReport(namespace=namespace, repository=resolve_repository(namespace))
+        item = NamespaceReport(
+            namespace=namespace, repository=resolve_repository(namespace), applied=apply
+        )
         report.namespaces.append(item)
         if not policy.evaluate(principal, AuthorizationAction.READ, namespace).allowed:
             # Nothing can be listed, so nothing can be classified: the scope is

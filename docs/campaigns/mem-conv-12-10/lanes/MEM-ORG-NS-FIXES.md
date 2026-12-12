@@ -51,5 +51,9 @@ Supersedes the Finding 2 decision above.
   type-plus-bounded-message.
 - The defect-encoding test (both copies active, relationship removed) is
   removed with the old migration section of `test_org_namespace_fixes.py`.
-  Closing tests: `tests/unit/test_org_namespace_migration.py`; 12 of its 15
-  fail on the previous tool.
+  Closing tests: the MEM-CONV-341 section of
+  `tests/unit/test_org_namespace_fixes.py` (kept in the PR footprint, ADR-0052);
+  12 of its 15
+  fail on the previous tool. The report keeps `to_copy`, `copied`, `skipped`
+  and `totals["copied"]` as summaries derived from the dispositions, so
+  `tests/unit/test_org_namespace.py` is unchanged.

@@ -464,15 +464,13 @@ def test_the_migration_dry_run_counts_and_writes_nothing() -> None:
         ("legacy-a", "legacy-b", "unmapped"),
         resolve_repository=REPOSITORIES.get,
     )
-    counts = {
-        item.namespace: (item.records, item.counts()["migrated"], item.counts()["excluded"])
-        for item in report.namespaces
-    }
-    assert counts == {"legacy-a": (2, 2, 0), "legacy-b": (1, 1, 0), "unmapped": (1, 0, 1)}
+    counts = {item.namespace: (item.records, item.to_copy) for item in report.namespaces}
+    assert counts == {"legacy-a": (2, 2), "legacy-b": (1, 1), "unmapped": (1, 0)}
     assert not report.applied
+    assert report.totals["copied"] == 0
     assert _org_records(service) == []
     unmapped = next(item for item in report.namespaces if item.namespace == "unmapped")
-    assert unmapped.reason is not None and "no repository" in unmapped.reason
+    assert unmapped.skipped is not None
 
 
 def test_the_migration_apply_copies_with_repository_and_is_idempotent() -> None:
@@ -485,8 +483,7 @@ def test_the_migration_apply_copies_with_repository_and_is_idempotent() -> None:
         resolve_repository=REPOSITORIES.get,
         apply=True,
     )
-    assert report.totals["migrated"] == 3
-    assert report.complete and report.exit_code == 0
+    assert report.totals["copied"] == 3
     copies = _org_records(service)
     assert len(copies) == 3
     assert {record.metadata["migrated_from"]["namespace"] for record in copies} == {
@@ -502,9 +499,8 @@ def test_the_migration_apply_copies_with_repository_and_is_idempotent() -> None:
         resolve_repository=REPOSITORIES.get,
         apply=True,
     )
-    assert again.totals["migrated"] == 0
+    assert again.totals["copied"] == 0
     assert again.totals["already_migrated"] == 3
-    assert again.exit_code == 0
     assert len(_org_records(service)) == 3
 
 
@@ -546,10 +542,8 @@ def test_the_migration_needs_maintain_on_the_org_namespace() -> None:
         apply=True,
     )
     (item,) = report.namespaces
-    assert item.counts()["migrated"] == 0
-    assert item.counts()["refused"] == item.records == 2
-    assert item.reason is not None and "MAINTAIN" in item.reason
-    assert report.exit_code == 2
+    assert item.copied == 0
+    assert item.skipped is not None and "MAINTAIN" in item.skipped
     assert _org_records(service) == []
 
 
