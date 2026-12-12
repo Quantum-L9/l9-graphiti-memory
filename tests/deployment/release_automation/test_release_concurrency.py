@@ -104,6 +104,46 @@ def test_release_dispatches_publish_on_the_tag_it_names() -> None:
     assert 'gh workflow run publish.yml --ref "$TAG" -f release_tag="$TAG"' in text
 
 
+def test_a_receipt_push_and_a_dispatch_of_one_version_serialize_together() -> None:
+    # The workflow-level group (`inputs.version || github.sha`) cannot name the
+    # version of a push run: only the resolve job derives it from the added
+    # receipt. Every stage that acts on the version therefore groups on the
+    # resolved version, which is the same for both triggers.
+    jobs = _load(RELEASE)["jobs"]
+    resolved = {"resolve": {"outputs": {"version": "9.9.9"}}}
+    pushed = {
+        "github": {"event_name": "push", "sha": "a" * 40, "ref_name": "main"},
+        "inputs": {},
+        "needs": resolved,
+    }
+    dispatched = {
+        "github": {"event_name": "workflow_dispatch", "sha": "b" * 40, "ref_name": "main"},
+        "inputs": {"version": "9.9.9", "admitted_commit": "c" * 40},
+        "needs": resolved,
+    }
+    for stage in ("tag", "github-release", "verify", "container"):
+        group = jobs[stage]["concurrency"]["group"]
+        assert _render(group, pushed) == _render(group, dispatched), stage
+
+
+def test_tag_job_uses_the_workflow_token_and_rest_tag_creation() -> None:
+    # The tag is pushed with GITHUB_TOKEN, which starts no publish.yml `push`
+    # run; publish.yml runs only through the explicit dispatch (the premise of
+    # the shared publish group above).
+    tag_job = _load(RELEASE)["jobs"]["tag"]
+    assert tag_job["env"]["GH_TOKEN"] == "${{ github.token }}"
+    steps = {step.get("name", ""): step for step in tag_job["steps"]}
+    create = next(
+        step for name, step in steps.items() if name.startswith("Create the annotated tag")
+    )
+    script = create["run"]
+    assert 'gh api -X POST "repos/$GH_REPO/git/tags"' in script
+    assert 'gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG"' in script
+    # Never forced, never a git push.
+    assert "git push" not in script
+    assert "force" not in script.replace("never forced", "")
+
+
 def test_every_release_stage_after_resolve_is_serialized_per_version() -> None:
     jobs = _load(RELEASE)["jobs"]
     stages = ("tag", "github-release", "verify", "container")

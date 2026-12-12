@@ -85,6 +85,27 @@ def test_initializer_waits_out_a_held_backfill_lock() -> None:
     assert elapsed >= _HOLD_S * 0.8
 
 
+def test_initializer_outlasts_the_default_lock_timeout() -> None:
+    # K1: a held init lock longer than the default 10 s session lock_timeout.
+    seed = make_postgres_store()
+    schema = seed.test_schema
+    seed.close()
+    store = PostgresRecordStore(schema_bound_dsn(postgres_test_dsn(), schema))
+    assert store.lock_timeout_ms == 10_000
+    hold_s = store.lock_timeout_ms / 1000 + 1.0
+    holder = _hold_advisory_lock(f"l9-memory-schema-init:{schema}")
+    release = threading.Timer(hold_s, holder.rollback)
+    release.start()
+    try:
+        started = time.monotonic()
+        store.initialize()
+        assert time.monotonic() - started >= hold_s * 0.9
+    finally:
+        release.join()
+        holder.close()
+        store.close()
+
+
 def test_ordinary_reads_keep_the_session_lock_timeout() -> None:
     # The exemption is SET LOCAL to the initialization transaction only.
     seed = make_postgres_store()
@@ -99,6 +120,43 @@ def test_ordinary_reads_keep_the_session_lock_timeout() -> None:
     finally:
         store.close()
         seed.close()
+
+
+def _connect_outcome(store: PostgresRecordStore) -> tuple[bool, dict[str, object]]:
+    outcome: dict[str, object] = {}
+
+    def connect() -> None:
+        started = time.monotonic()
+        try:
+            store._connection()
+        except Exception as exc:  # noqa: BLE001 - the type is asserted by the caller
+            outcome["error"] = exc
+        outcome["elapsed"] = time.monotonic() - started
+
+    worker = threading.Thread(target=connect, daemon=True)
+    worker.start()
+    worker.join(timeout=15)
+    return worker.is_alive(), outcome
+
+
+def test_connect_to_a_non_routable_address_fails_within_connect_timeout() -> None:
+    # K2: the bound comes from the constructor keyword; the DSN names none.
+    # 10.255.255.1 is a private address no route answers for. Where the
+    # network drops the SYN, libpq waits until connect_timeout; where it
+    # refuses at once, the connect fails sooner. Both are within the bound.
+    pytest.importorskip("psycopg2")
+    store = PostgresRecordStore(
+        "host=10.255.255.1 port=5432 dbname=unused user=unused connect_timeout=600",
+        connect_timeout_s=2,
+    )
+    try:
+        still_running, outcome = _connect_outcome(store)
+        assert not still_running, "connect did not return within 15 s"
+        assert isinstance(outcome.get("error"), StoreConnectionError)
+        # The keyword wins over the DSN's 600 s.
+        assert float(outcome["elapsed"]) < 10.0
+    finally:
+        store.close()
 
 
 def test_connect_to_a_silent_server_fails_within_connect_timeout() -> None:
