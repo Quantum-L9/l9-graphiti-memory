@@ -123,7 +123,17 @@ in-memory, SQLite and PostgreSQL stores.
 
 ## Amendment 2026-12-08 — A truncated window is never proven-empty (MEM-I9)
 
-**Status: Proposed.**
+**Status: Accepted (2026-12-12).** It shipped in #298 (`b3d8e1cb`, merged
+2026-12-08) and was released in 3.4.7 (`docs/receipts/l9-memory-release-3.4.7.md`:
+admitted source `f7e3df4f`, merged pull requests #298 and #309). #309 (MEM-I9b,
+`e86307a1`, CTO answer MEM-Q32) narrows the last decision bullet below: an
+answered read stamps the store's explicit `True` or `False`, and a read that
+raised stamps `None`, because nothing was observed about its window
+(`docs/campaigns/memory-fr01/MEM-I9b/REPORT.md`). On `main`:
+`SearchReceipt.candidate_window_truncated: bool | None = None`
+(`contracts/receipts.py`), `TRUNCATED_WINDOW_STORE_KEY = "candidate-window"`
+(`retrieval/planner.py`), validated by
+`tests/unit/test_mem_i9_truncated_window.py`.
 
 **Context.** Two gaps in the 2026-11-22 amendment, found by the memory-12-07-26
 audit (MEM-AUDIT F1, F2):
@@ -263,6 +273,52 @@ fail at startup. The index is therefore a recorded follow-up. It needs the
 role's privilege confirmed on C1, or the extension created by the operator,
 before it ships.
 
+**Index where the extension exists (MEM-PRETRIGRAM, 2026-12-12).** The index
+now ships, but only where pg_trgm is already installed. Memory never runs
+`CREATE EXTENSION`.
+
+- **Predicate.** The EXISTS-over-`unnest` form with `strpos` could not be
+  served by any index. The PostgreSQL pre-filter is now
+  `lower(content COLLATE "C") LIKE ANY (%s::text[])`, or the same on
+  `COALESCE(assertion_json, '')`, over one bound array of `%term%` patterns.
+  Each term's backslash, `%` and `_` are escaped, so `LIKE` is exact
+  substring containment, the same test as `strpos(...) > 0`. The two
+  Unicode-fold needles (U+0130, U+212A) are single characters with no
+  trigram. In the array, they would turn every indexed search into a
+  full-index scan (#337 review). They are therefore tested by their own arm,
+  `content ~ '[İK]'`, built from the fold constant. Raw content is the same
+  test as before: an ASCII-only `lower` leaves both characters unchanged, and
+  the serialized assertion never holds them unescaped. The superset semantics
+  above are unchanged.
+- **Index.** Schema initialization looks for pg_trgm in `pg_extension`. If it
+  is present, initialization creates `idx_records_content_trgm` and
+  `idx_records_assertion_trgm`, GIN indexes on exactly those two expressions
+  with the extension schema's `gin_trgm_ops`. It also creates
+  `idx_records_prefilter_fold`, a partial index on `recorded_at` holding only
+  the rows that match the fold arm. Every arm therefore has an index, and the
+  planner can combine them in one bitmap OR. A term of two characters (the
+  tokenizer's minimum) has no trigram either. A search with such a term still
+  returns the same candidates, but its trigram scan reads the whole index;
+  dropping the term would break the superset rule. The build runs under a
+  savepoint: a build that fails or that `statement_timeout` cancels is rolled
+  back and logged, and startup continues without the index. If pg_trgm is
+  absent, nothing is created and the search read keeps the statement-timeout
+  bound below.
+- **Privilege, corrected.** `RUNBOOK.md` provisions the service role
+  `l9_memory` as owner of database `l9_memory` (`CREATE DATABASE l9_memory
+  OWNER l9_memory`). An owner holds `CREATE` on its database, and pg_trgm is a
+  trusted extension, so per the runbook the service role can create it.
+  Whether C1 matches the runbook is still not observed. Turning the index on
+  is one operator statement in `l9_memory`: `CREATE EXTENSION pg_trgm`. The
+  next start of the service builds the index.
+- Validation: `tests/regression/test_mem_pretrigram.py`, against PostgreSQL 16
+  in a throwaway database per case. With pg_trgm, the three indexes are
+  created, and a plan of the store's own fragment, bound by the production
+  binder, reaches all three with no sequential scan. Without it, no index is
+  created and search returns the same hits. A record holding U+0130 stays in
+  the candidate window with or without the indexes. Escaped patterns agree
+  with `strpos` on `_`, `%` and `\`.
+
 The read is bounded instead, and no wait in the PostgreSQL store is unbounded:
 
 - **Connect.** `PostgresRecordStore` passes `connect_timeout`
@@ -296,3 +352,71 @@ runs against PostgreSQL 16 and covers:
 - a search blocked by a held table lock, which fails within each bound with
   the failure in the receipt;
 - bounded and wide reads returning the same hits.
+
+### Startup, error class and settings (MEM-FIX-CARRY, 2026-12-12)
+
+From the master's audit of #330 (comment 7636800428):
+
+- **Startup waits for a concurrent initializer.** Schema initialization takes
+  two blocking advisory locks on purpose: the schema-init lock and the
+  schema-9 backfill lock. A second process therefore waits for the first.
+  Under the session `lock_timeout`, a slow first initializer made the second
+  fail startup with `StoreError`. The initialization transaction now runs
+  `SET LOCAL lock_timeout = 0`. The waiting lock statement itself is also
+  exempt from `statement_timeout` (audit F1 on #335): with only
+  `lock_timeout` lifted, the 30 s session `statement_timeout` still cancelled
+  a second initializer waiting longer than that. `_wait_for_startup_lock`
+  runs the wait alone under `startup_lock_timeout_ms` (default 600 000 ms,
+  MEM-CONV-335 F02) and restores the session value at once, so every DDL, migration and backfill statement after it stays
+  bounded. Every other transaction keeps the session `lock_timeout`. The governed-write snapshot lock
+  (`_require_phase_lock_snapshot`) is not a startup path and stays bounded.
+- **The startup wait is finite (MEM-CONV-335 F02).** Nothing outside the
+  process bounds a stalled initializer: the image `HEALTHCHECK` only marks the
+  container unhealthy, the compose `restart: unless-stopped` policy reacts to an
+  exit, never a hang, and the carrier loop restarts only an exited process. A
+  lock holder that never releases, such as a session idle in transaction,
+  would hold a restarting container unready forever. Each advisory-lock wait
+  therefore runs under `startup_lock_timeout_ms` (default 600 000 ms, a
+  positive integer like every other bound): long enough for a legitimate
+  migration, after which startup fails with `StoreError` and the process
+  exits for the restart policy to act on.
+- **Error class.** A statement cancelled by `lock_timeout` or
+  `statement_timeout` outside an active retrieval deadline surfaces as the base
+  `StoreError`, not `StoreConnectionError`. A failed or timed-out connect
+  surfaces as `StoreConnectionError`. A remote consumer cannot retry its way
+  past either within the call. The Cursor-Governance client (CG-HOSTED-HARDEN
+  S1) must treat both as `UNAVAILABLE`, never as an empty result.
+- **Settings.** The bounds remain constructor arguments. Exposing them as
+  `L9_MEMORY_POSTGRES_*` settings touches the configuration models, the loader
+  and the store factory, so it is a follow-up for the configuration owner.
+
+`tests/regression/test_mem_fix_carry_pg_startup_bounds.py` covers this section
+against PostgreSQL 16:
+
+- an initializer waits out a held schema-init lock and a held backfill lock;
+  without the exemption both failed at a 200 ms `lock_timeout`;
+- ordinary reads keep the session `lock_timeout`;
+- a connect to a server that accepts TCP and never answers fails within
+  `connect_timeout`, where an unbounded connect is still waiting after 15 s.
+
+### Settings (MEM-PG-SETTINGS, 2026-12-12)
+
+This supersedes the **Settings** bullet above, which recorded the work as a
+follow-up. The PostgreSQL bounds are now settings, loaded like
+`L9_MEMORY_POSTGRES_STATEMENT_TIMEOUT_MS` and passed by `build_store`:
+
+| Environment | Setting | Default | Range |
+|---|---|---|---|
+| `L9_MEMORY_POSTGRES_CONNECT_TIMEOUT_S` | `postgres_connect_timeout_s` | 10 | 1–300 |
+| `L9_MEMORY_POSTGRES_LOCK_TIMEOUT_MS` | `postgres_lock_timeout_ms` | 10 000 | 100–600 000 |
+| `L9_MEMORY_POSTGRES_SEARCH_STATEMENT_TIMEOUT_MS` | `postgres_search_statement_timeout_ms` | 10 000 | 1 000–600 000 |
+| `L9_MEMORY_POSTGRES_STARTUP_LOCK_TIMEOUT_MS` | `postgres_startup_lock_timeout_ms` | 600 000 | 1 000–3 600 000 |
+
+The defaults equal the store's `DEFAULT_*` constants, so an unset deployment is
+unchanged. A value outside its range, zero included, or a value that is not
+an integer fails startup with `ConfigurationError`. Zero is refused because
+PostgreSQL and libpq read it as "no limit". The search bound still never
+exceeds `postgres_statement_timeout_ms` for a read (the `_cursor` rule from
+the #330 review). `tests/unit/test_mem_pg_settings.py` covers
+the defaults, the environment values reaching the store through `build_store`,
+and the refused values.

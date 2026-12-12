@@ -86,6 +86,15 @@ class MemorySettings(BaseModel):
     database_path: Path | None = None
     postgres_dsn: str | None = Field(default=None, repr=False)
     postgres_statement_timeout_ms: int = Field(default=30_000, ge=1_000, le=600_000)
+    # PostgreSQL waits bounded by MEM-PG-PREFILTER / MEM-FIX-CARRY (ADR-039).
+    # Defaults equal the store's DEFAULT_* constants; zero, which PostgreSQL and
+    # libpq read as "no limit", is refused like every value below the floor.
+    postgres_connect_timeout_s: int = Field(default=10, ge=1, le=300)
+    postgres_lock_timeout_ms: int = Field(default=10_000, ge=100, le=600_000)
+    postgres_search_statement_timeout_ms: int = Field(default=10_000, ge=1_000, le=600_000)
+    # Each startup advisory-lock wait (MEM-CONV-335 F02): long, so a concurrent
+    # migration finishes; finite, so a holder that never releases fails startup.
+    postgres_startup_lock_timeout_ms: int = Field(default=600_000, ge=1_000, le=3_600_000)
     # Selecting a different backend points at a different canonical store.
     # Startup refuses when the configured store is empty while a prior ledger
     # still holds records, unless the operator says that is intended (ADR-077).

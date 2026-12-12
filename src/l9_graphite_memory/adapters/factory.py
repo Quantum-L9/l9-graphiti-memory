@@ -54,6 +54,10 @@ def build_store(settings: MemorySettings) -> RecordStore:
         store = PostgresRecordStore(
             settings.postgres_dsn,
             statement_timeout_ms=settings.postgres_statement_timeout_ms,
+            connect_timeout_s=settings.postgres_connect_timeout_s,
+            lock_timeout_ms=settings.postgres_lock_timeout_ms,
+            search_statement_timeout_ms=settings.postgres_search_statement_timeout_ms,
+            startup_lock_timeout_ms=settings.postgres_startup_lock_timeout_ms,
         )
     else:
         raise ConfigurationError(f"unsupported store backend: {settings.store_backend}")
