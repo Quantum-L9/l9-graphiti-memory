@@ -17,6 +17,22 @@ Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the l
   session sets `lock_timeout` (10 000 ms), and the search-window read sets its own `statement_timeout`
   (10 000 ms). A search cancelled by its bound returns a `FAILED` receipt naming the store and `lexical-ranking`
   failures instead of waiting out the 30 s session timeout. A `pg_trgm` index for the pre-filter is a follow-up.
+- #332, #341 (ADR-111, now Accepted): one organization namespace, `quantum-l9`, for agent and hook memory.
+  - `memory.write_agent`, `memory.write_governed`, `memory.ingest` and `memory.close` require `repository`
+    (owner/name), stored as `provenance.repository`. A governed candidate stores its `source.repository` there.
+    `l9-memory write` and `close`, remote and local, send it from `--repository`; remotely it falls back to the
+    corpus member of the resolved namespace.
+  - Search and hydrate name no namespace by default and then cover `quantum-l9`. A multi-namespace read searches
+    the authorized subset and reports the rest in `namespaces_refused` instead of failing whole.
+  - A read of the org namespace also reads, through the legacy alias, the per-repository namespaces the caller may
+    read. `l9.constellation/*` stays separate.
+  - New `repository` selector and `prefer_repository` ranking boost (0.05), forwarded by the remote client too.
+    Search selectors move to v4 and ranking to `memory-ranking/v3`.
+  - `tools/migrate_org_namespace.py` copies legacy records into `quantum-l9` on the operator MAINTAIN path. It is a
+    dry run by default and idempotent. It copies in dependency order and rebinds each correction to its original's
+    copy in `quantum-l9`; a correction whose original has no copy is reported `unresolved_dependency`. Every record
+    gets one disposition, and the tool exits 0 only when the scope completed (2 when incomplete, 1 on a setup
+    error).
 
 ## 3.4.8 - 2026-12-11
 
