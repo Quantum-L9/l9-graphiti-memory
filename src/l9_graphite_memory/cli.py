@@ -302,6 +302,7 @@ def cmd_write(args: argparse.Namespace) -> int:
                 source=args.source,
                 source_id=args.source_id,
                 source_agent_id=principal.agent_id,
+                repository=_local_repository(args),
                 session_id=os.environ.get("CURSOR_CONVERSATION_ID")
                 or os.environ.get("L9_SESSION_ID"),
                 tool="l9-memory write",
@@ -561,6 +562,7 @@ def cmd_close(args: argparse.Namespace) -> int:
                 or os.environ.get("L9_SESSION_ID"),
                 capsule_digest=args.capsule_digest,
                 idempotency_key=args.idempotency_key,
+                repository=_local_repository(args),
                 dry_run=args.dry_run,
             ),
         )
@@ -1334,6 +1336,22 @@ def _corpus_repository(namespace: str) -> str | None:
         if namespace == member.namespace or namespace in member.legacy_namespaces:
             return member.coordinate.canonical
     return None
+
+
+def _local_repository(args: argparse.Namespace) -> str | None:
+    """``--repository`` for an in-process write or close (ADR-111).
+
+    The operator path may omit it, so an absent flag stays ``None``. A given
+    value is normalized to owner/name or refused, never silently dropped.
+    """
+
+    explicit = getattr(args, "repository", None)
+    if not explicit:
+        return None
+    try:
+        return require_repository(explicit)
+    except ValueError as exc:
+        raise L9MemoryError(str(exc)) from exc
 
 
 def _remote_repository(args: argparse.Namespace, namespace: str) -> str:
