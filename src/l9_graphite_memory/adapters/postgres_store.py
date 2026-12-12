@@ -741,6 +741,15 @@ class PostgresRecordStore:
         psycopg2 = _driver()
         try:
             with self._transaction() as tx:
+                # Initialization waits for a concurrent initializer on purpose:
+                # the schema-init and schema-9 backfill advisory locks below
+                # are blocking waits, and a migration on a large store can hold
+                # them past the session lock_timeout. The session bound would
+                # then fail startup with StoreError although the other
+                # initializer is making progress. This transaction alone runs
+                # with no lock_timeout; the session statement_timeout still
+                # bounds every statement in it (MEM-FIX-CARRY, #330 audit).
+                tx.execute("SET LOCAL lock_timeout = 0")
                 # Concurrent `CREATE ... IF NOT EXISTS` races in the catalog:
                 # two processes cold-starting on one empty schema would fail
                 # with a pg_type unique violation. The transaction-scoped
