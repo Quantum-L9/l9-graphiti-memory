@@ -277,7 +277,13 @@ now ships, but only where pg_trgm is already installed. Memory never runs
 - **Index.** Schema initialization looks for pg_trgm in `pg_extension`. If it
   is present, initialization creates `idx_records_content_trgm` and
   `idx_records_assertion_trgm`, GIN indexes on exactly those two expressions
-  with the extension schema's `gin_trgm_ops`. The build runs under a
+  with the extension schema's `gin_trgm_ops`. It also creates
+  `idx_records_prefilter_fold`, a partial index on `recorded_at` holding only
+  the rows that match the fold arm. Every arm therefore has an index, and the
+  planner can combine them in one bitmap OR. A term of two characters (the
+  tokenizer's minimum) has no trigram either. A search with such a term still
+  returns the same candidates, but its trigram scan reads the whole index;
+  dropping the term would break the superset rule. The build runs under a
   savepoint: a build that fails or that `statement_timeout` cancels is rolled
   back and logged, and startup continues without the index. If pg_trgm is
   absent, nothing is created and the search read keeps the statement-timeout
@@ -290,10 +296,12 @@ now ships, but only where pg_trgm is already installed. Memory never runs
   is one operator statement in `l9_memory`: `CREATE EXTENSION pg_trgm`. The
   next start of the service builds the index.
 - Validation: `tests/regression/test_mem_pretrigram.py`, against PostgreSQL 16
-  in a throwaway database per case. With pg_trgm, both indexes are created and
-  a plan of the store's own fragment reaches both. Without it, no index is
-  created and search returns the same hits. Escaped patterns agree with
-  `strpos` on `_`, `%` and `\`.
+  in a throwaway database per case. With pg_trgm, the three indexes are
+  created, and a plan of the store's own fragment, bound by the production
+  binder, reaches all three with no sequential scan. Without it, no index is
+  created and search returns the same hits. A record holding U+0130 stays in
+  the candidate window with or without the indexes. Escaped patterns agree
+  with `strpos` on `_`, `%` and `\`.
 
 The read is bounded instead, and no wait in the PostgreSQL store is unbounded:
 

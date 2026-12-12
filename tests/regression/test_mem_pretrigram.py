@@ -31,8 +31,10 @@ import pytest
 
 from l9_graphite_memory.adapters import NullProjection, PostgresRecordStore
 from l9_graphite_memory.adapters.postgres_store import (
+    _FOLD_INDEX,
     _SEARCH_LEXICAL_PREFILTER,
     _TRIGRAM_INDEXES,
+    _bind_lexical_prefilter,
     _like_substring_pattern,
 )
 from l9_graphite_memory.contracts import (
@@ -48,7 +50,11 @@ from l9_graphite_memory.services import MemoryService
 from tests.conftest import postgres_test_dsn
 
 _MARKER = "Quantum Cobalt Ledger acceptance marker"
-_INDEX_NAMES = {name for name, _ in _TRIGRAM_INDEXES}
+_INDEX_NAMES = {name for name, _ in _TRIGRAM_INDEXES} | {_FOLD_INDEX}
+# U+0130 survives the write path's normalization (U+212A becomes "K" there),
+# and an ASCII-only lower leaves it as it is, so no LIKE pattern for
+# "istanbul" matches this content; only the fold arm keeps it a candidate.
+_FOLD_RECORD = "İstanbul calibration probe"
 
 
 def _admin(dsn: str):
@@ -154,9 +160,15 @@ def test_present_extension_creates_indexes_that_serve_the_prefilter(
     assert _INDEX_NAMES <= _indexes(scratch_dsn)
     assert _search_contents(scratch_dsn, principal) == [_MARKER]
 
-    # The store's own fragment, planned with scans other than bitmap disabled:
-    # the plan must reach the trigram indexes.
-    patterns = [_like_substring_pattern("cobalt"), _like_substring_pattern("ledger")]
+    # The store's own fragment with the production binder's parameter array,
+    # planned with scans other than bitmap disabled: every arm reaches an index,
+    # so no arm forces a full scan (#337 review).
+    patterns = _bind_lexical_prefilter(
+        MemorySearchRequest(query=_MARKER, namespaces=("repo-a",), limit=2)
+    )
+    assert patterns is not None
+    # No single-character pattern (no trigram) reaches the LIKE arms.
+    assert all(len(pattern.strip("%")) >= 3 for pattern in patterns)
     connection = _admin(scratch_dsn)
     try:
         with connection.cursor() as cursor:
@@ -172,6 +184,43 @@ def test_present_extension_creates_indexes_that_serve_the_prefilter(
         connection.close()
     assert "Bitmap Index Scan on idx_records_content_trgm" in plan
     assert "Bitmap Index Scan on idx_records_assertion_trgm" in plan
+    assert f"Bitmap Index Scan on {_FOLD_INDEX}" in plan
+    assert "Seq Scan" not in plan
+
+
+@pytest.mark.parametrize("with_extension", [False, True])
+def test_a_fold_character_record_stays_a_candidate(
+    scratch_dsn: str, principal: MemoryPrincipal, with_extension: bool
+) -> None:
+    # The superset rule for the fold needles: content holding U+0130 is a
+    # candidate for the query "istanbul" whether or not the indexes exist.
+    if with_extension:
+        admin = _admin(scratch_dsn)
+        try:
+            with admin.cursor() as cursor:
+                cursor.execute("CREATE EXTENSION pg_trgm")
+        finally:
+            admin.close()
+    service = MemoryService(PostgresRecordStore(scratch_dsn), NullProjection())
+    service.initialize()
+    try:
+        _write(service, principal, _FOLD_RECORD)
+        for index in range(45):
+            _write(service, principal, f"routine hook heartbeat {index}")
+        # The store's candidate window, which the pre-filter governs. Ranking
+        # may still score the record zero; the superset rule is about the
+        # window, as it was for #325's fold needles.
+        window = service.store.search_record_window(
+            principal.tenant_id,
+            MemorySearchRequest(query="istanbul", namespaces=("repo-a",), limit=2),
+            ("repo-a",),
+        )
+        contents = [record.content for record in window.records]
+        assert _FOLD_RECORD in contents
+        # The noise shares no term and holds no fold character.
+        assert not any(content.startswith("routine hook heartbeat") for content in contents)
+    finally:
+        service.store.close()
 
 
 @pytest.mark.parametrize(

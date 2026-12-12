@@ -70,12 +70,13 @@ from l9_graphite_memory.errors import (
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
+    LEXICAL_PREFILTER_UNICODE_FOLDS,
     REFERENCE_LOOKUP_LIMIT,
     RecordList,
     SearchCandidateWindow,
-    lexical_prefilter_needles,
     require_reference_lookup,
     search_candidate_window,
+    search_lexical_terms,
 )
 from l9_graphite_memory.ports.service_capability import (
     ServiceWriteCapability,
@@ -141,16 +142,30 @@ _SEARCH_BY_IDEMPOTENCY_KEY = " AND idempotency_key = %s"
 # bound to both placeholders; the needles never enter the SQL. `LIKE ANY` is
 # the form a pg_trgm GIN index on the same expressions can serve
 # (MEM-PRETRIGRAM); the EXISTS-over-unnest form it replaces never could.
+#
+# The Unicode-fold needles (U+0130, U+212A) are single characters, which have
+# no trigram: inside the LIKE ANY array they would turn every indexed search
+# into a full-index scan (#337 review). They are tested by their own arm
+# instead, a regular-expression class over the raw content, which a small
+# partial index serves. Raw content is equivalent to the old test: an
+# ASCII-only lower leaves both characters unchanged, and the serialized
+# assertion escapes every non-ASCII character, so a fold needle never matched
+# assertion_json. The class is built from the constant, so it cannot drift.
+_FOLD_CLASS = "[" + "".join(LEXICAL_PREFILTER_UNICODE_FOLDS) + "]"
+_FOLD_ARM = f"content ~ '{_FOLD_CLASS}'"
 _SEARCH_LEXICAL_PREFILTER = (
     ' AND (lower(content COLLATE "C") LIKE ANY (%s::text[]) '
-    "OR lower(COALESCE(assertion_json, '') COLLATE \"C\") LIKE ANY (%s::text[]))"
+    "OR lower(COALESCE(assertion_json, '') COLLATE \"C\") LIKE ANY (%s::text[]) "
+    "OR " + _FOLD_ARM + ")"
 )
-# The two expressions above, indexed when the database has pg_trgm. The
+# The two LIKE expressions above, indexed when the database has pg_trgm. The
 # operator class is qualified by the extension's schema at run time.
 _TRIGRAM_INDEXES: tuple[tuple[str, str], ...] = (
     ("idx_records_content_trgm", 'lower(content COLLATE "C")'),
     ("idx_records_assertion_trgm", "lower(COALESCE(assertion_json, '') COLLATE \"C\")"),
 )
+# The fold arm's index: only rows holding a fold character, so it stays tiny.
+_FOLD_INDEX = "idx_records_prefilter_fold"
 # M-E as-of read (F1): recorded by then, and in an admitted state *then*. The
 # state at T is the new_state of the record's last status event at or before T
 # (a legacy row with none: the previous_state of its first later event, else
@@ -223,9 +238,8 @@ def _like_substring_pattern(needle: str) -> str:
 
 
 def _bind_lexical_prefilter(request: MemorySearchRequest) -> Any | None:
-    return [
-        _like_substring_pattern(needle) for needle in lexical_prefilter_needles(request)
-    ] or None
+    # The terms only; the fold needles are the fragment's own arm (_FOLD_ARM).
+    return [_like_substring_pattern(term) for term in search_lexical_terms(request)] or None
 
 
 def _bind_as_of(request: MemorySearchRequest) -> Any | None:
@@ -832,6 +846,11 @@ class PostgresRecordStore:
                         "CREATE INDEX IF NOT EXISTS {} ON memory_records USING gin (({}) {})"
                     ).format(sql.Identifier(name), sql.SQL(expression), opclass)
                 )
+            tx.execute(
+                sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS {} ON memory_records (recorded_at) WHERE {}"
+                ).format(sql.Identifier(_FOLD_INDEX), sql.SQL(_FOLD_ARM))
+            )
             tx.execute("RELEASE SAVEPOINT l9_trigram_indexes")
         except psycopg2.Error as exc:
             tx.execute("ROLLBACK TO SAVEPOINT l9_trigram_indexes")
