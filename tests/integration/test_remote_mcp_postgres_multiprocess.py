@@ -49,7 +49,7 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import make_postgres_store, postgres_test_dsn
+from tests.conftest import make_postgres_store, postgres_test_dsn, schema_bound_dsn
 from tests.integration.remote_mcp_harness import (
     ALLOWED_ORIGIN,
     FOREIGN_NAMESPACE,
@@ -128,7 +128,7 @@ def _server_env(
             "L9_MEMORY_LOCAL_TENANT_ID": tenant,
             "L9_MEMORY_STORE_BACKEND": "postgres",
             "L9_MEMORY_POSTGRES_DSN": (
-                dsn if dsn is not None else f"{postgres_test_dsn()} options=-csearch_path={schema}"
+                dsn if dsn is not None else schema_bound_dsn(postgres_test_dsn(), schema)
             ),
         }
     )
