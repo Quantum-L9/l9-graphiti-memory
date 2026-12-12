@@ -5,7 +5,7 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.4.0
+#   version: 3.4.1
 #   updated: 2026-12-12
 
 # Package release from an admitted commit to a verified GitHub Release, then
@@ -37,8 +37,12 @@
 #   tag, PyPI and the Release, and scripts/release_receipt_check.py `plan`
 #   decides every step or refuses. tag=create makes the annotated tag over REST;
 #   reuse leaves it untouched; it is never moved or forced. pypi=publish
-#   dispatches publish.yml on the tag; skip means PyPI already holds the
-#   receipt's digests. Different digests refuse the run.
+#   dispatches publish.yml on the tag while an admitted file is absent from
+#   PyPI (a partial earlier upload included); skip means PyPI already holds
+#   the receipt's digests. Different digests refuse the run. publish.yml
+#   re-checks PyPI against the receipt before uploading and uploads only the
+#   admitted files still absent, so two runs that both planned publish, or a
+#   retried publish, never upload a file twice (MEM-CONV-335 F01).
 # - github-release: waits for the dispatched publish.yml run, if any, and
 #   requires its success. It requires PyPI's digests to equal the receipt's.
 #   release=create rebuilds at admitted_commit with the receipt's
