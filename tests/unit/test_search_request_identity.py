@@ -83,8 +83,10 @@ def test_the_identity_covers_every_selector_the_planner_filters_on() -> None:
         assert selector in identity, f"{selector} changes the result set and must be bound"
     assert identity["query"] == "task"
     assert identity["canonicalization"] == SEARCH_SELECTOR_CANONICALIZATION_V2
-    # The highest served is v3 since M-E as_of (D41); a v2 request is still v2 above.
-    assert SEARCH_SELECTOR_CANONICALIZATION == SEARCH_SELECTOR_CANONICALIZATION_V3
+    # The highest served is v4 since the ADR-111 repository selectors; a v2
+    # request is still v2 above.
+    assert SEARCH_SELECTOR_CANONICALIZATION == "memory.search-selectors/v4"
+    assert SEARCH_SELECTOR_CANONICALIZATION != SEARCH_SELECTOR_CANONICALIZATION_V3
 
 
 def test_as_of_binds_under_v3_and_leaves_v1_v2_identities_unchanged() -> None:
@@ -130,6 +132,11 @@ def test_a_new_request_field_cannot_be_added_without_deciding_about_it() -> None
     # its shape; the guard also reads the identity of a request that sets it.
     dated = MemorySearchRequest(query="q", as_of=datetime(2026, 12, 1, tzinfo=timezone.utc))
     identity |= set(dated.selector_identity())
+    # ``repository`` and ``prefer_repository`` are bound only under v4
+    # (ADR-111); the filter selects records, the preference reorders them, and
+    # under a limit both change which records come back.
+    repository_scoped = MemorySearchRequest(query="q", repository="Quantum-L9/l9-graphiti-memory")
+    identity |= set(repository_scoped.selector_identity())
     identity.discard("canonicalization")
     fields = set(MemorySearchRequest.model_fields)
     unaccounted = fields - identity - not_result_affecting
@@ -503,3 +510,23 @@ def test_the_receipt_reader_never_carries_the_subject_or_user(memory_service, pr
     dumped = receipt.model_dump_json()
     assert "subject-of-reader" not in dumped
     assert "person-identifier-0001" not in dumped
+
+
+def test_repository_selectors_bind_under_v4_and_leave_older_identities_unchanged() -> None:
+    """ADR-111: either repository field moves a request to v4, the v3 shape plus both."""
+
+    plain = MemorySearchRequest(query="task")
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for update in (
+        {"repository": "Quantum-L9/l9-graphiti-memory"},
+        {"prefer_repository": "Quantum-L9/l9-graphiti-memory"},
+    ):
+        scoped = plain.model_copy(update=update)
+        identity = scoped.selector_identity()
+        assert identity["canonicalization"] == "memory.search-selectors/v4"
+        v3_shape = plain.model_copy(update={"as_of": at}).selector_identity()
+        assert set(identity) == set(v3_shape) | {"repository", "prefer_repository"}
+        assert sha256_text(canonical_json(identity)) != sha256_text(
+            canonical_json(plain.selector_identity())
+        )
+    assert "repository" not in plain.selector_identity()

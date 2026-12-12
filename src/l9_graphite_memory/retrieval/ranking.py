@@ -61,6 +61,13 @@ class RankingPolicy:
     trust_weight: float = 0.10
     importance_weight: float = 0.20
     recency_weight: float = 0.15
+    #: ADR-111: added to the weighted total, then clamped to 1.0, when a
+    #: record's ``provenance.repository`` equals the caller's
+    #: ``prefer_repository``. An additive bound, not a sixth weight, so the
+    #: five weights still sum to 1.0 and an unpreferred record scores exactly
+    #: as before. 0.05 reorders near-ties toward the caller's repository but
+    #: never lifts an irrelevant record over a relevant one by itself.
+    repository_boost: float = 0.05
     policy_version: str = RANKING_POLICY_VERSION
     retention_policy: RetentionPolicy = RetentionPolicy()  # noqa: RUF009
 
@@ -74,6 +81,8 @@ class RankingPolicy:
         )
         if not math.isclose(total, 1.0, rel_tol=1e-9):
             raise ValueError("ranking weights must sum to 1.0")
+        if not 0.0 <= self.repository_boost <= 0.25:
+            raise ValueError("repository_boost must lie in [0.0, 0.25]")
 
     @staticmethod
     def tokens(value: str) -> set[str]:
@@ -137,10 +146,15 @@ class RankingPolicy:
         projection_score: float = 0.0,
         pattern: QueryPattern = QueryPattern.DEFAULT,
         now: datetime | None = None,
+        prefer_repository: str | None = None,
     ) -> ScoreFactors:
         lexical = self.lexical_score(query, record)
         projection = max(0.0, min(projection_score, 1.0))
+        repository_match = (
+            prefer_repository is not None and record.provenance.repository == prefer_repository
+        )
         return ScoreFactors(
+            repository=1.0 if repository_match else 0.0,
             lexical=lexical,
             projection=projection,
             relevance=self.relevance_score(lexical, projection, pattern=pattern),
@@ -157,5 +171,6 @@ class RankingPolicy:
             + factors.trust * self.trust_weight
             + factors.importance * self.importance_weight
             + factors.recency * self.recency_weight
+            + factors.repository * self.repository_boost
         )
         return max(0.0, min(score, 1.0))

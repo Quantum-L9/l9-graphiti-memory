@@ -64,6 +64,11 @@ def _matches_selectors(record: MemoryRecord, request: MemorySearchRequest) -> bo
         return False
     if request.idempotency_key is not None and record.idempotency_key != request.idempotency_key:
         return False
+    # ADR-111: the repository selector. The stores do not index it, so it is
+    # applied here to the store window and to every projection hit; a match
+    # beyond a full window is reported through the truncated-window path.
+    if request.repository is not None and record.provenance.repository != request.repository:
+        return False
     # The record-level half of ``as_of``; its state at ``as_of`` comes from
     # the store's status events (``RecordStore.get_record_states_as_of``).
     if request.as_of is not None and record.temporal.recorded_at > request.as_of:
@@ -372,6 +377,7 @@ class RetrievalPlanner:
                     projection_score=projection_scores.get(record.record_id, 0.0),
                     pattern=classification.pattern,
                     now=now,
+                    prefer_repository=request.prefer_repository,
                 )
                 # A tag, author or idempotency-key selector is an explicit
                 # match: a record the caller selected that way is returned even
@@ -391,6 +397,10 @@ class RetrievalPlanner:
                     matched_by.append("author")
                 if request.idempotency_key is not None:
                     matched_by.append("idempotency-key")
+                if request.repository is not None:
+                    matched_by.append("repository")
+                if factors.repository > 0:
+                    matched_by.append("preferred-repository")
                 matched_by.append(f"pattern:{classification.pattern.value}")
                 hits.append(
                     SearchHit(

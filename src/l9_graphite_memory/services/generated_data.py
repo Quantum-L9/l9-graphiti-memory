@@ -101,6 +101,7 @@ class GeneratedDataService:
                 source="cursor-governance-generated-data",
                 source_id=candidate.candidate_id,
                 source_agent_id=principal.agent_id,
+                repository=candidate.source.repository,
                 tool="generated-data.ingest",
                 extraction_method="governed-candidate/v1",
             ),

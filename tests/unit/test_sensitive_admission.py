@@ -33,6 +33,8 @@ from l9_graphite_memory.contracts import (
 from l9_graphite_memory.curation.quarantine import apply_policy
 from l9_graphite_memory.mcp_tools import MCPToolApplication, tool_definitions
 
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
+
 
 def _principal() -> MemoryPrincipal:
     return MemoryPrincipal(
@@ -125,7 +127,12 @@ def test_mcp_transport_is_not_explicit_evidence() -> None:
     app = MCPToolApplication(service=None)  # type: ignore[arg-type]
     request = app._write_request(
         _principal(),
-        {"namespace": "ops", "content": "a note", "memory_class": "observation"},
+        {
+            "namespace": "ops",
+            "repository": REPOSITORY,
+            "content": "a note",
+            "memory_class": "observation",
+        },
         tool="memory.ingest",
     )
     assert all(item.kind is not EvidenceKind.EXPLICIT for item in request.evidence)
@@ -165,6 +172,7 @@ def test_identity_without_caller_explicit_evidence_is_rejected(memory_service, p
         "memory.ingest",
         {
             "namespace": "repo-a",
+            "repository": REPOSITORY,
             "content": "Ada is the account owner",
             "memory_class": "identity",
             "subject": "ada",
@@ -393,6 +401,7 @@ def test_mcp_declared_epoch_is_admitted_and_undeclared_is_quarantined_redacted(
     app = MCPToolApplication(memory_service)
     declared_args = {
         "namespace": "repo-a",
+        "repository": REPOSITORY,
         "content": "deploy finished at 1761573600",
         "numeric_declarations": {"1761573600": "epoch"},
     }
@@ -407,7 +416,7 @@ def test_mcp_declared_epoch_is_admitted_and_undeclared_is_quarantined_redacted(
     undeclared = app.call(
         principal,
         "memory.ingest",
-        {"namespace": "repo-a", "content": "ssn on file 123456789"},
+        {"namespace": "repo-a", "repository": REPOSITORY, "content": "ssn on file 123456789"},
     )
     assert undeclared.status is WriteStatus.QUARANTINED
     held = memory_service.store.get_record(undeclared.record_id)
@@ -427,6 +436,7 @@ def test_mcp_declared_ssn_is_never_persisted_in_metadata(memory_service, princip
         "memory.ingest",
         {
             "namespace": "repo-a",
+            "repository": REPOSITORY,
             "content": "ssn on file 123456789",
             "numeric_declarations": {"123456789": "ssn"},
         },
@@ -440,7 +450,12 @@ def test_mcp_declared_ssn_is_never_persisted_in_metadata(memory_service, princip
 def test_numeric_declarations_reject_a_malformed_token_or_kind(memory_service, principal) -> None:
     app = MCPToolApplication(memory_service)
     for declarations in ({"12345": "epoch"}, {"1761573600": "timestamp"}):
-        args = {"namespace": "repo-a", "content": "x", "numeric_declarations": declarations}
+        args = {
+            "namespace": "repo-a",
+            "repository": REPOSITORY,
+            "content": "x",
+            "numeric_declarations": declarations,
+        }
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(args, _ingest_schema())
         with pytest.raises(ValueError, match="numeric_declarations"):
@@ -482,6 +497,8 @@ def test_remote_cli_write_with_consent_passes_schema_and_handler(
             "preference",
             "--group-id",
             "repo-a",
+            "--repository",
+            "Quantum-L9/l9-graphiti-memory",
             "--consent-subject-id",
             "ada",
             "--consent-purpose",
@@ -519,6 +536,8 @@ def test_remote_cli_consent_without_granted_at_defaults_to_the_invocation(
             "preference",
             "--group-id",
             "repo-a",
+            "--repository",
+            "Quantum-L9/l9-graphiti-memory",
             "--consent-subject-id",
             "ada",
             "--consent-purpose",
@@ -559,6 +578,7 @@ def _confident_release(record: Any) -> QuarantineReviewVerdict:
 def _caller_explicit_preference(**overrides: Any) -> dict[str, Any]:
     args: dict[str, Any] = {
         "namespace": "repo-a",
+        "repository": REPOSITORY,
         "content": "Ada prefers the window seat",
         "memory_class": "preference",
         "subject": "ada",
@@ -610,6 +630,7 @@ def test_mcp_explicit_claim_on_a_non_sensitive_class_is_admitted_as_observation(
         "memory.ingest",
         {
             "namespace": "repo-a",
+            "repository": REPOSITORY,
             "content": "the deploy finished",
             "evidence": [{"kind": "explicit", "description": "ci log"}],
         },
@@ -624,7 +645,9 @@ def test_an_ambiguous_numeric_record_cannot_be_released_automatically(
     memory_service, principal
 ) -> None:
     receipt = MCPToolApplication(memory_service).call(
-        principal, "memory.ingest", {"namespace": "repo-a", "content": "ssn 123456789"}
+        principal,
+        "memory.ingest",
+        {"namespace": "repo-a", "repository": REPOSITORY, "content": "ssn 123456789"},
     )
     record = memory_service.store.get_record(receipt.record_id)
     assert record is not None and record.state is MemoryState.QUARANTINED

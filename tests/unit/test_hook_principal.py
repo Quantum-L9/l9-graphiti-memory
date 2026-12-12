@@ -40,6 +40,7 @@ from tests.unit.test_derived_grants import MIXED
 
 CLIENT_ID = "hook-m2m-client"
 NAMESPACE = "repo-a"
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
 
 
 def _binding(**overrides: Any) -> dict[str, Any]:
@@ -84,6 +85,7 @@ def principal() -> MemoryPrincipal:
 def _write(service: MemoryService, principal: MemoryPrincipal, **overrides: Any) -> Any:
     arguments: dict[str, Any] = {
         "namespace": NAMESPACE,
+        "repository": REPOSITORY,
         "content": "Session closed after the deploy rehearsal.",
         "memory_class": "observation",
     }
@@ -217,7 +219,9 @@ def test_a_write_inside_the_envelope_is_admitted_with_hook_provenance(service, p
 
 def test_close_inside_the_envelope_is_served(service, principal) -> None:
     result = MCPToolApplication(service).call(
-        principal, "memory.close", {"namespace": NAMESPACE, "summary": "closed", "dry_run": True}
+        principal,
+        "memory.close",
+        {"namespace": NAMESPACE, "repository": REPOSITORY, "summary": "closed", "dry_run": True},
     )
     assert result is not None
 
@@ -246,7 +250,9 @@ def test_a_read_the_binding_lists_is_served(service, principal) -> None:
 )
 def test_a_tool_outside_the_envelope_is_refused(service, principal, tool) -> None:
     with pytest.raises(AuthorizationError, match="not bound to call"):
-        MCPToolApplication(service).call(principal, tool, {"namespace": NAMESPACE})
+        MCPToolApplication(service).call(
+            principal, tool, {"namespace": NAMESPACE, "repository": REPOSITORY}
+        )
 
 
 def test_a_record_class_outside_the_envelope_is_refused(service, principal) -> None:
@@ -295,7 +301,9 @@ def test_a_close_class_outside_the_envelope_is_refused(service) -> None:
     principal = _registry(_binding(record_classes=["observation"])).principal_for(CLIENT_ID)
     with pytest.raises(AuthorizationError, match="record class 'meta'"):
         MCPToolApplication(service).call(
-            principal, "memory.close", {"namespace": NAMESPACE, "summary": "closed"}
+            principal,
+            "memory.close",
+            {"namespace": NAMESPACE, "repository": REPOSITORY, "summary": "closed"},
         )
 
 
@@ -447,7 +455,9 @@ def test_an_omitted_hook_trust_is_the_hook_cap(service, principal) -> None:
 
 def test_a_hook_close_carries_the_hook_cap(service, principal) -> None:
     MCPToolApplication(service).call(
-        principal, "memory.close", {"namespace": NAMESPACE, "summary": "closed"}
+        principal,
+        "memory.close",
+        {"namespace": NAMESPACE, "repository": REPOSITORY, "summary": "closed"},
     )
     records = service.store.list_records(principal.tenant_id, NAMESPACE)
     assert records and all(record.provenance.source_trust == HOOK_TRUST_CAP for record in records)

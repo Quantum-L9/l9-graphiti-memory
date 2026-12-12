@@ -30,7 +30,7 @@ HTTP_MCP_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-06-18")
 # resource. Issuer domain and client ids are not part of this value.
 MEMORY_RESOURCE_IDENTIFIER = "https://memory.quantumaipartners.com/mcp"
 ADMISSION_POLICY_VERSION = "memory-admission/v4"
-RANKING_POLICY_VERSION = "memory-ranking/v2"
+RANKING_POLICY_VERSION = "memory-ranking/v3"
 AUTHORIZATION_POLICY_VERSION = "memory-authz/v1"
 RETENTION_POLICY_VERSION = "memory-retention/v3"
 PHASE_LOCK_POLICY_VERSION = "memory-phase-lock/v2"

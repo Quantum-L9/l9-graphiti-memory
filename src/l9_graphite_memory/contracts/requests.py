@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -24,6 +25,42 @@ from .identity import NAMESPACE_MAX_LENGTH, require_namespace, require_namespace
 from .memory import MemoryAssertion
 from .privacy import ConsentGrant
 from .temporal import require_utc, utc_now
+
+#: ``owner/name`` of a GitHub repository (ADR-111). The owner is a GitHub
+#: login (letters, digits, hyphens); the name adds ``.`` and ``_``.
+_REPOSITORY = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+_REPOSITORY_URL_PREFIXES = (
+    "https://github.com/",
+    "http://github.com/",
+    "ssh://git@github.com/",
+    "git@github.com:",
+)
+
+
+def require_repository(value: str) -> str:
+    """Return *value* as ``owner/name``, else raise ``ValueError`` (ADR-111).
+
+    A GitHub URL or SSH remote is reduced to ``owner/name``; anything that is
+    still not ``owner/name`` is refused, with the expected form in the message.
+    """
+
+    candidate = value.strip()
+    for prefix in _REPOSITORY_URL_PREFIXES:
+        if candidate.startswith(prefix):
+            candidate = candidate.removeprefix(prefix)
+            break
+    candidate = candidate.removesuffix(".git").strip("/")
+    if not _REPOSITORY.fullmatch(candidate) or candidate.endswith("/.") or "/.." in candidate:
+        raise ValueError(
+            f"repository {value!r} is not owner/name (for example Quantum-L9/l9-graphiti-memory)"
+        )
+    return candidate
+
+
+def require_optional_repository(value: str | None) -> str | None:
+    """:func:`require_repository` for an optional field; ``None`` stays ``None``."""
+
+    return None if value is None else require_repository(value)
 
 
 class MemoryWriteRequest(BaseModel):
@@ -120,11 +157,25 @@ class MemorySearchRequest(BaseModel):
     # (from its status events) is admitted, so a record superseded, archived
     # or retired since is still returned. A request that sets it is v3.
     as_of: datetime | None = None
+    # ADR-111: ``provenance.repository`` (owner/name) matched exactly. A
+    # selector: only records about this repository are returned. A request that
+    # sets it is v4.
+    repository: str | None = Field(default=None, max_length=300)
+    # ADR-111: the caller's own repository. Not a selector: a record about it
+    # gains the bounded ranking factor ``ScoreFactors.repository``. A request
+    # that sets it is v4, because it changes the order (and so, under a limit,
+    # which records come back).
+    prefer_repository: str | None = Field(default=None, max_length=300)
 
     @field_validator("valid_at", "recorded_before", "recorded_after", "as_of")
     @classmethod
     def require_utc_coordinates(cls, value: datetime | None) -> datetime | None:
         return require_utc(value)
+
+    @field_validator("repository", "prefer_repository")
+    @classmethod
+    def owner_name_repository(cls, value: str | None) -> str | None:
+        return require_optional_repository(value)
 
     @property
     def admits_superseded(self) -> bool:
@@ -173,6 +224,8 @@ class MemorySearchRequest(BaseModel):
         using ``as_of`` is v3 (M-E, D41).
         """
 
+        if self.repository is not None or self.prefer_repository is not None:
+            return SEARCH_SELECTOR_CANONICALIZATION_V4
         if self.as_of is not None:
             return SEARCH_SELECTOR_CANONICALIZATION_V3
         if (
@@ -193,7 +246,12 @@ class MemorySearchRequest(BaseModel):
         and does not exempt a record from relevance.
         """
 
-        return bool(self.tags) or self.author is not None or self.idempotency_key is not None
+        return (
+            bool(self.tags)
+            or self.author is not None
+            or self.idempotency_key is not None
+            or self.repository is not None
+        )
 
     def selector_identity(self) -> dict[str, Any]:
         """Every selector that changes *which records come back* (MEM-P2-01).
@@ -245,9 +303,16 @@ class MemorySearchRequest(BaseModel):
                 "idempotency_key": self.idempotency_key,
             }
         )
-        if self.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V3:
+        if self.selector_canonicalization in {
+            SEARCH_SELECTOR_CANONICALIZATION_V3,
+            SEARCH_SELECTOR_CANONICALIZATION_V4,
+        }:
             # v3 (M-E as-of) is the v2 shape plus ``as_of``.
             identity["as_of"] = None if self.as_of is None else self.as_of.isoformat()
+        if self.selector_canonicalization == SEARCH_SELECTOR_CANONICALIZATION_V4:
+            # v4 (ADR-111) is the v3 shape plus both repository fields.
+            identity["repository"] = self.repository
+            identity["prefer_repository"] = self.prefer_repository
         return identity
 
 
@@ -258,10 +323,13 @@ class MemorySearchRequest(BaseModel):
 SEARCH_SELECTOR_CANONICALIZATION_V1 = "memory.search-selectors/v1"
 SEARCH_SELECTOR_CANONICALIZATION_V2 = "memory.search-selectors/v2"
 SEARCH_SELECTOR_CANONICALIZATION_V3 = "memory.search-selectors/v3"
-#: The highest canonicalization this package serves: v3 since ``as_of`` (M-E).
-#: Advertised as ``search_selector_canonicalization``; each request is still
-#: answered under the lowest canonicalization its own selectors need.
-SEARCH_SELECTOR_CANONICALIZATION = SEARCH_SELECTOR_CANONICALIZATION_V3
+#: v4 adds ``repository`` and ``prefer_repository`` (ADR-111).
+SEARCH_SELECTOR_CANONICALIZATION_V4 = "memory.search-selectors/v4"
+#: The highest canonicalization this package serves: v4 since the repository
+#: selectors (ADR-111). Advertised as ``search_selector_canonicalization``; each
+#: request is still answered under the lowest canonicalization its own
+#: selectors need.
+SEARCH_SELECTOR_CANONICALIZATION = SEARCH_SELECTOR_CANONICALIZATION_V4
 
 
 def normalize_tag_selector(value: tuple[str, ...]) -> tuple[str, ...]:
@@ -294,11 +362,20 @@ class HydrationRequest(BaseModel):
     # M-G: cooperative deadline for the whole hydrate. On expiry the result is
     # DEFERRED with what was served; ``None`` means no deadline.
     deadline_ms: int | None = Field(default=None, ge=1, le=120_000)
+    # ADR-111, passed unchanged to the search hydrate runs: a repository
+    # selector and the caller's own repository for the ranking factor.
+    repository: str | None = Field(default=None, max_length=300)
+    prefer_repository: str | None = Field(default=None, max_length=300)
 
     @field_validator("recorded_after")
     @classmethod
     def require_utc_recorded_after(cls, value: datetime | None) -> datetime | None:
         return require_utc(value)
+
+    @field_validator("repository", "prefer_repository")
+    @classmethod
+    def owner_name_repository(cls, value: str | None) -> str | None:
+        return require_optional_repository(value)
 
     @field_validator("sections")
     @classmethod
@@ -383,9 +460,18 @@ class CloseRequest(BaseModel):
     # same key collapses onto the first close record instead of minting a
     # second logical close (ADR-082). Absent, every call is a distinct close.
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=300)
+    # ADR-111: the repository (``owner/name``) the closed session worked in,
+    # stamped as the close record's ``provenance.repository``. The MCP door
+    # requires it; the operator CLI may omit it.
+    repository: str | None = Field(default=None, max_length=300)
     dry_run: bool = False
 
     @field_validator("namespace")
     @classmethod
     def literal_namespace(cls, value: str) -> str:
         return require_namespace(value)
+
+    @field_validator("repository")
+    @classmethod
+    def owner_name_repository(cls, value: str | None) -> str | None:
+        return require_optional_repository(value)

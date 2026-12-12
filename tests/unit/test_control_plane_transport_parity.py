@@ -388,7 +388,12 @@ def test_mcp_exposes_capabilities_and_idempotent_close(memory_service, principal
     assert capabilities.contract_version == CONTROL_PLANE_CONTRACT_VERSION
     assert capabilities.missing_operations() == {}
 
-    args = {"namespace": "repo-a", "summary": "mcp close", "idempotency_key": "close:mcp-1"}
+    args = {
+        "namespace": "repo-a",
+        "repository": "Quantum-L9/l9-graphiti-memory",
+        "summary": "mcp close",
+        "idempotency_key": "close:mcp-1",
+    }
     first = app.call(principal, "memory.close", args)
     second = app.call(principal, "memory.close", args)
     assert first.status is OperationStatus.COMPLETE and first.replayed is False

@@ -67,6 +67,7 @@ from tests.integration.remote_mcp_harness import (
     OUTSIDER,
     OUTSIDER_KEY,
     READER,
+    REPOSITORY,
     WRITER,
     free_port,
     identity_body,
@@ -215,7 +216,14 @@ def test_every_lifecycle_command_reaches_the_hosted_service(
 
     # ingest (the CLI's write) — provenance is the verified agent's.
     code, written, _ = run(
-        ["write", "the remote ledger records a kingfisher", "--group-id", HOME_NAMESPACE]
+        [
+            "write",
+            "the remote ledger records a kingfisher",
+            "--group-id",
+            HOME_NAMESPACE,
+            "--repository",
+            REPOSITORY,
+        ]
         + ["--kind", "observation", "--tag", "remote-proof", "--idempotency-key", "rk-1"]
     )
     assert code == 0, written
@@ -223,7 +231,15 @@ def test_every_lifecycle_command_reaches_the_hosted_service(
     record_id = written["record_id"]
 
     code, dry, _ = run(
-        ["write", "a dry run commits nothing", "--group-id", HOME_NAMESPACE, "--dry-run"]
+        [
+            "write",
+            "a dry run commits nothing",
+            "--group-id",
+            HOME_NAMESPACE,
+            "--repository",
+            REPOSITORY,
+            "--dry-run",
+        ]
     )
     assert code == 0
     assert dry["status"] == "admitted"
@@ -273,7 +289,15 @@ def test_every_lifecycle_command_reaches_the_hosted_service(
     assert code == 0
     assert replayed_candidate["record_id"] == admitted["record_id"]
 
-    close_args = ["close", "--summary", "remote session closed", "--group-id", HOME_NAMESPACE]
+    close_args = [
+        "close",
+        "--summary",
+        "remote session closed",
+        "--group-id",
+        HOME_NAMESPACE,
+        "--repository",
+        REPOSITORY,
+    ]
     close_args += ["--session-id", "remote-42", "--idempotency-key", "close-remote-42"]
     code, closed, _ = run(close_args)
     assert code == 0
@@ -285,7 +309,16 @@ def test_every_lifecycle_command_reaches_the_hosted_service(
     assert replay["record_id"] == closed["record_id"]
     assert replay["replay_payload_matched"] is True
     code, dry_close, _ = run(
-        ["close", "--summary", "dry", "--group-id", HOME_NAMESPACE, "--dry-run"]
+        [
+            "close",
+            "--summary",
+            "dry",
+            "--group-id",
+            HOME_NAMESPACE,
+            "--repository",
+            REPOSITORY,
+            "--dry-run",
+        ]
     )
     assert code == 3
     assert dry_close["status"] == "partial"
@@ -301,6 +334,7 @@ def test_agent_write_doors_and_typed_receipts(server_url) -> None:
     agent = client.write_agent(
         {
             "namespace": HOME_NAMESPACE,
+            "repository": REPOSITORY,
             "content": "agent lane remote write",
             "memory_class": "insight",
         }
@@ -313,6 +347,7 @@ def test_agent_write_doors_and_typed_receipts(server_url) -> None:
     governed = client.write_governed(
         {
             "namespace": HOME_NAMESPACE,
+            "repository": REPOSITORY,
             "content": "governed remote write",
             "task_signature": signature,
         }
@@ -327,7 +362,9 @@ def test_agent_write_doors_and_typed_receipts(server_url) -> None:
     assert record.provenance.source_agent_id == WRITER
     bundle = client.hydrate(HydrationRequest(task="remote write", namespaces=(HOME_NAMESPACE,)))
     assert bundle.sections
-    closed = client.close(CloseRequest(namespace=HOME_NAMESPACE, summary="typed close"))
+    closed = client.close(
+        CloseRequest(namespace=HOME_NAMESPACE, summary="typed close", repository=REPOSITORY)
+    )
     assert closed.status.value == "complete"
     assert closed.record_id is not None
 
@@ -345,7 +382,14 @@ def test_another_agent_sees_the_record_but_keeps_its_own_grant(
         monkeypatch,
         server_url,
         WRITER,
-        ["write", "a heron on the south weir", "--group-id", HOME_NAMESPACE],
+        [
+            "write",
+            "a heron on the south weir",
+            "--group-id",
+            HOME_NAMESPACE,
+            "--repository",
+            REPOSITORY,
+        ],
     )
     assert code == 0
 
@@ -361,7 +405,7 @@ def test_another_agent_sees_the_record_but_keeps_its_own_grant(
         monkeypatch,
         server_url,
         READER,
-        ["write", "the reader writes", "--group-id", HOME_NAMESPACE],
+        ["write", "the reader writes", "--group-id", HOME_NAMESPACE, "--repository", REPOSITORY],
     )
     assert code == 2
     assert refused["status"] == "rejected"
@@ -484,7 +528,7 @@ def test_an_unreachable_server_is_a_typed_failure_not_a_local_answer(
     for argv in (
         ["health"],
         ["search", "anything", "--group-id", HOME_NAMESPACE],
-        ["close", "--summary", "s", "--group-id", HOME_NAMESPACE],
+        ["close", "--summary", "s", "--group-id", HOME_NAMESPACE, "--repository", REPOSITORY],
     ):
         code, out, err = run_cli(capsys, monkeypatch, closed_port_url(), WRITER, argv)
         assert code == 1

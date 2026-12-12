@@ -72,5 +72,6 @@ def test_a_missing_declared_argument_is_still_invalid_params() -> None:
     service = MemoryService(InMemoryRecordStore(), NullProjection())
     runtime = SimpleNamespace(service=service, graph_service=None, settings=MemorySettings())
     server = MCPServer(runtime)  # type: ignore[arg-type]
-    error = _call(server, "memory.write_agent", {"content": "no namespace"})["error"]
+    arguments = {"repository": "Quantum-L9/l9-graphiti-memory", "content": "no namespace"}
+    error = _call(server, "memory.write_agent", arguments)["error"]
     assert error == {"code": -32602, "message": "invalid params: missing namespace"}
