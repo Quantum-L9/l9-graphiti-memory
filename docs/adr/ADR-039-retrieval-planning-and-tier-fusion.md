@@ -328,3 +328,24 @@ against PostgreSQL 16:
 - ordinary reads keep the session `lock_timeout`;
 - a connect to a server that accepts TCP and never answers fails within
   `connect_timeout`, where an unbounded connect is still waiting after 15 s.
+
+### Settings (MEM-PG-SETTINGS, 2026-12-12)
+
+This supersedes the **Settings** bullet above, which recorded the work as a
+follow-up. The PostgreSQL bounds are now settings, loaded like
+`L9_MEMORY_POSTGRES_STATEMENT_TIMEOUT_MS` and passed by `build_store`:
+
+| Environment | Setting | Default | Range |
+|---|---|---|---|
+| `L9_MEMORY_POSTGRES_CONNECT_TIMEOUT_S` | `postgres_connect_timeout_s` | 10 | 1–300 |
+| `L9_MEMORY_POSTGRES_LOCK_TIMEOUT_MS` | `postgres_lock_timeout_ms` | 10 000 | 100–600 000 |
+| `L9_MEMORY_POSTGRES_SEARCH_STATEMENT_TIMEOUT_MS` | `postgres_search_statement_timeout_ms` | 10 000 | 1 000–600 000 |
+
+The defaults equal the store's `DEFAULT_*` constants, so an unset deployment is
+unchanged. A value outside its range, zero included, or a value that is not
+an integer fails startup with `ConfigurationError`. Zero is refused because
+PostgreSQL and libpq read it as "no limit". The search bound still never
+exceeds `postgres_statement_timeout_ms` for a read (the `_cursor` rule from
+the #330 review). `tests/unit/test_mem_pg_settings.py` covers
+the defaults, the environment values reaching the store through `build_store`,
+and the refused values.
