@@ -699,3 +699,55 @@ def test_the_remote_close_request_serialises_its_repository() -> None:
     request = CloseRequest(namespace=ORG_NAMESPACE, summary="s", repository=REPOSITORY)
     dumped = {k: v for k, v in request.model_dump(mode="json").items() if v is not None}
     assert dumped["repository"] == REPOSITORY
+
+
+# --- l9.constellation/* stays separate (ADR-111 decision d) -----------------------
+
+CONSTELLATION = "l9.constellation/l9-constellation-topology"
+
+
+class _CorpusWithConstellation:
+    """A corpus projection whose read set also names a constellation namespace."""
+
+    @staticmethod
+    def namespaces(*, current_only: bool) -> tuple[str, ...]:
+        del current_only
+        return ("legacy-a", CONSTELLATION, ORG_NAMESPACE)
+
+
+def test_a_default_read_never_reaches_the_constellation_namespaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from l9_graphite_memory.authz import org_namespace
+
+    monkeypatch.setattr(org_namespace, "load_repository_corpus", _CorpusWithConstellation)
+    # The legacy alias set excludes the constellation family and the org itself.
+    assert org_namespace.corpus_legacy_namespaces() == ("legacy-a",)
+
+    service = MemoryService(InMemoryRecordStore(), NullProjection())
+    service.initialize()
+    _seed(service, ORG_NAMESPACE, "topology publication summary in the org namespace")
+    _seed(service, "legacy-a", "topology publication summary in a legacy namespace")
+    _seed(service, CONSTELLATION, "topology publication summary in the constellation")
+    # The principal holds the constellation grant pattern, so only scope keeps it out.
+    principal = _principal(read=(ORG_NAMESPACE, "legacy-a", "l9.constellation/*"))
+
+    receipt = service.search(principal, MemorySearchRequest(query="topology publication"))
+    assert CONSTELLATION not in receipt.namespaces_authorized
+    assert set(receipt.namespaces_authorized) == {ORG_NAMESPACE, "legacy-a"}
+    assert all(hit.record.namespace != CONSTELLATION for hit in receipt.hits)
+
+    result = service.hydrate(principal, HydrationRequest(task="topology publication"))
+    assert CONSTELLATION not in result.namespaces_authorized
+    served = {record_id for section in result.sections for record_id in section.record_ids}
+    assert served
+    for record_id in served:
+        record = service.get(principal, record_id)
+        assert record is not None and record.namespace != CONSTELLATION
+
+    # Named explicitly, the constellation namespace is read through its grant pattern.
+    named = service.search(
+        principal, MemorySearchRequest(query="topology publication", namespaces=(CONSTELLATION,))
+    )
+    assert named.namespaces_authorized == (CONSTELLATION,)
+    assert {hit.record.namespace for hit in named.hits} == {CONSTELLATION}
