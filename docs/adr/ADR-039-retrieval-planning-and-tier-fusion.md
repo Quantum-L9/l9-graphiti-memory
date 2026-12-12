@@ -123,7 +123,17 @@ in-memory, SQLite and PostgreSQL stores.
 
 ## Amendment 2026-12-08 — A truncated window is never proven-empty (MEM-I9)
 
-**Status: Proposed.**
+**Status: Accepted (2026-12-12).** It shipped in #298 (`b3d8e1cb`, merged
+2026-12-08) and was released in 3.4.7 (`docs/receipts/l9-memory-release-3.4.7.md`:
+admitted source `f7e3df4f`, merged pull requests #298 and #309). #309 (MEM-I9b,
+`e86307a1`, CTO answer MEM-Q32) narrows the last decision bullet below: an
+answered read stamps the store's explicit `True` or `False`, and a read that
+raised stamps `None`, because nothing was observed about its window
+(`docs/campaigns/memory-fr01/MEM-I9b/REPORT.md`). On `main`:
+`SearchReceipt.candidate_window_truncated: bool | None = None`
+(`contracts/receipts.py`), `TRUNCATED_WINDOW_STORE_KEY = "candidate-window"`
+(`retrieval/planner.py`), validated by
+`tests/unit/test_mem_i9_truncated_window.py`.
 
 **Context.** Two gaps in the 2026-11-22 amendment, found by the memory-12-07-26
 audit (MEM-AUDIT F1, F2):
