@@ -10,7 +10,20 @@ line that are not carriers: the 3.4.8 paragraph of `CHANGE_SUMMARY.md` (history,
 the real 3.4.8 receipt (`tests/deployment/release_automation/test_release_automation_workflow.py`; a comment in
 `tests/unit/test_org_namespace.py`). Line numbers are at `b3212302`.
 
-## Protected (operator APPROVED required, rule 93) — NOT applied
+## Protected (operator APPROVED required, rule 93) — APPLIED on operator approval
+
+**Approval.** The operator typed this in the builder session on 2026-12-12:
+
+> Docker edits approved: Dockerfile:9,62 and .l9/deployment.yaml:8,258 to 3.4.9
+
+- **Earlier approval (2026-12-12T11:22:30Z).** The operator approved the same four lines in the master session ("Docker
+  edits approved", event `db3a54d0`), relayed by master M-ANS-MEM-294.
+- **Why it was not used.** This session's permission layer refused the edit on a relayed approval. The master's own
+  attempt to push a P1–P4 branch was also refused (M-ANS-MEM-300).
+- **What was applied.** The four lines were applied as single-line edits (`sed` on the exact line numbers), and
+  `git diff` shows only these four lines changed.
+
+The table keeps its original wording, which records the lines as they were before approval.
 
 | # | File:line | Before | After |
 |---|---|---|---|
@@ -25,7 +38,7 @@ Operator line to approve, in the form #324 used:
 APPROVED: P1-P4 version carriers 3.4.8->3.4.9 on memory#<this PR>
 ```
 
-**The one expected red test.** Once U2 moves `PACKAGE_VERSION` to 3.4.9,
+**The test that was red before the approval.** Once U2 moves `PACKAGE_VERSION` to 3.4.9,
 `tests/deployment/carrier/test_deployment_profile.py::test_the_committed_profile_targets_only_the_c1_memory_endpoint`
 requires `allowed_source_refs == ["refs/tags/v3.4.9"]` (`tests/deployment/carrier/profile_contract.py`). It fails on
 this PR, locally and in CI: `only the release tag v3.4.9 may deploy`. That is P4, the same expected consequence of the
