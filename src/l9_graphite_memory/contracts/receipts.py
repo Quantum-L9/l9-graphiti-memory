@@ -173,6 +173,10 @@ class ScoreFactors(BaseModel):
     trust: float = Field(default=0.0, ge=0.0, le=1.0)
     importance: float = Field(default=0.0, ge=0.0, le=1.0)
     recency: float = Field(default=0.0, ge=0.0, le=1.0)
+    # ADR-111: 1.0 when the record's ``provenance.repository`` equals the
+    # caller's ``prefer_repository``, else 0.0. Added to the weighted total as
+    # a bounded boost (``RankingPolicy.repository_boost``), never a weight.
+    repository: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 class SearchHit(BaseModel):
@@ -211,6 +215,13 @@ class SearchReceipt(BaseModel):
     status: OperationStatus
     query: str
     namespaces_authorized: tuple[str, ...]
+    # ADR-111 filter-and-report: requested namespaces the caller may not read.
+    # They were not searched; the authorized ones were. Empty when none was
+    # refused, so a pre-ADR-111 client reading the receipt is unaffected.
+    namespaces_refused: tuple[str, ...] = ()
+    # Scope notes the caller must see (ADR-111: the legacy alias could not be
+    # resolved). Outside ``result_digest``, like hydration warnings.
+    warnings: tuple[str, ...] = ()
     # MEM-P2-01: the query alone does not identify the search. Every selector
     # below changes which records come back, so the receipt binds each one and
     # carries a digest over the whole normalized set — a consumer can then
@@ -311,6 +322,10 @@ class HydrationResult(BaseModel):
     tokens_used: int
     search_receipt_id: UUID
     result_digest: str
+    # ADR-111: the namespaces the inner search read, and the requested ones it
+    # refused (filter-and-report). Empty tuples on a result built without them.
+    namespaces_authorized: tuple[str, ...] = ()
+    namespaces_refused: tuple[str, ...] = ()
     # The reader (#204): server-derived agent id and surface reference of the
     # principal this read was served to. None when the door carries neither.
     reader_agent_id: str | None = None

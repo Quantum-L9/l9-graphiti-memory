@@ -51,10 +51,11 @@ from tests.unit.test_signed_assertion import canonical_provenance
 HOME_REPO = "l9-graphiti-memory"
 OTHER_REPO = "cursor-governance"
 THIRD_REPO = "cognitive-engine-graphs"
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
 
 
 def _tools_call(namespace: str | None) -> dict[str, Any]:
-    arguments: dict[str, Any] = {"content": "a durable fact"}
+    arguments: dict[str, Any] = {"content": "a durable fact", "repository": REPOSITORY}
     if namespace is not None:
         arguments["namespace"] = namespace
     return {
@@ -75,7 +76,11 @@ def _write_allowed(principal: MemoryPrincipal, namespace: str) -> bool:
     receipt = MCPToolApplication(_service()).call(
         principal,
         "memory.write_agent",
-        {"namespace": namespace, "content": f"a durable fact about {namespace}"},
+        {
+            "namespace": namespace,
+            "repository": REPOSITORY,
+            "content": f"a durable fact about {namespace}",
+        },
     )
     admitted = receipt.record_id is not None
     assert admitted is receipt.authorization.allowed

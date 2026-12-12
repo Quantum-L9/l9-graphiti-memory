@@ -68,6 +68,7 @@ BINDING = {
     "surface_ref": "l9.surface-registry/global@1#claude-code-web",
 }
 TENANT = "l9"
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
 
 
 def _settings() -> MemorySettings:
@@ -120,6 +121,7 @@ def _write(service: MemoryService, principal: MemoryPrincipal, namespace: str, *
         principal,
         "memory.write_agent",
         namespace=namespace,
+        repository=REPOSITORY,
         content=extra.pop("content", f"the {namespace} release decision was recorded"),
         **extra,
     )
@@ -208,10 +210,8 @@ def test_c_a_dry_run_never_reports_admitted_for_an_ungranted_namespace(
     [
         ("memory.search", {"query": "release", "namespaces": [Y]}),
         ("memory.hydrate", {"task": "release", "namespaces": [Y]}),
-        ("memory.search", {"query": "release", "namespaces": [X, Y]}),
-        ("memory.hydrate", {"task": "release", "namespaces": [X, Y]}),
     ],
-    ids=["search-y", "hydrate-y", "search-fan-in", "hydrate-fan-in"],
+    ids=["search-y", "hydrate-y"],
 )
 def test_c_a_read_naming_an_ungranted_namespace_is_denied(
     issuer: FakeIssuer, service: MemoryService, tool: str, arguments: dict[str, Any]
@@ -219,6 +219,27 @@ def test_c_a_read_naming_an_ungranted_namespace_is_denied(
     principal = _principal(issuer, {SUBJECT: _grant(X)})
     with pytest.raises(AuthorizationError, match=f"not authorized to read '{Y}'"):
         _call(service, principal, tool, **arguments)
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("memory.search", {"query": "release", "namespaces": [X, Y]}),
+        ("memory.hydrate", {"task": "release", "namespaces": [X, Y]}),
+    ],
+    ids=["search-fan-in", "hydrate-fan-in"],
+)
+def test_c_a_fan_in_reads_only_the_granted_namespace_and_reports_the_other(
+    issuer: FakeIssuer, service: MemoryService, tool: str, arguments: dict[str, Any]
+) -> None:
+    # ADR-111 decision e (filter-and-report) replaces the whole-request
+    # refusal: the granted namespace is read, the ungranted one is named as
+    # refused and never read.
+    principal = _principal(issuer, {SUBJECT: _grant(X)})
+    receipt = _call(service, principal, tool, **arguments)
+    assert X in receipt.namespaces_authorized
+    assert Y not in receipt.namespaces_authorized
+    assert receipt.namespaces_refused == (Y,)
 
 
 # -- (d) cross-principal denial --------------------------------------------------
@@ -232,7 +253,15 @@ def test_d_no_caller_supplied_identity_is_honoured(
 ) -> None:
     principal = _principal(issuer, {SUBJECT: _grant(X)})
     with pytest.raises(AuthorizationError, match=f"cannot set {key}"):
-        _call(service, principal, "memory.write_agent", namespace=X, content="a", **{key: "b"})
+        _call(
+            service,
+            principal,
+            "memory.write_agent",
+            namespace=X,
+            repository=REPOSITORY,
+            content="a",
+            **{key: "b"},
+        )
 
 
 @pytest.mark.parametrize("key", ["principal_id", "agent_id", "actor_ref", "subject"])

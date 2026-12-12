@@ -57,6 +57,7 @@ from tests.integration.remote_mcp_harness import (
     OUTSIDER_KEY,
     PROTOCOL_VERSION,
     READER,
+    REPOSITORY,
     WRITER,
     credentials,
     free_port,
@@ -162,7 +163,10 @@ def _assert_refused(response: Any, status: int, *, secrets: tuple[str, ...] = ()
 def _write(client: Any, agent: str, namespace: str, content: str) -> dict[str, Any]:
     response = _post(
         client,
-        tool("memory.write_agent", {"namespace": namespace, "content": content}),
+        tool(
+            "memory.write_agent",
+            {"repository": REPOSITORY, "namespace": namespace, "content": content},
+        ),
         agent=agent,
     )
     assert response.status_code == 200, response.text
@@ -511,7 +515,10 @@ def test_claims_smuggled_into_identity_evidence_do_not_widen_the_grant(client) -
     headers = credentials(WRITER, body=body)  # genuinely sealed by the writer
     response = _post(
         client,
-        tool("memory.write_agent", {"namespace": FOREIGN_NAMESPACE, "content": "smuggled"}),
+        tool(
+            "memory.write_agent",
+            {"repository": REPOSITORY, "namespace": FOREIGN_NAMESPACE, "content": "smuggled"},
+        ),
         agent=None,
         headers=headers,
     )
@@ -524,7 +531,10 @@ def test_claims_smuggled_into_identity_evidence_do_not_widen_the_grant(client) -
 def test_claims_in_request_headers_are_ignored(client) -> None:
     receipt_response = _post(
         client,
-        tool("memory.write_agent", {"namespace": FOREIGN_NAMESPACE, "content": "header claims"}),
+        tool(
+            "memory.write_agent",
+            {"repository": REPOSITORY, "namespace": FOREIGN_NAMESPACE, "content": "header claims"},
+        ),
         headers={"X-L9-Roles": "admin", "X-L9-Namespaces": "*", "X-Tenant-Id": "other"},
     )
     receipt = tool_payload(receipt_response.json())
@@ -586,7 +596,12 @@ def test_json_rpc_level_errors_keep_the_request_id(client) -> None:
     unknown_tool = _post(client, tool("memory.no_such_tool", {}, request_id=9))
     assert unknown_tool.json()["error"]["code"] == -32601
     missing_arg = _post(
-        client, tool("memory.write_agent", {"content": "no namespace"}, request_id=10)
+        client,
+        tool(
+            "memory.write_agent",
+            {"repository": REPOSITORY, "content": "no namespace"},
+            request_id=10,
+        ),
     )
     assert missing_arg.json()["error"]["code"] == -32602
 
@@ -629,7 +644,10 @@ def test_an_oversized_body_is_refused(client) -> None:
     from l9_graphite_memory.server import HTTP_MAX_BODY_BYTES
 
     padding = "x" * (HTTP_MAX_BODY_BYTES + 1)
-    message = tool("memory.write_agent", {"namespace": HOME_NAMESPACE, "content": padding})
+    message = tool(
+        "memory.write_agent",
+        {"repository": REPOSITORY, "namespace": HOME_NAMESPACE, "content": padding},
+    )
     _assert_refused(_post(client, message), 413)
 
 
@@ -697,6 +715,7 @@ def test_capability_and_lifecycle_receipts_keep_their_control_plane_shapes(clien
                 "memory.write_governed",
                 {
                     "namespace": HOME_NAMESPACE,
+                    "repository": REPOSITORY,
                     "content": "merlin perches on the south wall",
                     "task_signature": "remote-proof",
                 },
@@ -725,6 +744,7 @@ def test_capability_and_lifecycle_receipts_keep_their_control_plane_shapes(clien
                 "memory.close",
                 {
                     "namespace": HOME_NAMESPACE,
+                    "repository": REPOSITORY,
                     "summary": "remote proof session closed",
                     "idempotency_key": "remote-proof-close",
                 },
@@ -1097,7 +1117,14 @@ def test_auth_disabled_http_never_serves_the_human_door(monkeypatch) -> None:
             response = http.post(
                 "/mcp",
                 content=json.dumps(
-                    tool("memory.write_agent", {"namespace": FOREIGN_NAMESPACE, "content": "x y z"})
+                    tool(
+                        "memory.write_agent",
+                        {
+                            "repository": REPOSITORY,
+                            "namespace": FOREIGN_NAMESPACE,
+                            "content": "x y z",
+                        },
+                    )
                 ),
                 headers=mcp_headers(),
             )
@@ -1169,7 +1196,12 @@ def test_tenant_isolation_holds_between_two_deployments_of_one_service(registry_
                 http_a,
                 WRITER,
                 "memory.write_agent",
-                {"namespace": HOME_NAMESPACE, "content": content, "idempotency_key": "tenant-key"},
+                {
+                    "namespace": HOME_NAMESPACE,
+                    "repository": REPOSITORY,
+                    "content": content,
+                    "idempotency_key": "tenant-key",
+                },
             )
         )
         assert written["status"] == "admitted"
@@ -1198,7 +1230,12 @@ def test_tenant_isolation_holds_between_two_deployments_of_one_service(registry_
                 http_b,
                 WRITER,
                 "memory.write_agent",
-                {"namespace": HOME_NAMESPACE, "content": content, "idempotency_key": "tenant-key"},
+                {
+                    "namespace": HOME_NAMESPACE,
+                    "repository": REPOSITORY,
+                    "content": content,
+                    "idempotency_key": "tenant-key",
+                },
             )
         )
         assert other["status"] == "admitted"
@@ -1217,6 +1254,7 @@ def test_repeated_writes_keep_the_existing_idempotency_guarantees(client) -> Non
 
     arguments = {
         "namespace": HOME_NAMESPACE,
+        "repository": REPOSITORY,
         "content": "a kite circles the quarry at dusk",
         "idempotency_key": "remote-idempotency-1",
     }

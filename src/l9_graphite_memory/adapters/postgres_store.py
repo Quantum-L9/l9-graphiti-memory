@@ -70,12 +70,13 @@ from l9_graphite_memory.errors import (
 )
 from l9_graphite_memory.ports.phase_lock import PhaseLockPrecondition, snapshot_digest
 from l9_graphite_memory.ports.record_store import (
+    LEXICAL_PREFILTER_UNICODE_FOLDS,
     REFERENCE_LOOKUP_LIMIT,
     RecordList,
     SearchCandidateWindow,
-    lexical_prefilter_needles,
     require_reference_lookup,
     search_candidate_window,
+    search_lexical_terms,
 )
 from l9_graphite_memory.ports.service_capability import (
     ServiceWriteCapability,
@@ -143,12 +144,34 @@ _SEARCH_BY_IDEMPOTENCY_KEY = " AND idempotency_key = %s"
 # needle is a substring of its lower-cased content or assertion, so the window
 # is cut over records that could score lexical relevance. ``lower`` under the
 # "C" collation folds ASCII only, whatever the database collation, as the
-# pre-filter requires. One bound text array; the needles never enter the SQL.
+# pre-filter requires. One bound text array of escaped `%needle%` patterns,
+# bound to both placeholders; the needles never enter the SQL. `LIKE ANY` is
+# the form a pg_trgm GIN index on the same expressions can serve
+# (MEM-PRETRIGRAM); the EXISTS-over-unnest form it replaces never could.
+#
+# The Unicode-fold needles (U+0130, U+212A) are single characters, which have
+# no trigram: inside the LIKE ANY array they would turn every indexed search
+# into a full-index scan (#337 review). They are tested by their own arm
+# instead, a regular-expression class over the raw content, which a small
+# partial index serves. Raw content is equivalent to the old test: an
+# ASCII-only lower leaves both characters unchanged, and the serialized
+# assertion escapes every non-ASCII character, so a fold needle never matched
+# assertion_json. The class is built from the constant, so it cannot drift.
+_FOLD_CLASS = "[" + "".join(LEXICAL_PREFILTER_UNICODE_FOLDS) + "]"
+_FOLD_ARM = f"content ~ '{_FOLD_CLASS}'"
 _SEARCH_LEXICAL_PREFILTER = (
-    " AND EXISTS (SELECT 1 FROM unnest(%s::text[]) AS needle(value) WHERE "
-    'strpos(lower(content COLLATE "C"), needle.value) > 0 '
-    "OR strpos(lower(COALESCE(assertion_json, '') COLLATE \"C\"), needle.value) > 0)"
+    ' AND (lower(content COLLATE "C") LIKE ANY (%s::text[]) '
+    "OR lower(COALESCE(assertion_json, '') COLLATE \"C\") LIKE ANY (%s::text[]) "
+    "OR " + _FOLD_ARM + ")"
 )
+# The two LIKE expressions above, indexed when the database has pg_trgm. The
+# operator class is qualified by the extension's schema at run time.
+_TRIGRAM_INDEXES: tuple[tuple[str, str], ...] = (
+    ("idx_records_content_trgm", 'lower(content COLLATE "C")'),
+    ("idx_records_assertion_trgm", "lower(COALESCE(assertion_json, '') COLLATE \"C\")"),
+)
+# The fold arm's index: only rows holding a fold character, so it stays tiny.
+_FOLD_INDEX = "idx_records_prefilter_fold"
 # M-E as-of read (F1): recorded by then, and in an admitted state *then*. The
 # state at T is the new_state of the record's last status event at or before T
 # (a legacy row with none: the previous_state of its first later event, else
@@ -173,9 +196,10 @@ _RECORD_STATES_AS_OF_SQL = (
 class _SearchSelector:
     """One optional search selector: a literal SQL fragment and its bound value.
 
-    ``fragment`` is a module literal holding exactly one ``%s`` placeholder.
-    ``bind`` returns the parameter for that placeholder, or ``None`` when the
-    request does not use the selector, in which case the fragment is omitted.
+    ``fragment`` is a module literal holding one or more ``%s`` placeholders,
+    all bound to the same value. ``bind`` returns that parameter, or ``None``
+    when the request does not use the selector, in which case the fragment is
+    omitted.
     """
 
     fragment: str
@@ -206,8 +230,22 @@ def _bind_idempotency_key(request: MemorySearchRequest) -> Any | None:
     return request.idempotency_key
 
 
+def _like_substring_pattern(needle: str) -> str:
+    """A LIKE pattern matching exactly the strings that contain ``needle``.
+
+    The default LIKE escape character is the backslash, so a backslash, a
+    percent sign or an underscore in the needle is escaped and matches only
+    itself. Substring containment is then the same test ``strpos(...) > 0``
+    made before MEM-PRETRIGRAM.
+    """
+
+    escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def _bind_lexical_prefilter(request: MemorySearchRequest) -> Any | None:
-    return list(lexical_prefilter_needles(request)) or None
+    # The terms only; the fold needles are the fragment's own arm (_FOLD_ARM).
+    return [_like_substring_pattern(term) for term in search_lexical_terms(request)] or None
 
 
 def _bind_as_of(request: MemorySearchRequest) -> Any | None:
@@ -251,7 +289,7 @@ def _compose_search(request: MemorySearchRequest) -> tuple[str, list[Any]]:
         if value is None:
             continue
         fragments.append(selector.fragment)
-        values.append(value)
+        values.extend([value] * selector.fragment.count("%s"))
     return "".join(fragments), values
 
 
@@ -804,6 +842,7 @@ class PostgresRecordStore:
                 for statement in statements:
                     tx.execute(statement)
                 self._backfill_source_selectors(tx)
+                self._ensure_trigram_indexes(tx)
                 tx.execute(
                     "INSERT INTO schema_migrations(version, applied_at) VALUES (%s, %s) "
                     "ON CONFLICT (version) DO NOTHING",
@@ -814,6 +853,58 @@ class PostgresRecordStore:
                 f"postgres schema initialization failed: {self._redact(str(exc))}"
             ) from exc
         self._initialized = True
+
+    def _ensure_trigram_indexes(self, tx: Any) -> bool:
+        """Index the lexical pre-filter when pg_trgm is installed; never install it.
+
+        MEM-PRETRIGRAM (ADR-039 amendment 2026-12-11). With the extension
+        present, a GIN index on each pre-filter expression serves the
+        ``LIKE ANY`` predicate. Without it, nothing is created and the search
+        read stays bounded by its statement timeout (MEM-PG-PREFILTER).
+        Creating the extension is the database owner's decision, so this
+        method only looks for it.
+
+        The build runs under a savepoint. A build the session
+        ``statement_timeout`` cancels, or one that fails for any other reason,
+        is rolled back to the savepoint and logged, and initialization goes on
+        without the index; the pre-filter's results do not depend on it.
+        Returns whether both indexes are in place.
+        """
+
+        from psycopg2 import sql
+
+        psycopg2 = _driver()
+        tx.execute(
+            "SELECT n.nspname AS schema FROM pg_extension e "
+            "JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_trgm'"
+        )
+        row = tx.fetchone()
+        if row is None:
+            log.info("pg_trgm is not installed; the lexical pre-filter stays unindexed")
+            return False
+        opclass = sql.SQL("{}.gin_trgm_ops").format(sql.Identifier(row["schema"]))
+        tx.execute("SAVEPOINT l9_trigram_indexes")
+        try:
+            for name, expression in _TRIGRAM_INDEXES:
+                tx.execute(
+                    sql.SQL(
+                        "CREATE INDEX IF NOT EXISTS {} ON memory_records USING gin (({}) {})"
+                    ).format(sql.Identifier(name), sql.SQL(expression), opclass)
+                )
+            tx.execute(
+                sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS {} ON memory_records (recorded_at) WHERE {}"
+                ).format(sql.Identifier(_FOLD_INDEX), sql.SQL(_FOLD_ARM))
+            )
+            tx.execute("RELEASE SAVEPOINT l9_trigram_indexes")
+        except psycopg2.Error as exc:
+            tx.execute("ROLLBACK TO SAVEPOINT l9_trigram_indexes")
+            log.warning(
+                "trigram index build skipped; the lexical pre-filter stays unindexed: %s",
+                self._redact(str(exc)),
+            )
+            return False
+        return True
 
     def _backfill_source_selectors(self, tx: Any) -> None:
         """Schema 8 -> 9: derive selectors from existing structured metadata.
