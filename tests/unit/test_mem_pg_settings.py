@@ -108,6 +108,9 @@ def test_environment_values_reach_the_store(
         ("search", "0"),
         ("search", "999"),
         ("connect", "ten"),
+        ("connect", "301"),
+        ("lock", "600001"),
+        ("search", "600001"),
     ],
 )
 def test_unbounded_or_invalid_values_are_refused(
@@ -116,3 +119,50 @@ def test_unbounded_or_invalid_values_are_refused(
     isolated_env.setenv(_ENV[bound], value)
     with pytest.raises(ConfigurationError):
         load_settings()
+
+
+def test_each_bound_is_independent(isolated_env: pytest.MonkeyPatch) -> None:
+    # Setting one bound leaves the others at the store defaults.
+    isolated_env.setenv(_ENV["lock"], "2500")
+    settings = load_settings()
+    assert settings.postgres_lock_timeout_ms == 2_500
+    assert settings.postgres_connect_timeout_s == DEFAULT_CONNECT_TIMEOUT_S
+    assert settings.postgres_search_statement_timeout_ms == DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS
+    assert settings.postgres_statement_timeout_ms == 30_000
+
+
+def test_a_config_file_without_the_new_settings_still_loads(
+    isolated_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "memory.yaml"
+    config.write_text("postgres_statement_timeout_ms: 20000\n", encoding="utf-8")
+    settings = load_settings(config)
+    assert settings.postgres_statement_timeout_ms == 20_000
+    assert settings.postgres_connect_timeout_s == DEFAULT_CONNECT_TIMEOUT_S
+    assert settings.postgres_lock_timeout_ms == DEFAULT_LOCK_TIMEOUT_MS
+    assert settings.postgres_search_statement_timeout_ms == DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS
+
+
+def test_the_environment_overrides_the_config_file(
+    isolated_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # defaults -> YAML -> environment, per bound.
+    config = tmp_path / "memory.yaml"
+    config.write_text(
+        "postgres_lock_timeout_ms: 2000\npostgres_search_statement_timeout_ms: 4000\n",
+        encoding="utf-8",
+    )
+    isolated_env.setenv(_ENV["lock"], "3000")
+    settings = load_settings(config)
+    assert settings.postgres_lock_timeout_ms == 3_000
+    assert settings.postgres_search_statement_timeout_ms == 4_000
+    assert settings.postgres_connect_timeout_s == DEFAULT_CONNECT_TIMEOUT_S
+
+
+def test_an_out_of_range_value_in_the_config_file_is_refused(
+    isolated_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "memory.yaml"
+    config.write_text("postgres_connect_timeout_s: 0\n", encoding="utf-8")
+    with pytest.raises(ConfigurationError):
+        load_settings(config)
