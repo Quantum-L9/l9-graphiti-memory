@@ -134,7 +134,7 @@ This directory is the binding decision ledger for the v2 memory replatform. The 
 | ADR-108 | [Envelope-Bound Hook Principal Over Client Credentials](ADR-108-envelope-bound-hook-principal.md) | Proposed; accepted when merged by the decision owner |
 | ADR-109 | [Hook-Written Continuations Append; Supersession Stays With MAINTAIN](ADR-109-hook-continuation-supersession.md) | Accepted (2026-12-11) |
 | ADR-110 | [Reuse Attribution Dimensions](ADR-110-reuse-attribution-dimensions.md) | Proposed; accepted when merged by the decision owner |
-| ADR-111 | [Organization Namespace](ADR-111-organization-namespace.md) | Proposed; accepted when merged by the decision owner; amends ADR-006 and ADR-107 |
+| ADR-111 | [Organization Namespace](ADR-111-organization-namespace.md) | Accepted (2026-12-12); amends ADR-006 and ADR-107 |
 
 ## Pending target amendments (Memory 3.0.0)
 
@@ -182,6 +182,7 @@ Auth0 tenant proof is not part of this record.
 | 2026-11-20 | ADR-093, ADR-097 | `ci.yml` splits into a PR lane (`validate`, `constellation-contract`) and a nightly lane (`graph-live`, `full-capability-live`), all on the org-locked Python 3.12, that skips a scheduled firing only when `main`'s HEAD already has a successful nightly run; a lookup failure runs it; the `warm_analytics` fixture defect behind the intermittent `graph-live` budget failures is repaired | proposed |
 | 2026-12-11 | ADR-109 | Accepted by the Memory owner (Option A): hook- and relay-written continuations append without `supersedes`; supersession stays with MAINTAIN; consumers select the newest continuation per repository and task signature. The number was also used by a store-repair ADR (`a0806c1`, 2026-11-22) that `29a6c86` folded into ADR-039/ADR-072 amendments and removed, so ADR-109 is now unique on `main` | accepted |
 | 2026-12-12 | ADR-039 | The 2026-12-08 MEM-I9 amendment (a truncated window is never proven-empty) is marked Accepted: shipped in #298, narrowed by #309 (MEM-I9b: a read that raised stamps `None`), released in 3.4.7 | accepted |
+| 2026-12-12 | ADR-111 | Accepted by the Memory owner by merge of #332 (`28e89954`): agent and hook memory move to one organization namespace, `quantum-l9`; write tools require the repository (`owner/name`), stamped as `provenance.repository`; reads filter and report refused namespaces. Amends ADR-006 and ADR-107 | accepted |
 
 ## Validation
 
