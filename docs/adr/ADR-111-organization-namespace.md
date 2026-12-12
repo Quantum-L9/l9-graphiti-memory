@@ -6,9 +6,9 @@ repo: Quantum-L9/l9-graphiti-memory
 path: docs/adr/ADR-111-organization-namespace.md
 layer: adr
 owner: memory-control-plane
-status: proposed
-version: 0.1.0
-updated: 2026-12-11
+status: accepted
+version: 1.0.0
+updated: 2026-12-12
 /L9_META -->
 
 **Date:** 2026-12-11
@@ -26,8 +26,10 @@ agent and hook memory).
 
 ## Status
 
-Proposed. The Memory owner accepts or rejects it by merge decision. The same
-pull request carries the code, the tests and the migration tool it describes.
+**Status: Accepted (2026-12-12).** The Memory owner accepted it by merging
+#332 to `main` (squash `28e89954`). That pull request carries the code, the
+tests and the migration tool this ADR describes; #333, merged into #332's
+branch, carries its validation-evidence declarations.
 
 ## Context
 
@@ -132,10 +134,34 @@ f. **Legacy alias.** A read on the organization namespace also reads the
    `provenance.repository` from the corpus projection, or keeps the one it
    already names. Its operation identity is `org-migration:<record id>`, so a
    re-run is idempotent. It records `metadata.migrated_from`. Copies carry no
-   `supersedes` or `references`, because supersession never crosses a
-   namespace (ADR-008). A namespace the corpus does not map is skipped and
-   counted, never guessed. Legacy records are not retired by this tool. It is
-   not run against production by this change.
+   `supersedes` and never reference a legacy record, because supersession never
+   crosses a namespace (ADR-008). A namespace the corpus does not map is
+   excluded and counted, never guessed. Legacy records are not retired by this
+   tool. It is not run against production by this change.
+
+   **Correction records (MEM-CONV-341, supersedes the MEM-ORG-NS-FIXES note).**
+   A correction keeps its meaning in `quantum-l9`. Records migrate in
+   dependency order (`recorded_at`, then id; a correction always names an
+   older record). The original is copied first and its destination id is
+   recorded. The correction is then admitted through `MemoryService` in the
+   same namespace with `corrects:<destination copy id>` and that copy in its
+   `references`, so `services/corrections.py` (`validate_correction`,
+   `corrected_record_ids`) applies unchanged and an org-only reader ranks the
+   correction ahead of the obsolete copy. The source ids stay in
+   `metadata.migrated_from.corrects`. A correction whose original has no copy
+   in `quantum-l9` (absent, not active, or refused in this run) is not written:
+   it is reported `unresolved_dependency`, and a later run resumes it once its
+   original is copied.
+
+   Every record gets one disposition: `migrated`, `already_migrated`,
+   `excluded`, `refused`, `rejected`, `quarantined` or
+   `unresolved_dependency`. The run is complete only when every record is
+   `migrated`, `already_migrated` or `excluded` and every namespace was
+   readable. The tool exits 0 when complete, 2 when incomplete (including a dry
+   run that would leave a dependency unresolved) and 1 on an error before a
+   report exists. The JSON report, the text report and the exit code carry the
+   same verdict, and an error detail is the exception type plus a bounded
+   message, never record content.
 
 ### Grants
 

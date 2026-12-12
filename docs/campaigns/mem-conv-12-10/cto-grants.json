@@ -14,5 +14,13 @@
         "docs/TOPOLOGY_PUBLICATION_ADMISSION.md"
       ]
     }
+  ],
+  "auditors": [
+    {
+      "session": "session_017xwbxuWQKEDcfE8zDpi1Zd",
+      "cto_session": "session_017xwbxwDPvH4MJLZ28guzpY",
+      "author": "Claude <noreply@anthropic.com>",
+      "brief_sha256": "6304e5b0b3e2985e87ad19c2199649ad16f795913566c175f768221da0209b9f"
+    }
   ]
 }
