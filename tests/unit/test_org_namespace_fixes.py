@@ -10,9 +10,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +23,6 @@ from l9_graphite_memory.contracts import (
     HydrationRequest,
     MemoryPrincipal,
     MemorySearchRequest,
-    MemoryState,
-    MemoryWriteRequest,
-    Provenance,
-    WriteStatus,
 )
 from l9_graphite_memory.mcp_tools import MCPToolApplication
 from l9_graphite_memory.services import MemoryService
@@ -151,133 +145,6 @@ def test_remote_requests_without_repository_selectors_send_none() -> None:
     with pytest.raises(Exception):  # noqa: B017 -- only the sent arguments matter here
         capture.search(MemorySearchRequest(query="x", namespaces=(ORG_NAMESPACE,)))
     assert not {"repository", "prefer_repository"} & set(_sent(capture, "memory.search"))
-
-
-# --- 2. the migration completes over a correction record --------------------------
-
-
-def _migration_tool() -> Any:
-    spec = importlib.util.spec_from_file_location("migrate_org_namespace_fixes", MIGRATION_TOOL)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _operator() -> MemoryPrincipal:
-    return MemoryPrincipal(
-        principal_id="operator",
-        tenant_id="quantum-l9",
-        read_namespaces=(ORG_NAMESPACE, "legacy-a"),
-        write_namespaces=(),
-        promote_namespaces=(),
-        maintain_namespaces=(ORG_NAMESPACE,),
-    )
-
-
-def _legacy_with_a_correction() -> tuple[MemoryService, str, str]:
-    service = _service()
-    original = service.write(
-        _admin(),
-        MemoryWriteRequest(
-            namespace="legacy-a",
-            content="the deploy window is Tuesday",
-            provenance=Provenance(source="cli"),
-        ),
-    )
-    assert original.record_id is not None
-    correction = service.write(
-        _admin(),
-        MemoryWriteRequest(
-            namespace="legacy-a",
-            content="correction: the deploy window is Wednesday",
-            provenance=Provenance(source="cli"),
-            tags=(f"corrects:{original.record_id}",),
-            references=(original.record_id,),
-        ),
-    )
-    assert correction.status is WriteStatus.ADMITTED, correction
-    assert correction.record_id is not None
-    return service, str(original.record_id), str(correction.record_id)
-
-
-def _org_records(service: MemoryService) -> list[Any]:
-    return list(
-        service.store.list_records(
-            "quantum-l9", ORG_NAMESPACE, states=(MemoryState.ACTIVE,), limit=None
-        )
-    )
-
-
-def test_the_migration_dry_run_reports_a_correction_record() -> None:
-    tool = _migration_tool()
-    service, _original, _correction = _legacy_with_a_correction()
-    report = tool.migrate(
-        service,
-        _operator(),
-        ("legacy-a",),
-        resolve_repository={"legacy-a": "Quantum-L9/legacy-a"}.get,
-    )
-    (item,) = report.namespaces
-    assert (item.records, item.to_copy, item.corrections_unlinked) == (2, 2, 1)
-    assert item.errors == 0
-    assert _org_records(service) == []
-
-
-def test_the_migration_apply_completes_over_a_correction_record() -> None:
-    tool = _migration_tool()
-    service, original, correction = _legacy_with_a_correction()
-    report = tool.migrate(
-        service,
-        _operator(),
-        ("legacy-a",),
-        resolve_repository={"legacy-a": "Quantum-L9/legacy-a"}.get,
-        apply=True,
-    )
-    (item,) = report.namespaces
-    assert item.copied == 2
-    assert item.errors == 0 and item.first_error is None
-    assert item.corrections_unlinked == 1
-    copies = {
-        record.metadata["migrated_from"]["record_id"]: record for record in _org_records(service)
-    }
-    copied_correction = copies[correction]
-    assert not any(tag.startswith("corrects:") for tag in copied_correction.tags)
-    assert copied_correction.references == ()
-    assert copied_correction.metadata["migrated_from"]["corrects"] == [original]
-    assert "corrects" not in copies[original].metadata["migrated_from"]
-
-
-def test_the_migration_counts_a_refused_copy_and_still_finishes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from l9_graphite_memory.errors import AdmissionError
-
-    tool = _migration_tool()
-    service, _original, _correction = _legacy_with_a_correction()
-    real = service.maintain_write
-    calls = {"n": 0}
-
-    def refuse_first(principal: MemoryPrincipal, request: MemoryWriteRequest) -> Any:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise AdmissionError("refused for the test")
-        return real(principal, request)
-
-    monkeypatch.setattr(service, "maintain_write", refuse_first)
-    report = tool.migrate(
-        service,
-        _operator(),
-        ("legacy-a",),
-        resolve_repository={"legacy-a": "Quantum-L9/legacy-a"}.get,
-        apply=True,
-    )
-    (item,) = report.namespaces
-    assert item.errors == 1
-    assert item.first_error is not None and "refused for the test" in item.first_error
-    assert item.copied == 1
-    assert report.totals["errors"] == 1
 
 
 # --- 3. local CLI write and close honour --repository -----------------------------

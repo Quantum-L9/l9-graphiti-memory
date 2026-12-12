@@ -30,3 +30,26 @@ Report `ready-to-merge #<n> <head>`. The auditor will audit it after the transfe
   is refused with the same owner/name message as the remote path.
 - Tests: `tests/unit/test_org_namespace_fixes.py`. Each fails on `main` @
   `28e89954`.
+
+## MEM-CONV-341 (CTO ASSIGN, operator directive MEM-PR-CONVERGENCE-2026-12-11)
+
+Supersedes the Finding 2 decision above.
+
+- **F03 (High), functional correction semantics:** the migration copies in
+  dependency order and rebinds each correction in `quantum-l9` to its
+  original's destination copy (`corrects:<copy id>` plus that copy in
+  `references`), through `MemoryService.maintain_write`, reusing
+  `services/corrections.py`. No cross-namespace reference, no store bypass, no
+  re-key. Source provenance and `metadata.migrated_from` are kept. A
+  correction whose original has no copy is `unresolved_dependency`. ADR-111
+  allows same-namespace references (it forbids only cross-namespace
+  supersession); ADR-006 does not constrain references.
+- **F04 (Medium), exit code:** every record is classified (`migrated`,
+  `already_migrated`, `excluded`, `refused`, `rejected`, `quarantined`,
+  `unresolved_dependency`). Exit 0 only when complete, 2 when incomplete, 1 on
+  a setup error. JSON, text and exit code agree; error details are
+  type-plus-bounded-message.
+- The defect-encoding test (both copies active, relationship removed) is
+  removed with the old migration section of `test_org_namespace_fixes.py`.
+  Closing tests: `tests/unit/test_org_namespace_migration.py`; 12 of its 15
+  fail on the previous tool.
