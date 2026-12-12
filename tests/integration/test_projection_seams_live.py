@@ -70,6 +70,7 @@ from l9_graphite_memory.runtime import MemoryRuntime, build_runtime
 from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.services.outbox_worker import OutboxWorker
 from l9_graphite_memory.transport import HttpMcpTransport
+from tests.conftest import schema_bound_dsn
 from tests.integration.test_graphiti_http_projection_loop import (
     TOKEN,
     FakeGraphitiState,
@@ -189,7 +190,7 @@ def seam_env(monkeypatch, tmp_path, graphiti):
         "L9_MEMORY_DATA_DIR": str(tmp_path / "data"),
         "L9_MEMORY_STATE_DIR": str(tmp_path / "state"),
         "L9_MEMORY_STORE_BACKEND": "postgres",
-        "L9_MEMORY_POSTGRES_DSN": f"{dsn} options=-csearch_path={schema}",
+        "L9_MEMORY_POSTGRES_DSN": schema_bound_dsn(dsn, schema),
         "L9_MEMORY_PROJECTION_RUNTIME": "manifest",
         "L9_MEMORY_PROJECTION_MANIFEST": MANIFEST,
         "L9_MEMORY_PROJECTION_BACKEND": "none",
