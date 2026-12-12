@@ -52,6 +52,7 @@ from l9_graphite_memory.graph.contracts import (
     GraphReceiptStatus,
 )
 from l9_graphite_memory.runtime import READINESS_FAMILIES, MemoryRuntime, build_runtime
+from tests.conftest import schema_bound_dsn
 from tests.integration.neo4j_graph_fixture import (
     NEO4J_URI_ENV,
     GraphitiShapedGraph,
@@ -110,7 +111,7 @@ def full_capability_env(monkeypatch, tmp_path):
         "L9_MEMORY_DATA_DIR": str(tmp_path / "data"),
         "L9_MEMORY_STATE_DIR": str(tmp_path / "state"),
         "L9_MEMORY_STORE_BACKEND": "postgres",
-        "L9_MEMORY_POSTGRES_DSN": f"{dsn} options=-csearch_path={schema}",
+        "L9_MEMORY_POSTGRES_DSN": schema_bound_dsn(dsn, schema),
         "L9_MEMORY_GRAPH_BACKEND": "neo4j",
         "L9_MEMORY_GRAPH_REQUIRED": "true",
         "L9_MEMORY_GRAPH_NEO4J_URI": neo4j["uri"],
