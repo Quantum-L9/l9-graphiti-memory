@@ -410,6 +410,7 @@ follow-up. The PostgreSQL bounds are now settings, loaded like
 | `L9_MEMORY_POSTGRES_CONNECT_TIMEOUT_S` | `postgres_connect_timeout_s` | 10 | 1–300 |
 | `L9_MEMORY_POSTGRES_LOCK_TIMEOUT_MS` | `postgres_lock_timeout_ms` | 10 000 | 100–600 000 |
 | `L9_MEMORY_POSTGRES_SEARCH_STATEMENT_TIMEOUT_MS` | `postgres_search_statement_timeout_ms` | 10 000 | 1 000–600 000 |
+| `L9_MEMORY_POSTGRES_STARTUP_LOCK_TIMEOUT_MS` | `postgres_startup_lock_timeout_ms` | 600 000 | 1 000–3 600 000 |
 
 The defaults equal the store's `DEFAULT_*` constants, so an unset deployment is
 unchanged. A value outside its range, zero included, or a value that is not

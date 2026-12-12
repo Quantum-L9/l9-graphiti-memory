@@ -34,8 +34,9 @@ Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the l
   (a tag push and the release dispatch share one group, never cancelled mid-upload), and each `release.yml` stage
   after `resolve` is serialized per version.
 - MEM-PG-SETTINGS: the PostgreSQL bounds are settings. `L9_MEMORY_POSTGRES_CONNECT_TIMEOUT_S` (default 10),
-  `L9_MEMORY_POSTGRES_LOCK_TIMEOUT_MS` (10 000) and `L9_MEMORY_POSTGRES_SEARCH_STATEMENT_TIMEOUT_MS` (10 000) reach
-  the store through `build_store`; a value out of range, zero included, fails startup with `ConfigurationError`.
+  `L9_MEMORY_POSTGRES_LOCK_TIMEOUT_MS` (10 000), `L9_MEMORY_POSTGRES_SEARCH_STATEMENT_TIMEOUT_MS` (10 000) and
+  `L9_MEMORY_POSTGRES_STARTUP_LOCK_TIMEOUT_MS` (600 000, MEM-CONV-335 F02) reach the store through `build_store`; a
+  value out of range, zero included, fails startup with `ConfigurationError`.
 
 ## 3.4.8 - 2026-12-11
 

@@ -29,6 +29,7 @@ from l9_graphite_memory.adapters.postgres_store import (
     DEFAULT_CONNECT_TIMEOUT_S,
     DEFAULT_LOCK_TIMEOUT_MS,
     DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS,
+    DEFAULT_STARTUP_LOCK_TIMEOUT_MS,
 )
 from l9_graphite_memory.config.loader import load_settings
 from l9_graphite_memory.errors import ConfigurationError
@@ -37,6 +38,7 @@ _ENV = {
     "connect": "L9_MEMORY_POSTGRES_CONNECT_TIMEOUT_S",
     "lock": "L9_MEMORY_POSTGRES_LOCK_TIMEOUT_MS",
     "search": "L9_MEMORY_POSTGRES_SEARCH_STATEMENT_TIMEOUT_MS",
+    "startup": "L9_MEMORY_POSTGRES_STARTUP_LOCK_TIMEOUT_MS",
 }
 
 
@@ -55,6 +57,7 @@ def test_defaults_are_the_store_defaults(isolated_env: pytest.MonkeyPatch) -> No
     assert settings.postgres_connect_timeout_s == DEFAULT_CONNECT_TIMEOUT_S
     assert settings.postgres_lock_timeout_ms == DEFAULT_LOCK_TIMEOUT_MS
     assert settings.postgres_search_statement_timeout_ms == DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS
+    assert settings.postgres_startup_lock_timeout_ms == DEFAULT_STARTUP_LOCK_TIMEOUT_MS
     assert settings.postgres_statement_timeout_ms == 30_000
 
 
@@ -67,6 +70,7 @@ def test_environment_values_reach_the_store(
     isolated_env.setenv(_ENV["connect"], "7")
     isolated_env.setenv(_ENV["lock"], "4321")
     isolated_env.setenv(_ENV["search"], "6000")
+    isolated_env.setenv(_ENV["startup"], "120000")
     settings = load_settings()
 
     captured: dict[str, object] = {}
@@ -95,6 +99,7 @@ def test_environment_values_reach_the_store(
         "connect_timeout_s": 7,
         "lock_timeout_ms": 4_321,
         "search_statement_timeout_ms": 6_000,
+        "startup_lock_timeout_ms": 120_000,
     }
 
 
@@ -111,6 +116,9 @@ def test_environment_values_reach_the_store(
         ("connect", "301"),
         ("lock", "600001"),
         ("search", "600001"),
+        ("startup", "0"),
+        ("startup", "999"),
+        ("startup", "3600001"),
     ],
 )
 def test_unbounded_or_invalid_values_are_refused(
@@ -128,6 +136,7 @@ def test_each_bound_is_independent(isolated_env: pytest.MonkeyPatch) -> None:
     assert settings.postgres_lock_timeout_ms == 2_500
     assert settings.postgres_connect_timeout_s == DEFAULT_CONNECT_TIMEOUT_S
     assert settings.postgres_search_statement_timeout_ms == DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS
+    assert settings.postgres_startup_lock_timeout_ms == DEFAULT_STARTUP_LOCK_TIMEOUT_MS
     assert settings.postgres_statement_timeout_ms == 30_000
 
 
@@ -141,6 +150,7 @@ def test_a_config_file_without_the_new_settings_still_loads(
     assert settings.postgres_connect_timeout_s == DEFAULT_CONNECT_TIMEOUT_S
     assert settings.postgres_lock_timeout_ms == DEFAULT_LOCK_TIMEOUT_MS
     assert settings.postgres_search_statement_timeout_ms == DEFAULT_SEARCH_STATEMENT_TIMEOUT_MS
+    assert settings.postgres_startup_lock_timeout_ms == DEFAULT_STARTUP_LOCK_TIMEOUT_MS
 
 
 def test_the_environment_overrides_the_config_file(
