@@ -22,6 +22,8 @@ from l9_graphite_memory.errors import AuthorizationError
 from l9_graphite_memory.mcp_tools import MCPToolApplication
 from l9_graphite_memory.services import MemoryService
 
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
+
 
 def test_client_id_alone_does_not_resolve_an_actor_or_a_surface() -> None:
     coordinates = hosted_coordinates_from_oauth(
@@ -74,7 +76,7 @@ def test_oauth_consequential_write_fails_closed_without_actor_evidence() -> None
         tools.call(
             principal,
             "memory.write_agent",
-            {"namespace": "repo", "content": "hello"},
+            {"namespace": "repo", "repository": REPOSITORY, "content": "hello"},
         )
 
 
@@ -189,7 +191,9 @@ def test_the_stored_surface_tag_equals_the_binding() -> None:
     service = _service()
     principal = _bound_oauth_principal()
     receipt = MCPToolApplication(service).call(
-        principal, "memory.write_agent", {"namespace": "repo", "content": "hello"}
+        principal,
+        "memory.write_agent",
+        {"namespace": "repo", "repository": REPOSITORY, "content": "hello"},
     )
     record = service.store.get_record(receipt.record_id)
     assert record is not None
@@ -202,7 +206,7 @@ def test_an_unbound_surface_stays_unknown_and_is_not_stamped() -> None:
     receipt = MCPToolApplication(service).call(
         _bound_oauth_principal(surface_ref=None),
         "memory.write_agent",
-        {"namespace": "repo", "content": "hello"},
+        {"namespace": "repo", "repository": REPOSITORY, "content": "hello"},
     )
     record = service.store.get_record(receipt.record_id)
     assert record is not None
@@ -215,7 +219,12 @@ def test_an_equal_surface_tag_is_stored_once_as_the_server_stamp() -> None:
     receipt = MCPToolApplication(service).call(
         principal,
         "memory.write_agent",
-        {"namespace": "repo", "content": "x", "tags": [f"surface:{_BOUND_SURFACE}"]},
+        {
+            "namespace": "repo",
+            "repository": REPOSITORY,
+            "content": "x",
+            "tags": [f"surface:{_BOUND_SURFACE}"],
+        },
     )
     record = service.store.get_record(receipt.record_id)
     assert record is not None
@@ -227,7 +236,12 @@ def test_a_surface_claim_with_no_bound_surface_is_claimed_not_stamped() -> None:
     receipt = MCPToolApplication(service).call(
         _bound_oauth_principal(surface_ref=None),
         "memory.write_agent",
-        {"namespace": "repo", "content": "x", "tags": [f"surface:{_BOUND_SURFACE}"]},
+        {
+            "namespace": "repo",
+            "repository": REPOSITORY,
+            "content": "x",
+            "tags": [f"surface:{_BOUND_SURFACE}"],
+        },
     )
     record = service.store.get_record(receipt.record_id)
     assert record is not None
@@ -245,6 +259,8 @@ def test_a_forged_actor_or_claimed_tag_is_refused(tag: str) -> None:
     principal = _bound_oauth_principal()
     with pytest.raises(AuthorizationError, match="the server stamps it"):
         MCPToolApplication(service).call(
-            principal, "memory.write_agent", {"namespace": "repo", "content": "x", "tags": [tag]}
+            principal,
+            "memory.write_agent",
+            {"namespace": "repo", "repository": REPOSITORY, "content": "x", "tags": [tag]},
         )
     assert service.store.list_records(principal.tenant_id, "repo") == []

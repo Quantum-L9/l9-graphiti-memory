@@ -28,6 +28,12 @@ from l9_graphite_memory.admission.normalization import (
     sha256_text,
 )
 from l9_graphite_memory.authz import NamespacePolicy
+from l9_graphite_memory.authz.org_namespace import (
+    LegacyNamespaceLoader,
+    OrgNamespaceScope,
+    ReadScope,
+    corpus_legacy_namespaces,
+)
 from l9_graphite_memory.authz.remote_agent import HTTP_AGENT_AUTH_METHOD
 from l9_graphite_memory.contracts import (
     AdmissionDecision,
@@ -379,6 +385,7 @@ class MemoryService:
         projection_required: bool = False,
         denial_audit_limit: int = DEFAULT_DENIAL_AUDIT_LIMIT,
         denial_audit_window: timedelta = DEFAULT_DENIAL_AUDIT_WINDOW,
+        legacy_namespace_loader: LegacyNamespaceLoader = corpus_legacy_namespaces,
     ) -> None:
         self.store = store
         self._denial_audit = _DenialAuditBudget(
@@ -389,6 +396,10 @@ class MemoryService:
         # (ADR-084).
         self.projections = ProjectionRuntime.coerce(projection, required=projection_required)
         self.namespace_policy = namespace_policy or NamespacePolicy()
+        # ADR-111: read scope (org default, legacy alias, filter-and-report).
+        self.org_scope = OrgNamespaceScope(
+            self.namespace_policy, legacy_loader=legacy_namespace_loader
+        )
         self.admission = admission or AdmissionEngine()
         self.clock = clock or SystemClock()
         self.retrieval = retrieval or RetrievalPlanner(store, self.projections)
@@ -514,6 +525,18 @@ class MemoryService:
         """Admit a new memory under the caller's WRITE grant."""
 
         return self._admit(principal, request, action=AuthorizationAction.WRITE)
+
+    def maintain_write(
+        self, principal: MemoryPrincipal, request: MemoryWriteRequest
+    ) -> WriteReceipt:
+        """Admit a record derived from stored memory under the MAINTAIN grant.
+
+        The operator maintenance path (ADR-075, ADR-111): the organization
+        namespace migration copies legacy records with it. It is the same
+        single admission as :meth:`write`; only the governing grant differs.
+        """
+
+        return self._admit(principal, request, action=AuthorizationAction.MAINTAIN)
 
     def _admit(
         self,
@@ -1280,6 +1303,7 @@ class MemoryService:
                 provenance=Provenance(
                     source="memory.close",
                     source_agent_id=principal.agent_id,
+                    repository=request.repository,
                     tool="memory.close",
                     extraction_method="session-close/v1",
                     source_trust=door_trust_cap(principal),
@@ -1417,25 +1441,16 @@ class MemoryService:
             raise AuthorizationError("deleted records require administrator authority")
         return record
 
-    @staticmethod
-    def _concrete_namespaces(patterns: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(
-            pattern for pattern in patterns if not any(character in pattern for character in "*?[]")
-        )
+    def _read_scope(self, principal: MemoryPrincipal, requested: tuple[str, ...]) -> ReadScope:
+        """Filter-and-report the namespaces of one read (ADR-111).
 
-    def _authorized_search_namespaces(
-        self,
-        principal: MemoryPrincipal,
-        requested: tuple[str, ...],
-    ) -> tuple[str, ...]:
-        namespaces = requested or self._concrete_namespaces(principal.read_namespaces)
-        if not namespaces:
-            raise AuthorizationError(
-                "explicit namespace is required when read grants contain only wildcards"
-            )
-        for namespace in namespaces:
-            self.namespace_policy.require(principal, AuthorizationAction.READ, namespace)
-        return tuple(dict.fromkeys(namespaces))
+        One namespace the caller may not read no longer refuses the whole
+        request: the authorized subset is searched and the refused namespaces
+        are named on the receipt. A read with no authorized namespace is still
+        refused.
+        """
+
+        return self.org_scope.resolve(principal, requested)
 
     def search(self, principal: MemoryPrincipal, request: MemorySearchRequest) -> SearchReceipt:
         outcome: ReadOutcome = "error"
@@ -1464,7 +1479,8 @@ class MemoryService:
             )
 
     def _search(self, principal: MemoryPrincipal, request: MemorySearchRequest) -> SearchReceipt:
-        namespaces = self._authorized_search_namespaces(principal, request.namespaces)
+        scope = self._read_scope(principal, request.namespaces)
+        namespaces = scope.authorized
         now = self.clock.now()
         effective_request = (
             request
@@ -1477,6 +1493,13 @@ class MemoryService:
             namespaces,
             now=now,
         )
+        if scope.refused or scope.warnings:
+            receipt = receipt.model_copy(
+                update={
+                    "namespaces_refused": scope.refused,
+                    "warnings": (*receipt.warnings, *scope.warnings),
+                }
+            )
         return self._rank_corrections(
             principal.tenant_id,
             receipt,
@@ -1611,6 +1634,8 @@ class MemoryService:
                 author=request.author,
                 recorded_after=request.recorded_after,
                 idempotency_key=request.idempotency_key,
+                repository=request.repository,
+                prefer_repository=request.prefer_repository,
             )
             # M-G: one deadline bounds the whole hydrate. The planner checks it
             # between stages, each store bounds its queries by the time left,
@@ -1663,8 +1688,15 @@ class MemoryService:
         the sections it was computed over.
         """
 
+        result = result.model_copy(
+            update={
+                "namespaces_authorized": search.namespaces_authorized,
+                "namespaces_refused": search.namespaces_refused,
+            }
+        )
         served = {record_id for section in result.sections for record_id in section.record_ids}
-        notes = [
+        notes = [*search.warnings]
+        notes += [
             f"superseded-pending: record {hit.record.record_id} is corrected by "
             + ", ".join(str(item) for item in pending)
             for hit in search.hits

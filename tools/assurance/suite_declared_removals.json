@@ -114,6 +114,18 @@
 		{
 			"node_id": "tests/unit/test_mem_i9_truncated_window.py::test_a_failed_store_read_still_stamps_a_boolean[postgres]",
 			"reason": "Reversed expectation (MEM-I9b, CTO answer MEM-Q32): a FAILED store read observed nothing about the candidate window, so the receipt now carries candidate_window_truncated=None instead of a bool. Renamed to tests/unit/test_mem_i9_truncated_window.py::test_a_failed_store_read_stamps_no_window_claim[postgres], which keeps the FAILED-status assertion and asserts None in the receipt and its JSON dump."
+		},
+		{
+			"node_id": "tests/unit/test_authz_witnesses_269.py::test_c_a_read_naming_an_ungranted_namespace_is_denied[search-fan-in]",
+			"reason": "Reversed expectation (ADR-111 decision e, filter-and-report): a fan-in naming one granted and one ungranted namespace is no longer refused whole. Moved to tests/unit/test_authz_witnesses_269.py::test_c_a_fan_in_reads_only_the_granted_namespace_and_reports_the_other[search-fan-in], which asserts the ungranted namespace is not read and is listed in namespaces_refused; the single-namespace refusal stays in test_c_a_read_naming_an_ungranted_namespace_is_denied[search-y]."
+		},
+		{
+			"node_id": "tests/unit/test_authz_witnesses_269.py::test_c_a_read_naming_an_ungranted_namespace_is_denied[hydrate-fan-in]",
+			"reason": "Reversed expectation (ADR-111 decision e, filter-and-report): a fan-in naming one granted and one ungranted namespace is no longer refused whole. Moved to tests/unit/test_authz_witnesses_269.py::test_c_a_fan_in_reads_only_the_granted_namespace_and_reports_the_other[hydrate-fan-in], which asserts the ungranted namespace is not read and is listed in namespaces_refused; the single-namespace refusal stays in test_c_a_read_naming_an_ungranted_namespace_is_denied[hydrate-y]."
+		},
+		{
+			"node_id": "tests/unit/test_consumer_conformance.py::test_hydrate_with_one_unauthorized_namespace_fails_whole_request",
+			"reason": "Reversed expectation (ADR-111 decision e, filter-and-report): one unauthorized namespace no longer fails the whole hydrate. Renamed to tests/unit/test_consumer_conformance.py::test_hydrate_with_one_unauthorized_namespace_reads_the_rest_and_reports_it, which asserts the refused namespace is not read and is reported; the whole-request refusal when no namespace is authorized is tests/unit/test_consumer_conformance.py::test_hydrate_with_no_authorized_namespace_fails_whole_request."
 		}
 	]
 }

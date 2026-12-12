@@ -24,6 +24,8 @@ from l9_graphite_memory.mcp_tools import (
 )
 from l9_graphite_memory.trust_boundary import model_process_trust_boundary
 
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
+
 
 def test_five_canonical_operations_are_registered() -> None:
     names = {item["name"] for item in tool_definitions()}
@@ -115,6 +117,7 @@ def test_five_operations_terminate_at_memory_service(memory_service, principal) 
         "memory.write_governed",
         {
             "namespace": "repo-a",
+            "repository": REPOSITORY,
             "content": "Release B governed write",
             "task_signature": "release-b-lock",
         },
@@ -138,7 +141,7 @@ def test_five_operations_terminate_at_memory_service(memory_service, principal) 
     close = app.call(
         principal,
         "memory.close",
-        {"namespace": "repo-a", "summary": "close after Release B write"},
+        {"namespace": "repo-a", "repository": REPOSITORY, "summary": "close after Release B write"},
     )
     assert close.graphiti_accepted is False
     assert close.record_id is not None
@@ -156,6 +159,7 @@ def test_dry_run_close_is_not_reported_as_complete(memory_service, principal) ->
         "memory.close",
         {
             "namespace": "repo-a",
+            "repository": REPOSITORY,
             "summary": "dry-run close must not claim durability",
             "dry_run": True,
         },
@@ -172,6 +176,7 @@ def test_write_governed_refuses_without_phase_lock(memory_service, principal) ->
             "graphiti.write_governed",
             {
                 "namespace": "repo-a",
+                "repository": REPOSITORY,
                 "content": "must not admit",
                 "task_signature": "missing-lock",
             },

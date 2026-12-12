@@ -429,7 +429,8 @@ def test_the_capability_advertises_v3_and_a_strict_3_1_0_client_still_binds_it()
     from l9_graphite_memory.remote_client import RemoteMemoryClient
 
     advertised = ControlPlaneCapabilities().model_dump(mode="json")
-    assert advertised["search_selector_canonicalization"] == "memory.search-selectors/v3"
+    # v4 since the ADR-111 repository selectors; the 3.1.0 binding below is unchanged.
+    assert advertised["search_selector_canonicalization"] == "memory.search-selectors/v4"
 
     fields: dict[str, Any] = {
         name: (info.annotation, info)

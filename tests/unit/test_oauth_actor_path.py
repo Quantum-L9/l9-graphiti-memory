@@ -43,6 +43,7 @@ from l9_graphite_memory.services.memory_service import AGENT_TRUST_CAP, TRUST_CL
 from tests.oauth_fakes import CLIENT_ID, ISSUER, SUBJECT, FakeIssuer
 
 NAMESPACE = "repo-a"
+REPOSITORY = "Quantum-L9/l9-graphiti-memory"
 ACTOR_REF = "l9.actor-registry/global@1#claude-code"
 SURFACE_REF = "l9.surface-registry/global@1#claude-code-cli"
 OTHER_CLIENT = "another-public-client"
@@ -81,7 +82,12 @@ def _principal(issuer: FakeIssuer, actors: dict[str, Any] | None = ACTORS, **cla
 
 
 def _write(service: MemoryService, principal: MemoryPrincipal, **extra: Any) -> Any:
-    arguments = {"namespace": NAMESPACE, "content": "the deploy finished", **extra}
+    arguments = {
+        "namespace": NAMESPACE,
+        "repository": REPOSITORY,
+        "content": "the deploy finished",
+        **extra,
+    }
     return MCPToolApplication(service).call(principal, "memory.write_agent", arguments)
 
 
