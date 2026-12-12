@@ -76,6 +76,21 @@ forced, and only after the real receipt is merged.
 
 ## Later heads
 
-The PR's head after this record is committed is H plus `DRAFT-RECEIPT.md` and this file, both under
-`docs/campaigns/mem-conv-12-10/release-3.4.9/`. The PR description records the rebuild at that head: the wheel's
-sha256 and the sdist's.
+The sdist carries the whole tree, so each later commit changes the sdist digest. The wheel's digest stays
+`d1f7e441e6b7d8571979db7594eb0018dacc076b030d9a5a39c474577c528cb5` throughout.
+
+| Head | What it adds | Wheel sha256 | Sdist sha256 |
+|---|---|---|---|
+| `c18345777d740b8e7f8ee4bd6bd4e956fdfb086d` | `DRAFT-RECEIPT.md` and this file (sdist file list differs from H's only by those two) | `d1f7e441…` | `d2a021aab36853bd607a1a12c3c76c79d4e585088901cb98a8aa8900b33a7771` |
+| `2e1894540fe887d4e2f151e9128c8fa278539c54` (tree `027b2c97…`) | P1–P4, operator-approved (`CARRIER_EDITS.md`) | `d1f7e441…` | `1f0c3e39ef903b651c78bfe86c3dae596ba3a836b5e65e44ccc0d2f9961bfc96` |
+
+**Rebuild at `2e189454`.**
+- Two fresh clean clones were built with the same method, and both builds were byte-identical (`cmp`).
+- Porcelain was empty throughout, and the toolchain was the same.
+- These checks exited 0 with PASS: `assets` (both builds), `receipt` and `verify_release_admission.py` (both
+  builds). The draft they ran against is a scratch copy of `DRAFT-RECEIPT.md` with the admitted source, tree and
+  sdist digest rebound to `2e189454`, and it was not committed.
+- Tests: the carrier-bound set passes in full, 1176 passed, 63 skipped, 0 failed. P4 is green.
+
+The real receipt is written after this PR merges. It names the merge commit, and its digests are rebuilt there by
+this method.
