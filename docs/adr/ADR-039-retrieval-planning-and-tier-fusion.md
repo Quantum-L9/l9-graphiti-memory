@@ -263,6 +263,38 @@ fail at startup. The index is therefore a recorded follow-up. It needs the
 role's privilege confirmed on C1, or the extension created by the operator,
 before it ships.
 
+**Index where the extension exists (MEM-PRETRIGRAM, 2026-12-12).** The index
+now ships, but only where pg_trgm is already installed. Memory never runs
+`CREATE EXTENSION`.
+
+- **Predicate.** The EXISTS-over-`unnest` form with `strpos` could not be
+  served by any index. The PostgreSQL pre-filter is now
+  `lower(content COLLATE "C") LIKE ANY (%s::text[])`, or the same on
+  `COALESCE(assertion_json, '')`, over one bound array of `%needle%` patterns.
+  Each needle's backslash, `%` and `_` are escaped, so `LIKE` is exact
+  substring containment, the same test as `strpos(...) > 0`. The superset
+  semantics above are unchanged.
+- **Index.** Schema initialization looks for pg_trgm in `pg_extension`. If it
+  is present, initialization creates `idx_records_content_trgm` and
+  `idx_records_assertion_trgm`, GIN indexes on exactly those two expressions
+  with the extension schema's `gin_trgm_ops`. The build runs under a
+  savepoint: a build that fails or that `statement_timeout` cancels is rolled
+  back and logged, and startup continues without the index. If pg_trgm is
+  absent, nothing is created and the search read keeps the statement-timeout
+  bound below.
+- **Privilege, corrected.** `RUNBOOK.md` provisions the service role
+  `l9_memory` as owner of database `l9_memory` (`CREATE DATABASE l9_memory
+  OWNER l9_memory`). An owner holds `CREATE` on its database, and pg_trgm is a
+  trusted extension, so per the runbook the service role can create it.
+  Whether C1 matches the runbook is still not observed. Turning the index on
+  is one operator statement in `l9_memory`: `CREATE EXTENSION pg_trgm`. The
+  next start of the service builds the index.
+- Validation: `tests/regression/test_mem_pretrigram.py`, against PostgreSQL 16
+  in a throwaway database per case. With pg_trgm, both indexes are created and
+  a plan of the store's own fragment reaches both. Without it, no index is
+  created and search returns the same hits. Escaped patterns agree with
+  `strpos` on `_`, `%` and `\`.
+
 The read is bounded instead, and no wait in the PostgreSQL store is unbounded:
 
 - **Connect.** `PostgresRecordStore` passes `connect_timeout`

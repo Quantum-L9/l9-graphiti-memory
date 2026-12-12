@@ -5,6 +5,10 @@ Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the l
 
 ## Unreleased
 
+- MEM-PRETRIGRAM: the PostgreSQL lexical pre-filter is `LIKE ANY` over escaped `%needle%` patterns, which a
+  `pg_trgm` GIN index can serve. Initialization creates `idx_records_content_trgm` and
+  `idx_records_assertion_trgm` only when the database already has pg_trgm (never installing it), under a savepoint
+  so a failed build leaves startup and results unchanged. Without pg_trgm the read keeps its statement-timeout bound.
 - #325: the store search window applies a lexical pre-filter before it cuts the `limit * 20` candidate window, so
   a lexically exact older record is no longer pushed out by newer records that share no query term (ADR-039
   amendment 2026-12-11, now Accepted).
