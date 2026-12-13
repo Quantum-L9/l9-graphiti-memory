@@ -53,7 +53,7 @@ writes), and release automation. The bounds are the fix for the 3.4.8 MCP pool e
     (owner/name), stored as `provenance.repository`. A governed candidate stores its `source.repository` there.
     `l9-memory write` and `close`, remote and local, send it from `--repository`; remotely it falls back to the
     corpus member of the resolved namespace.
-  - Search and hydrate name no namespace by default and then cover `quantum-l9`. A multi-namespace read searches
+  - Search and hydrate name no namespace by default and then cover `quantum-l9`, the caller's concrete read grants, and the legacy per-repository namespaces the caller may read. A multi-namespace read searches
     the authorized subset and reports the rest in `namespaces_refused` instead of failing whole.
   - A read of the org namespace also reads, through the legacy alias, the per-repository namespaces the caller may
     read. `l9.constellation/*` stays separate.
