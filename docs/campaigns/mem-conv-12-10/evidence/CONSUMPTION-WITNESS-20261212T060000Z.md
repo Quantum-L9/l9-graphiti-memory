@@ -27,7 +27,7 @@ The probable cause is that the running server is **3.4.8, which does not contain
 
 ## Step by step
 
-1. **Target records: NOT RESOLVED.** Both `memory_list` calls timed out, so the full ids of `6cc56a74…`, `c1f4aa8e…` and the lane's own `17b1bd30-ec4f-4f3a-8ee6-78e3b736184d` (written 03:09Z, read back by `memory_get` then; [LIFECYCLE-WITNESS](LIFECYCLE-WITNESS-20261212T030848Z.md)) could not be checked tonight.
+1. **Target records: NOT RESOLVED.** Both `memory_list` calls timed out, so the full ids of `6cc56a74…`, `c1f4aa8e…` and the lane's own `17b1bd30-ec4f-4f3a-8ee6-78e3b736184d` (written 03:09Z, read back by `memory_get` then; [LIFECYCLE-WITNESS](LIFECYCLE-WITNESS-20261212T030848Z.md) (present on current `main` after #342 at `docs/campaigns/mem-conv-12-10/evidence/LIFECYCLE-WITNESS-20261212T030848Z.md`)) could not be checked tonight.
 2. **Fresh-session hydrate: NOT DEMONSTRATED.**
    - The task was phrased as a next session would phrase it, without quoting any record: "pick up the memory convergence campaign: what is still open and what did the last lanes find about hosted memory".
    - It used both namespaces, token_budget 8000 (10× the budget whose drop was finding 2) and max_records 80.
