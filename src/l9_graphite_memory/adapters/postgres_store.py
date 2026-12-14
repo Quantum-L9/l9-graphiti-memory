@@ -886,16 +886,14 @@ class PostgresRecordStore:
         tx.execute("SAVEPOINT l9_trigram_indexes")
         try:
             for name, expression in _TRIGRAM_INDEXES:
-                tx.execute(
-                    sql.SQL(
-                        "CREATE INDEX IF NOT EXISTS {} ON memory_records USING gin (({}) {})"
-                    ).format(sql.Identifier(name), sql.SQL(expression), opclass)
-                )
-            tx.execute(
-                sql.SQL(
-                    "CREATE INDEX IF NOT EXISTS {} ON memory_records (recorded_at) WHERE {}"
-                ).format(sql.Identifier(_FOLD_INDEX), sql.SQL(_FOLD_ARM))
-            )
+                create_trigram_index = sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS {} ON memory_records USING gin (({}) {})"
+                ).format(sql.Identifier(name), sql.SQL(expression), opclass)
+                tx.execute(create_trigram_index)
+            create_fold_index = sql.SQL(
+                "CREATE INDEX IF NOT EXISTS {} ON memory_records (recorded_at) WHERE {}"
+            ).format(sql.Identifier(_FOLD_INDEX), sql.SQL(_FOLD_ARM))
+            tx.execute(create_fold_index)
             tx.execute("RELEASE SAVEPOINT l9_trigram_indexes")
         except psycopg2.Error as exc:
             tx.execute("ROLLBACK TO SAVEPOINT l9_trigram_indexes")
