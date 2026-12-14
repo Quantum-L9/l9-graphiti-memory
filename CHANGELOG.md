@@ -64,6 +64,9 @@ writes), and release automation. The bounds are the fix for the 3.4.8 MCP pool e
     copy in `quantum-l9`; a correction whose original has no copy is reported `unresolved_dependency`. Every record
     gets one disposition, and the tool exits 0 only when the scope completed (2 when incomplete, 1 on a setup
     error).
+- #357: `memory.record_reuse` advertises the `MemoryReuseEvent` JSON schema for its `event` argument (required
+  `event_id`, `record_id`, `outcome`, plus the attribution refs) instead of an untyped object, so MCP clients see the
+  request contract the tool already enforced (#343).
 - #329 (MEM-AUTO-RELEASE): merging an admission receipt (`docs/receipts/l9-memory-release-<version>.md`) on the
   default branch starts `release.yml`, which derives the version and admitted commit from the added receipt, and
   the container release follows automatically. `workflow_dispatch` stays for manual recovery. Admission is

@@ -8,10 +8,12 @@ follows this PR's merge and the operator-approved protected carriers (`CARRIER_E
 **Range.** `git log --first-parent v3.4.8..origin/main`, fetched fresh on 2026-12-12. `v3.4.8` peels to the 3.4.8
 admitted commit `493cd290`. The range was cut at `b3212302` (17 commits). Four documentation PRs merged after the cut,
 and `origin/main` was merged into this branch, so the range now ends at `d284586a`: 21 commits, every one listed
-below. Anything merged after `d284586a` must be added here before the receipt is filled.
+below. Anything merged after `d284586a` must be added here before the receipt is filled. #357 merged after it
+(`112e8a53`) and is added at the top of the table.
 
 | Commit | PR | Subject |
 |---|---|---|
+| `112e8a53` | #357 | fix(mcp): publish MemoryReuseEvent schema on memory.record_reuse |
 | `d284586a` | #348 | docs(evidence): HOOK-QUAL-348 hook-lane write qualification against hosted 3.4.8 |
 | `97b481b7` | #346 | docs(campaign): combined-main convergence evidence at 13973625 (MEM-CONV-VALIDATE) |
 | `d9472223` | #342 | docs(evidence): lifecycle witness against hosted Memory 3.4.8 (MEM-LIFECYCLE-WITNESS) |
