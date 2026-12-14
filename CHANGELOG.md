@@ -3,6 +3,17 @@
 Releases of the `l9-graphite-memory` package. One dated section per tagged release, newest first.
 Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the long-form entries.
 
+## 3.4.10 - 2026-12-14
+
+Corrective release of 3.4.9. `v3.4.9` is published (tag and PyPI files are immutable) but has no image: its
+container release (run 49333759324) failed the release-class analysis, so 3.4.9 cannot be deployed. 3.4.10 carries
+everything in 3.4.9 plus the one change below; nothing else differs.
+
+- #361 (MEM-REL-SQLFORM-3410): the trigram `CREATE INDEX` statements added by #337 are composed with
+  `psycopg2.sql` before `tx.execute`, the store's compose-then-execute form. The 3.4.9 release analysis blocked on
+  `L9-PYTHON-SQL-STRING-FORMAT` at `postgres_store.py:889` and `:894`, which matches `execute(<query>.format(...))`.
+  The statements sent to PostgreSQL are unchanged (pinned by `tests/unit/test_trigram_index_statements.py`).
+
 ## 3.4.9 - 2026-12-12
 
 Hang and wait bounds for the hosted server and store, the organization namespace (ADR-111, a behaviour change for
