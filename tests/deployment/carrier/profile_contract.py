@@ -33,7 +33,7 @@ or a command line, the dump comes from one pinned PostgreSQL 16 image rather
 than the host's unpinned client, it lands where ``l9-backup-verify`` expects
 it, and the restore test never touches the live database.
 
-The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@b1bdaac
+The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@8e77f99
 (``tests/fixtures/l9_deploy_v2``); l9-deploy remains its owner.
 """
 
