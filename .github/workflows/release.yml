@@ -188,8 +188,15 @@ jobs:
     if: needs.resolve.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # ADR-022 (2026-12-15, B3/H04): tags are minted only from `release-tag`, an
+    # environment whose deployment-branch policy admits main alone and which
+    # holds the tag App's credentials. A run from any other ref cannot reach
+    # those credentials, and the step below refuses it in code as well.
+    environment: release-tag
     permissions:
-      contents: write
+      # The tag is written with the release-tag App's token, not this job's:
+      # the job token only reads and dispatches publish.yml.
+      contents: read
       actions: write
     outputs:
       pypi_action: ${{ steps.plan.outputs.pypi_action }}
@@ -261,8 +268,23 @@ jobs:
           python3 scripts/release_receipt_check.py plan \
             --receipt-root . --version "$VERSION" --admitted-commit "$ADMITTED_COMMIT" \
             --github-output "$GITHUB_OUTPUT" "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      # A single-repository installation token, minted from `release-tag`'s
+      # credentials and scoped to contents:write on this repository alone. It
+      # is used by the tag step only and revoked when the job ends.
+      - name: Mint the single-repository tag token (tag_action=create)
+        id: tag-token
+        if: steps.plan.outputs.tag_action == 'create'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_TAG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
       - name: Create the annotated tag (tag_action=create; never forced)
         if: steps.plan.outputs.tag_action == 'create'
+        env:
+          GH_TOKEN: ${{ steps.tag-token.outputs.token }}
         run: |
           set -euo pipefail
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then

@@ -268,3 +268,67 @@ previous commit, a possibly truncated listing, a manual dispatch) and pins the
 wiring. `tests/deployment/release_dispatch/test_release_dispatch_workflow.py`
 pins the call; `tests/deployment/carrier/test_release_workflow.py` pins the
 deployment-request asset.
+
+## Amendment — release tags are minted and published from main only (2026-12-15)
+
+**Decision date:** 2026-12-15 (campaign meta-topo-mem-act, lane REL-SAFE;
+release-autonomy prerequisites B3/H04; C6 audit).
+
+### The gap
+
+The C6 audit classified `publish.yml` and `release-container.yml` UNSAFE. Both
+can be started on a tag ref, and a run on a tag runs the workflow file of that
+tag. Neither bound the tag to the default branch, so a tag minted on a branch
+that never reached `main` would build that branch's code. The receipt check
+binds a version and its digests to the default branch's receipt, but it does
+not bind where the tag points. `release.yml`'s `tag` job refused a non-default
+ref in code, but it minted the tag with the job's own `GITHUB_TOKEN`, which
+held `contents: write` and had no environment around it.
+
+### Decision
+
+1. The `tag` job is bound to a new environment, `release-tag`, whose
+   deployment-branch policy admits `main` alone. That environment holds the
+   tag App's credentials (`vars.RELEASE_TAG_APP_CLIENT_ID`,
+   `secrets.RELEASE_TAG_APP_PRIVATE_KEY`). The job's first step still refuses
+   any ref but the default branch, before any credential is minted.
+2. The tag is written with a single-repository installation token from
+   `actions/create-github-app-token` (pinned by commit), scoped to this
+   repository and to `contents: write`. The job token drops to
+   `contents: read` plus `actions: write`, which it needs to dispatch
+   `publish.yml`.
+3. `scripts/require_release_tag_on_main.sh` refuses unless the tag is an
+   annotated `v<MAJOR.MINOR.PATCH>` tag whose commit `compare` reports
+   `ahead` or `identical` against the default branch. It reads every fact
+   from the REST API, never from the lightweight, often shallow tag
+   checkout. `publish.yml` runs it directly after the checkout, and also
+   requires the checked-out commit to be the tag's. `release-container.yml`'s
+   `admission` job runs it with the run's commit, before anything is built.
+
+### Consequences
+
+- An App-minted tag fires `publish.yml`'s `push: tags` trigger, which a
+  `GITHUB_TOKEN`-minted tag did not, so it starts alongside the explicit
+  dispatch. The per-tag concurrency group serializes the two runs, and the
+  upload step skips only files PyPI already holds as the admitted bytes, so
+  the second run publishes nothing.
+- Until the repository owner creates `release-tag` with the `main`-only
+  branch policy, installs the App on this repository alone and stores its
+  client id and key there, the `tag` job cannot mint a tag. This is a
+  deliberate fail-closed state, not a fallback to the job token.
+
+### Rollback
+
+Remove `environment: release-tag` and the token step from the `tag` job, and
+restore `contents: write` with `GH_TOKEN: github.token` on the tag step. The
+binding script and its two call sites can stay, because they only refuse states
+that were never admissible.
+
+### Validation
+
+`tests/deployment/release_automation/test_release_tag_main_binding.py` runs the
+real script and the workflow steps that call it against a stubbed `gh`. It
+covers an annotated tag on `main`, one `behind` or `diverged`, a lightweight
+tag, a tag of a non-commit, a non-release tag name, and a tag on another commit
+than the run. It also runs the `tag` job's guard on non-default refs, and pins
+the environment, the step order and the token scope.

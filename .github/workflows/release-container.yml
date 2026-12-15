@@ -80,6 +80,18 @@ jobs:
           set -euo pipefail
           test "$(git cat-file -t "$GITHUB_REF")" = tag
           test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+      # ADR-022 (2026-12-15): the annotated tag must also be on the default
+      # branch. A dispatch on a tag runs that tag's workflow file, so a tag
+      # minted on a side branch would otherwise build and release it.
+      - name: Require the release tag's commit to be on the default branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TAG: ${{ github.ref_name }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: bash scripts/require_release_tag_on_main.sh
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
