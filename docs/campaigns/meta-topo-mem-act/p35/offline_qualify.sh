@@ -33,3 +33,20 @@ normalize "$out/preflight-2.json" >"$out/preflight-2.normalized.json"
   fi
   if cmp -s "$out/stats-before.json" "$out/stats-after.json"; then echo "STORE: unchanged by preflight (stats identical)"; else echo "STORE: stats differ"; diff "$out/stats-before.json" "$out/stats-after.json" | head; fi
 } | tee "$out/summary.txt"
+# Admission gate: the command exits 0 whenever it emits a receipt, so equal receipts
+# alone do not prove qualification. Every eligible intent must be admitted in preflight;
+# failed, memory-rejected or quarantined intents fail the run. Policy-held, rejected and
+# skipped candidates are the plan's own and are allowed.
+status=0
+for n in 1 2; do
+  counts=$(jq -c '{eligible_count, admitted_count, failed_count, memory_rejected_count, quarantined_count, held_count, rejected_count, skipped_count}' "$out/preflight-$n.json")
+  if jq -e '.eligible_count == .admitted_count and .failed_count == 0 and .memory_rejected_count == 0 and .quarantined_count == 0' "$out/preflight-$n.json" >/dev/null; then
+    echo "ADMISSION run $n: PASS $counts"
+  else
+    echo "ADMISSION run $n: FAIL $counts"; status=1
+  fi
+done | tee -a "$out/summary.txt"
+grep -q 'ADMISSION run [12]: FAIL' "$out/summary.txt" && status=1
+grep -q '^RESULT: IDENTICAL' "$out/summary.txt" || status=1
+grep -q '^STORE: unchanged' "$out/summary.txt" || status=1
+exit "$status"

@@ -86,6 +86,15 @@ bash p35/offline_qualify.sh <mem-venv> <plan> <topo>/run1 <out> "<exact l9.const
   values must match.
 - **No write.** `l9-memory stats` is taken before and after the two
   preflights, and the two outputs must be identical.
+- **Admission gate.** The command exits 0 whenever it emits a receipt, so
+  matching receipts alone prove nothing. A plan whose intents are all refused
+  also yields two identical receipts. Each receipt must therefore show:
+  - `admitted_count == eligible_count`;
+  - `failed_count`, `memory_rejected_count` and `quarantined_count` all 0.
+
+  The plan's own held, rejected and skipped candidates are allowed. The script
+  exits non-zero unless the admission gate, the identity check and the
+  store check all pass.
 - **Namespaces.** The local namespaces are the plan's exact `l9.constellation/…`
   list (AUTH-DELTA row 7), never a glob.
 
@@ -103,6 +112,8 @@ the tooling works. The receipt is
 | Counts, run 1 | eligible 73, admitted 73, held 3, rejected 0 |
 | Normalized receipt sha256, runs 1 and 2 | `b63fa1ab3235027ba9906c1af45480ba075df90dbe5f914edb74ef9357d07333` (identical) |
 | Store | `records 0`, `receipts 0` before and after (stats identical) |
+| Admission gate, both runs | PASS: failed 0, memory_rejected 0, quarantined 0, skipped 40; script exit 0 |
+| Negative control | Local namespaces `l9.constellation/not-in-plan`. Receipts are still identical and the store unchanged, but memory_rejected is 73 of 73, so the gate FAILs and the script exits 1 ([`p35/rehearsal-fixture-negative-summary.txt`](p35/rehearsal-fixture-negative-summary.txt)) |
 
 ### The P3-5 plan
 
