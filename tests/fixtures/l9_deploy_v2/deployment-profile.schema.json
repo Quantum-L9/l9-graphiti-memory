@@ -66,6 +66,15 @@
           "minItems": 1,
           "type": "array"
         },
+        "restore_command": {
+          "description": "Optional. Restores a verified pre-deploy backup into the live datastore; run only by the approved first-deploy recovery `restore-live` action. Substitutions: {project}, {environment}, {request_id}.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
         "restore_test_command": {
           "items": {
             "minLength": 1,
@@ -379,6 +388,14 @@
         }
       },
       "type": "object"
+    },
+    "autonomy": {
+      "description": "qualified opts in to automated qualification approval for non-staging environments; human (the default) keeps the protected-environment review.",
+      "enum": [
+        "human",
+        "qualified"
+      ],
+      "default": "human"
     },
     "targets": {
       "type": "object",

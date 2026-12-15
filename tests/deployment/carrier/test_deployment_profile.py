@@ -189,6 +189,11 @@ MISTARGETED: dict[str, Mutation] = {
         restore_test_command=["sh", "-c", "psql $LIVE_DSN < dump.sql"]
     ),
     "a liveness-only health probe": lambda p: p["health"]["startup"].update(path="/healthz"),
+    # /readyz has no `version` key: without version_field l9-deploy records no version.
+    "a startup probe with no version field": lambda p: p["health"]["startup"].pop("version_field"),
+    "a post-deploy probe reading the default version key": lambda p: p["health"][
+        "post_deploy"
+    ].update(version_field="version"),
     "an unpinned graph backend": lambda p: p["runtime"]["environment"].pop(
         "L9_MEMORY_GRAPH_BACKEND"
     ),
@@ -482,5 +487,5 @@ def test_the_profile_does_not_declare_a_second_maintenance_schedule() -> None:
     )
     assert "maintenance" not in schema.get("properties", {})
     assert profile_contract.SCHEMA_SOURCE == (
-        "Quantum-L9/l9-deploy@b1bdaac50e22ddda526bd99203f498b6b4afd437"
+        "Quantum-L9/l9-deploy@8e77f999d1e97cbb3f62ea693b9692c362604d5f"
     )
