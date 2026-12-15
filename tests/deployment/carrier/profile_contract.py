@@ -52,15 +52,18 @@ from l9_graphite_memory.version import PACKAGE_VERSION
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / ".l9" / "deployment.yaml"
 SCHEMAS = ROOT / "tests" / "fixtures" / "l9_deploy_v2"
-SCHEMA_SOURCE = "Quantum-L9/l9-deploy@b1bdaac50e22ddda526bd99203f498b6b4afd437"
+SCHEMA_SOURCE = "Quantum-L9/l9-deploy@8e77f999d1e97cbb3f62ea693b9692c362604d5f"
 SCHEMA_DIGESTS = {
     "deployment-profile.schema.json": (
-        "e69f7146a8035b9e8e000f4cb41726ebd8c9b218f99d66feb947f90662d4d14f"
+        "81be321b81797888f405d6c941ee599f6956efc9f698eba3b690dc4105348ffa"
     ),
     "health-probe.schema.json": (
-        "72d94cccb68a23c5bb48e6e5e13c7553a01109334847fde471890ff0e6b20900"
+        "29fa30016c31e43e4901b979e7d4ea4e5e3f237412afe2381a08fa264eb3d5b1"
     ),
 }
+# /readyz reports the running release under package_version (public_probe.py), not
+# version; l9-deploy records the deployed version from the probe's version_field.
+READYZ_VERSION_FIELD = "package_version"
 
 C1_ADDRESS = "46.62.243.82"
 L9_MEMORY_VM_ADDRESS = "89.167.34.78"  # a different server; never this profile's target
@@ -307,6 +310,10 @@ def violations(profile: dict[str, Any]) -> list[str]:
             (probe.get("type"), probe.get("path"), probe.get("expected_status"))
             == ("http", "/readyz", 200),
             f"{phase} health must be GET /readyz -> 200",
+        )
+        require(
+            probe.get("version_field") == READYZ_VERSION_FIELD,
+            f"{phase} health must read the deployed version from {READYZ_VERSION_FIELD}",
         )
 
     postgres = profile.get("services", {}).get("postgres", {})
