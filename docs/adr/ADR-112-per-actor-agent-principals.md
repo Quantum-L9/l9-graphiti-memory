@@ -57,13 +57,36 @@ provisioned per full identity in advance. The actor is the stable dimension.
 
 ### Credential: one machine login per actor
 
-Six Auth0 machine-to-machine applications, one per canonical actor, obtain
-access tokens with the client-credentials grant for the audience the resource
-server already verifies (ADR-102). Each client's id and secret live in
-Infisical and are bound at session start by the consumer's machine identity,
-the way ADR-108's hook client is bound. No browser, consent screen or human
-click is part of sign-in. Clients are created and rotated through the Auth0
-Management API, never the dashboard.
+One Auth0 machine-to-machine application per bound canonical actor (see
+*Staged rollout*) obtains access tokens with the client-credentials grant for
+the audience the resource server already verifies (ADR-102). No browser,
+consent screen or human click is part of sign-in.
+
+### Secret custody
+
+An agent surface is model-controlled (Cursor-Governance
+`ops/secrets/surface_trust.py`), so the actor's client secret never enters an
+agent's environment, argv, files or any child process's environment. A token
+minter that runs outside the model boundary, following the pattern of
+Cursor-Governance `ops/secrets/run_vault_mcp_bridge.sh`, reads the client id
+and secret from Infisical, performs the client-credentials exchange, and hands
+the session only the resulting access token.
+
+- Access-token lifetime is 15 minutes. No refresh token is issued to or held
+  by the session; the minter mints a new access token when one expires.
+- Each actor's client secret is rotated at least every 90 days, and at once on
+  any suspected exposure.
+
+### Administration credential
+
+Clients and client grants are created, read, updated, deleted and rotated
+through the Auth0 Management API, never the dashboard. The Management API
+credential is held by the operator or by a governed runner, never by an
+agent and never inside a model-controlled runtime. Its scopes are create,
+read, update and delete on `clients` and `client_grants`, for this tenant
+only. "No human click" describes sign-in: an agent obtains its token without a
+person approving it. It does not mean that any agent holds Auth0
+administration.
 
 ### Binding
 
@@ -79,12 +102,16 @@ service Infisical project, environment `prod`, handled like
       "l9.surface-registry/global@1#claude-code-cli",
       "l9.surface-registry/global@1#claude-code-web"
     ],
-    "read_namespaces": ["quantum-l9", "@l9-repositories"],
-    "write_namespaces": ["quantum-l9"],
+    "read_namespaces": ["<least-privilege read namespaces for claude-code>"],
+    "write_namespaces": ["<least-privilege write namespaces for claude-code>"],
     "promote_namespaces": []
   }
 }
 ```
+
+The namespace values above are placeholders, not a grant. Each actor's
+binding lists only the namespaces that actor needs, decided per actor when it
+is bound; no binding grants `*` and no binding grants promote.
 
 - The actor comes from this binding, never from a token claim or a client id
   string. `actor_ref` must resolve in the actor registry projection; a
@@ -113,7 +140,10 @@ header (base64url JSON, as ADR-098 already transports it). The service:
    `surface_identity` is one of the binding's `surface_refs`;
 3. records the asserted product, release, runtime and constellation
    dimensions, unknowns included, as provenance on every record and receipt,
-   without re-deriving them and without treating them as authority.
+   without re-deriving them and without treating them as authority;
+4. records the per-request session or runtime id carried in the assertion as
+   provenance on every record and receipt, so that writes made by concurrent
+   sessions sharing one actor's credential remain distinguishable.
 
 The credential proves the actor. The assertion states the rest of the
 identity. A missing or malformed assertion is refused; it is never inferred.
@@ -127,6 +157,24 @@ set, no `user_id`, and the binding's grants. Records carry
 `provenance.source_agent_id` equal to the actor id, set by the server. A
 caller tag beginning `agent:`, `surface:` or `actor:` that disagrees with the
 principal is refused.
+
+This refusal is stricter than today's agent write contract v2, which rewrites
+a disagreeing `surface:` tag to `claimed-surface:` and returns a receipt
+warning. The stricter handling is a deliberate behaviour change for agent
+principals only: their actor and surface are credential- and
+assertion-backed, so a disagreeing tag is a contradiction rather than an
+unverified claim. Person principals (ADR-103) and hook principals (ADR-108)
+keep the v2 behaviour.
+
+### Staged rollout
+
+An actor is bound only when Cursor-Governance's canonical resolver
+(`ops/memory/agent_identity.py`) yields a resolved actor and a resolved
+surface from host markers. Today that is `claude-code`, `cursor`, `manus` and
+`gemini`. `codex` and `chatgpt` stay unbound: the resolver derives `codex`
+only from `L9_MEMORY_AGENT_ID`, with surface unknown, and has no resolver for
+`chatgpt`. Each is bound only after it has a host-marker resolver, in a later
+change.
 
 ### Roles and private namespaces
 
@@ -189,9 +237,15 @@ Keeper runtime, is a later decision and a later record.
   configuration, never a token claim (L9-AUTH-001).
 - One leaked actor secret exposes that actor's grant only, never the
   founder's or another actor's.
-- Any process on a surface holding an actor's secret can act as that actor.
-  Isolation between concurrent sessions of one actor is not provided by this
-  record.
+- Agent sessions never hold an actor's secret, only a 15-minute access token
+  (*Secret custody*). Any session holding a live token can act as that actor
+  until the token expires. Concurrent sessions of one actor share its grant;
+  this record does not isolate them from each other, but every record carries
+  the session or runtime id from the assertion, so their writes are
+  attributable per session.
+- Revocation without a redeploy: delete or rotate the actor's Auth0 client,
+  or delete its client grant, through the Management API. No new token can be
+  minted, and tokens already issued expire within their 15-minute lifetime.
 - Logs and errors name clients by fingerprint only.
 
 ## Migration Impact
@@ -199,11 +253,16 @@ Keeper runtime, is a later decision and a later record.
 - New optional variable `L9_MEMORY_AGENT_PRINCIPALS_JSON`; absent, behaviour
   is ADR-108's.
 - `MemoryPrincipal.principal_type` gains the value `agent`.
-- Operator steps, all by API: create six Auth0 machine clients, write their
-  secrets to Infisical, write the binding, redeploy. The consumer then binds
-  its actor's secret at session start and sends the assertion header.
-- Agents keep the person connector until their actor's principal is proven;
-  then the founder grant is narrowed.
+- Operator steps, all by API with the administration credential: create one
+  Auth0 machine client per bound actor (`claude-code`, `cursor`, `manus`,
+  `gemini`), write their secrets to Infisical, write the binding, redeploy.
+  The consumer's token minter then mints access tokens outside the model
+  boundary, and the session sends the assertion header.
+- Until each bound actor's hosted witness passes, agents stay on the person
+  connector under the existing grant for subject
+  `google-oauth2|109720409360060239454`, with no promote (Founder ruling
+  MC-A-FR-MB1). The founder's person grant is narrowed only after every bound
+  actor's hosted witness has passed.
 
 ## Validation Requirements
 
@@ -216,14 +275,22 @@ Keeper runtime, is a later decision and a later record.
 - Integration over a socket: an agent token writes a record whose provenance
   names its actor and asserted dimensions, and is refused a namespace outside
   its grant; person and hook tokens behave as before.
-- Witness on the hosted service: each of the six actors signs in with no
-  human step and writes one record attributed to itself, not to a person.
+- Witness on the hosted service: each of the four bound actors
+  (`claude-code`, `cursor`, `manus`, `gemini`) signs in with no human step
+  and writes one record attributed to itself, not to a person, carrying its
+  session or runtime id. `codex` and `chatgpt` are witnessed only when they
+  are bound.
+- The client secret is shown absent from the agent session's environment,
+  argv, files and child-process environment.
 - No test exercises the live tenant.
 
 ## Rollback Conditions
 
-Remove the variable or a client's key and redeploy: those tokens are refused
-again with no code change. Revert this record and its code if an agent
+For immediate revocation of one actor, delete or rotate its Auth0 client or
+client grant through the Management API; no redeploy is needed and existing
+tokens expire within 15 minutes. The permanent unbind is to remove the
+variable or a client's key and redeploy: those tokens are then refused again
+with no code change. Revert this record and its code if an agent
 principal is shown to act as another actor, to carry a person identity, or to
 reach a namespace outside its binding.
 
