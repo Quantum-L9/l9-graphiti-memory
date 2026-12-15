@@ -487,22 +487,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "plan":
         target = args.out_dir / "plan.json"
         if target.exists():
-            print(f"{target} exists; a plan is never replaced", file=sys.stderr)
+            sys.stderr.write(f"{target} exists; a plan is never replaced\n")
             return 2
         args.out_dir.mkdir(parents=True, exist_ok=True)
         target.write_text(
             json.dumps(build_plan(args.run_id), indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
-        print(target)
+        sys.stdout.write(f"{target}\n")
         return 0
 
     checks, passed = validate(args.plan, args.evidence, args.mode)
     for check in checks:
-        print(
+        sys.stdout.write(
             f"{'PASS' if check.passed else 'FAIL'} {check.name}"
             + "".join(f"\n  - {r}" for r in check.reasons)
+            + "\n"
         )
-    print(f"{'PASS' if passed else 'FAIL'} ADR-111 witness ({args.mode})")
+    sys.stdout.write(f"{'PASS' if passed else 'FAIL'} ADR-111 witness ({args.mode})\n")
     return 0 if passed else 1
 
 
