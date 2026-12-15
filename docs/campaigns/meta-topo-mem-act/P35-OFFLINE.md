@@ -113,7 +113,7 @@ the tooling works. The receipt is
 | Normalized receipt sha256, runs 1 and 2 | `b63fa1ab3235027ba9906c1af45480ba075df90dbe5f914edb74ef9357d07333` (identical) |
 | Store | `records 0`, `receipts 0` before and after (stats identical) |
 | Admission gate, both runs | PASS: failed 0, memory_rejected 0, quarantined 0, skipped 40; script exit 0 |
-| Negative control | Local namespaces `l9.constellation/not-in-plan`. Receipts are still identical and the store unchanged, but memory_rejected is 73 of 73, so the gate FAILs and the script exits 1 ([`p35/rehearsal-fixture-negative-summary.txt`](p35/rehearsal-fixture-negative-summary.txt)) |
+| Negative control | Local namespaces `l9.constellation/not-in-plan`. Receipts are still identical and the store unchanged, but memory_rejected is 73 of 73, so the gate FAILs and the script exits 1 (second block of [`p35/rehearsal-fixture-summary.txt`](p35/rehearsal-fixture-summary.txt)) |
 
 ### The P3-5 plan
 

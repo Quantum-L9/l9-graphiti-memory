@@ -36,8 +36,7 @@ Deliverable: [`../P35-OFFLINE.md`](../P35-OFFLINE.md).
 |---|---|
 | `docs/campaigns/meta-topo-mem-act/P35-OFFLINE.md` | Procedure, receipts and runner requirements |
 | `docs/campaigns/meta-topo-mem-act/p35/offline_qualify.sh` | The offline qualification: two preflights on a scratch store, then normalized compare and store check |
-| `docs/campaigns/meta-topo-mem-act/p35/rehearsal-fixture-summary.txt` | The tooling rehearsal on Memory's own fixture |
-| `docs/campaigns/meta-topo-mem-act/p35/rehearsal-fixture-negative-summary.txt` | Negative control: every eligible intent refused, and the gate fails |
+| `docs/campaigns/meta-topo-mem-act/p35/rehearsal-fixture-summary.txt` | The tooling rehearsal on Memory's own fixture. The second block is a negative control in which every eligible intent is refused and the gate fails. |
 | `docs/campaigns/meta-topo-mem-act/lanes/P35-OFFLINE.md` | This spec |
 
 Docs and one campaign script. There is no change to source, workflow,

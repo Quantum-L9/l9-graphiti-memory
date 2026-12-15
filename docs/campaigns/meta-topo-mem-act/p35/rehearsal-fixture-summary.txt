@@ -9,3 +9,16 @@ RESULT: IDENTICAL (excluding memory_receipt_id, created_at)
 STORE: unchanged by preflight (stats identical)
 ADMISSION run 1: PASS {"eligible_count":73,"admitted_count":73,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":3,"rejected_count":0,"skipped_count":40}
 ADMISSION run 2: PASS {"eligible_count":73,"admitted_count":73,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":3,"rejected_count":0,"skipped_count":40}
+
+# negative control: local namespaces l9.constellation/not-in-plan (every eligible intent refused); exit 1
+l9-graphite-memory 3.4.10
+plan sha256: 30f8949d81bf67cafd60e3736fc485a53038119a1bd9c29c7a2c5c3f6e321066
+plan manifest sha256: 667eb95b78dc44470d28a1a8b00179b718deb3e1377c718b941656584da994c7
+8ee1bca55cc3e1b22f839f8f0295e8d2b303092fab4e10d12364759622ac4a91  <out>/preflight-1.json
+efa6a77a88827fd45bcef941f3ae279b2d7674a2ee27543630ec6cc6dd7727f7  <out>/preflight-1.normalized.json
+2e10c26f7c1706926d12e4f760cf602991242be9b44c3ae738196c04a010fd40  <out>/preflight-2.json
+efa6a77a88827fd45bcef941f3ae279b2d7674a2ee27543630ec6cc6dd7727f7  <out>/preflight-2.normalized.json
+RESULT: IDENTICAL (excluding memory_receipt_id, created_at)
+STORE: unchanged by preflight (stats identical)
+ADMISSION run 1: FAIL {"eligible_count":73,"admitted_count":0,"failed_count":0,"memory_rejected_count":73,"quarantined_count":0,"held_count":3,"rejected_count":0,"skipped_count":40}
+ADMISSION run 2: FAIL {"eligible_count":73,"admitted_count":0,"failed_count":0,"memory_rejected_count":73,"quarantined_count":0,"held_count":3,"rejected_count":0,"skipped_count":40}
