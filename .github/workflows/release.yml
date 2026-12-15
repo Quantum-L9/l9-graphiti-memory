@@ -315,7 +315,7 @@ jobs:
             exit 1
           fi
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-          echo "publish.yml: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id (approve \`release\`)" \
+          echo "publish.yml: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   github-release:
