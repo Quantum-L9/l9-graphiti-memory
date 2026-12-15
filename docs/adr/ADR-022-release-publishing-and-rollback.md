@@ -332,3 +332,60 @@ covers an annotated tag on `main`, one `behind` or `diverged`, a lightweight
 tag, a tag of a non-commit, a non-release tag name, and a tag on another commit
 than the run. It also runs the `tag` job's guard on non-default refs, and pins
 the environment, the step order and the token scope.
+
+## Amendment — the release approval is removable once release autonomy is proven (2026-12-15)
+
+**Decision date:** 2026-12-15 (campaign meta-topo-mem-act, WP7, CTO directive
+MC-A256; Founder-approved scope amendment).
+
+### The gap
+
+Every Memory release still waits for a person to approve the `release`
+environment (required reviewer on the `release` environment; the stale
+`publish.yml` run 47211002354 has waited on it since 2026-12-03). That approval
+names a run, not a release, so it adds nothing the release path does not already
+decide, provided the path itself guarantees what the approval stood in for. It
+did not yet: tags could be created by anyone with push rights (no tag ruleset),
+and nothing checked who wrote a release tag.
+
+### Decision
+
+1. `.github/release-governance.json` declares the release governance as code:
+   the release-tag App (single repository, `contents: write` and
+   `metadata: read`), the `release-tag` environment (deployment branch `main`
+   only), the `release` environment (deployment refs `v*.*.*` and `client-v*`
+   tags only, no required reviewers), and a tag ruleset restricting creation,
+   update and deletion of `refs/tags/v*` to that App. The repository owner
+   applies it; nothing here grants anything.
+2. Trusted source identity: with `vars.RELEASE_TAG_APP_SLUG` set,
+   `scripts/require_release_tag_on_main.sh` refuses a release tag whose author is
+   not `<slug>[bot]`; `publish.yml` and `release-container.yml` pass it.
+3. `scripts/check_release_governance.py` proves six conditions against the
+   workflows and the declaration: trusted source identity, exact-subject
+   qualification, authorized tag creation and main-bound publication,
+   least-privilege App permissions, environments and the ruleset declared as
+   code, and replay and duplicate-publication safety. A declared `release`
+   environment without reviewers is accepted only while all six hold.
+   `--live` reads back, GET only, what GitHub holds, and fails on anything
+   missing or unreadable.
+4. The recurring approval is removed only by the repository owner, after
+   `check_release_governance.py --live` passes. `release.yml` no longer prompts
+   for it.
+
+### Consequences
+
+Until the owner applies the declaration (environments, ruleset, App and its
+variables), the live check fails and the approval stays: removing it earlier
+would rest on guarantees GitHub does not yet enforce.
+
+### Rollback
+
+Restore the required reviewer on `release`. Nothing in the code depends on its
+absence.
+
+### Validation
+
+`tests/deployment/release_automation/test_release_governance.py` proves every
+condition holds on this tree, breaks each one on a copy (12 breaks) and requires
+the checker to fail it and to refuse the approval's removal, and checks the live
+read-back. `test_release_tag_main_binding.py` covers the tag-author check.

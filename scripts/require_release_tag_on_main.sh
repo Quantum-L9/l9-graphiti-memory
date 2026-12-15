@@ -42,6 +42,19 @@ commit="$(jq -r '.object.sha' <<<"${tag_json}")"
 [[ "${target_type}" == commit ]] || refuse "the tag object points at a ${target_type}, not a commit"
 [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] || refuse "the tag's commit ${commit} is not a 40-hex revision"
 
+# Trusted source identity (WP7): with the release-tag App's slug configured
+# (vars.RELEASE_TAG_APP_SLUG), the tag must have been written by that App, whose
+# git identity is "<slug>[bot]". Without it the author is reported, unverified,
+# and release governance (scripts/check_release_governance.py --live) keeps
+# the manual approval in place.
+tagger="$(jq -r '.tagger.name // ""' <<<"${tag_json}")"
+if [[ -n "${RELEASE_TAG_APP_SLUG:-}" ]]; then
+  [[ "${tagger}" == "${RELEASE_TAG_APP_SLUG}[bot]" ]] \
+    || refuse "it was written by ${tagger:-nobody}, not the release-tag App ${RELEASE_TAG_APP_SLUG}[bot]"
+else
+  echo "warning: release tag author ${tagger:-unknown} is unverified (RELEASE_TAG_APP_SLUG unset)" >&2
+fi
+
 if [[ -n "${EXPECTED_COMMIT:-}" && "${commit}" != "${EXPECTED_COMMIT}" ]]; then
   refuse "it points at ${commit}, but this run is at ${EXPECTED_COMMIT}"
 fi
