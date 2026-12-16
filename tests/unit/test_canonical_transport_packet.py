@@ -66,8 +66,11 @@ def _intent() -> SearchMemoryIntent:
 
 def test_supported_version_range_is_fail_closed() -> None:
     assert assert_supported_sdk_version("1.0.1") == "1.0.1"
+    assert assert_supported_sdk_version("1.3.4") == "1.3.4"
     with pytest.raises(UnsupportedTransportPacketVersion):
-        assert_supported_sdk_version("1.1.0")
+        assert_supported_sdk_version("1.0.0")
+    with pytest.raises(UnsupportedTransportPacketVersion):
+        assert_supported_sdk_version("2.0.0")
     with pytest.raises(UnsupportedTransportPacketVersion):
         assert_supported_sdk_version("0.9.0")
 

@@ -23,7 +23,7 @@ updated: 2026-11-14
 ## Binding boundaries
 
 1. Internal memory operations use typed memory contracts, never shared transport as a substitute for domain law.
-2. Inter-node memory intent uses the injected canonical packet model and `GateMemoryBridge`. The authoritative implementation is `constellation-node-sdk` (`Quantum-L9/Gate_SDK` `v1.0.1`) via `CanonicalTransportPacketFactory` and `CanonicalGateClient`.
+2. Inter-node memory intent uses the injected canonical packet model and `GateMemoryBridge`. The authoritative implementation is `constellation-node-sdk` (`Quantum-L9/Gate_SDK` `v1.3.4`) via `CanonicalTransportPacketFactory` and `CanonicalGateClient`.
 3. Follow-up packets are derived immutably through `derive_or_with_hop` and preserve trace and lineage.
 4. Gate alone resolves destination. The bridge has no peer URL, destination field, or node registry.
 5. The local editor component is a receipt guard, not constellation Gate. It owns no routing or workflow.

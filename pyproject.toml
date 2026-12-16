@@ -198,4 +198,4 @@ exclude-newer = "7 days"
 package = true
 
 [tool.uv.sources]
-constellation-node-sdk = { git = "https://github.com/Quantum-L9/Gate_SDK.git", tag = "v1.0.1" }
+constellation-node-sdk = { git = "https://github.com/Quantum-L9/Gate_SDK.git", tag = "v1.3.4" }

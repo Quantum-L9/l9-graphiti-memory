@@ -50,7 +50,7 @@ Positive: behavior has one owner, failures are observable, and adapters can evol
 
 Implementation binding (RP-001): the authoritative package is
 `constellation-node-sdk` published from `Quantum-L9/Gate_SDK`. This repository
-pins `v1.0.1` (`>=1.0.1,<1.1.0`) via the optional `constellation` extra.
+pins `v1.3.4` (supported `>=1.0.1,<2.0.0`) via the optional `constellation` extra.
 `CanonicalTransportPacketFactory` calls `create_transport_packet` for roots and
 `TransportPacket.derive` for follow-ups. Unsupported SDK versions fail closed
 with `UnsupportedTransportPacketVersion`. This repository still does not define
