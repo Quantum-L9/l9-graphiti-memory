@@ -65,6 +65,7 @@ def _stub_gh(
     commit: str = COMMIT,
     compare: str = "ahead",
     tag: str = "v3.4.11",
+    tagger: str = "l9-release-tag[bot]",
 ) -> dict[str, str]:
     """A ``gh`` on PATH that answers the three REST reads the script makes."""
     answers = tmp_path / "answers"
@@ -74,7 +75,8 @@ def _stub_gh(
         encoding="utf-8",
     )
     (answers / "tag.json").write_text(
-        json.dumps({"object": {"type": target_type, "sha": commit}}), encoding="utf-8"
+        json.dumps({"object": {"type": target_type, "sha": commit}, "tagger": {"name": tagger}}),
+        encoding="utf-8",
     )
     (answers / "compare").write_text(compare + "\n", encoding="utf-8")
     bin_dir = tmp_path / "bin"
@@ -297,3 +299,28 @@ def test_container_admission_admits_an_annotated_tag_on_main(tmp_path: Path) -> 
     env["EXPECTED_COMMIT"] = COMMIT
     result = _run(step["run"], env)
     assert result.returncode == 0, result.stderr
+
+
+# --- WP7: trusted source identity ----------------------------------------------------
+
+
+def test_a_tag_written_by_the_release_tag_app_is_admitted(tmp_path: Path) -> None:
+    env = _stub_gh(tmp_path, tagger="l9-release-tag[bot]")
+    env["RELEASE_TAG_APP_SLUG"] = "l9-release-tag"
+    result = _run(f"bash {SCRIPT}", env)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("tagger", ["github-actions[bot]", "cryptoxdog", "l9-release-tag", ""])
+def test_a_tag_written_by_anyone_else_is_refused(tmp_path: Path, tagger: str) -> None:
+    env = _stub_gh(tmp_path, tagger=tagger)
+    env["RELEASE_TAG_APP_SLUG"] = "l9-release-tag"
+    result = _run(f"bash {SCRIPT}", env)
+    assert result.returncode != 0
+    assert "not the release-tag App l9-release-tag[bot]" in result.stderr
+
+
+def test_without_the_app_slug_the_author_is_reported_unverified(tmp_path: Path) -> None:
+    result = _run(f"bash {SCRIPT}", _stub_gh(tmp_path, tagger="github-actions[bot]"))
+    assert result.returncode == 0, result.stderr
+    assert "github-actions[bot] is unverified" in result.stderr

@@ -1,0 +1,11 @@
+schema: l9.bindings/v1
+consumer: Quantum-L9/l9-graphiti-memory
+bindings:
+  - id: core
+    description: Core release surfaces pinned in the container release workflow.
+    producer: Quantum-L9/l9-ci-core
+    channel: v2
+    class: core-ref
+    file: .github/workflows/release-container.yml
+    version_source:
+      kind: core-qualified
