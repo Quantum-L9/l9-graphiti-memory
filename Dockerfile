@@ -55,7 +55,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     && uv pip install --python /opt/venv/bin/python --no-deps --no-build /build/dist/*.whl
 
 # python:3.13-slim-bookworm
-FROM python@sha256:e32be0e55814a08977501ca863271d9bd02443710db8f2afaf8372e2c4508530 AS runtime
+FROM python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS runtime
 
 ARG L9_SOURCE_REVISION
 LABEL org.opencontainers.image.title="l9-graphite-memory" \
