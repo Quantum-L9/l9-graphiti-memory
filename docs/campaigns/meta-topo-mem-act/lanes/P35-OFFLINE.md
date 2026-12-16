@@ -37,16 +37,16 @@ The input is no longer the DISC-3 packet. DISC is evidence only. The input is:
 
 Items 2 and 3 are unchanged: offline qualification only, a double dry-run
 proof of idempotency, no hosted write, and a stop at the governed-runner step.
-#370 does not merge until the T2 plan is qualified.
+MC-A429 held #370 until the T2 plan was qualified. That hold is superseded by CTO assignment MC-A473 (Founder close-out): #370 lands as the procedure. The digest run is follow-up evidence, open item O-1 in `../P35-OFFLINE.md`.
 
 | Input | Digest |
 |---|---|
-| T2 Topology Packet bundle | `<T2 TOPOLOGY PACKET DIGEST — PENDING, relayed by the CTO>` |
-| T2 publication plan bundle | `<T2 PUBLICATION PLAN DIGEST — PENDING, relayed by the CTO>` |
+| T2 Topology Packet bundle | `pending T2 (MC-A429)` |
+| T2 publication plan bundle | `pending T2 (MC-A429)` |
 
 ## Handover
 
-The lane is parked until T2 produces its first plan. To resume:
+The T2 digest run is open item O-1. To carry it out in a follow-up docs PR:
 
 1. Fill both digests above and in `../P35-OFFLINE.md` from the CTO relay.
 2. Run `../P35-OFFLINE.md` Step 1: fetch the bundles, confirm the digests,

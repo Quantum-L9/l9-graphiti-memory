@@ -4,7 +4,15 @@ Campaign meta-topo-mem-act, master directive MC-A317 item 1 (DISC-4). CTO
 session_013kCcgNL9XYYGMqHLiZe3DR, builder 3. Lane spec:
 [`lanes/P35-OFFLINE.md`](lanes/P35-OFFLINE.md).
 
-**Status: procedure ready.** The real plan is PENDING its input.
+**Status: the procedure is the deliverable (CTO assignment MC-A473).** This
+document fixes three things:
+
+- the plan procedure;
+- the offline qualification method, tooled and rehearsed;
+- the governed-runner requirements.
+
+Running it on T2's packet and plan is follow-up evidence, tracked as open item
+O-1. The T2 digests are pending T2 (MC-A429).
 
 **Input (CTO directive MC-A429): the T2 Topology Packet and publication plan,
 taken by digest.** The Founder's plan session runs the Meta→Topology feed. Its
@@ -15,8 +23,8 @@ never by tag or branch:
 
 | Input | Digest |
 |---|---|
-| T2 Topology Packet bundle | `<T2 TOPOLOGY PACKET DIGEST — PENDING, relayed by the CTO>` |
-| T2 publication plan bundle | `<T2 PUBLICATION PLAN DIGEST — PENDING, relayed by the CTO>` |
+| T2 Topology Packet bundle | `pending T2 (MC-A429)` |
+| T2 publication plan bundle | `pending T2 (MC-A429)` |
 
 The digests are not guessed. DISC is evidence only and is not an input to this
 lane. The 146-record local witness is never used.
@@ -125,7 +133,7 @@ the tooling works. The receipt is
 
 ### The P3-5 plan
 
-PENDING the T2 plan. The same table is filled from the real plan, together with the
+Pending T2 (MC-A429); open item O-1 below. The same table is filled from the real plan, together with the
 plan id, version, `semantic_hash`, and the bundle's location and digest.
 
 ## Step 3 — the governed runner (stop here)
@@ -191,4 +199,11 @@ Whichever runner the Founder or the CTO designates needs:
    - Location: the bundle produced in Step 1, uploaded as a workflow
      artifact.
    - Digest: the `publication-plan.json` and `manifest.json` sha256 values
-     recorded above (PENDING the T2 plan).
+     recorded above (pending T2 (MC-A429); open item O-1).
+
+## Open items
+
+| Id | Item | Waiting on | Done when |
+|---|---|---|---|
+| O-1 | Run Steps 1-2 on the T2 Topology Packet and publication plan, then fill in the input digests, the "P3-5 plan" receipt table and the Step 3 artifact digest | T2's first plan; the CTO relays the two digests (MC-A429) | `p35/offline_qualify.sh` exits 0 on the T2 bundles, and the receipts are recorded in a follow-up docs PR |
+| O-2 | A governed runner for `l9-memory ingest-topology-plan` | An owner decision. l9-deploy has no such job at `5735362b` (Step 3). | A designated runner meets the five requirements in Step 3 |
