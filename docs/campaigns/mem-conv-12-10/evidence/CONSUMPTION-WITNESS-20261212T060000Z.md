@@ -1,5 +1,7 @@
 # Consumption witness: hosted 3.4.8 — 2026-12-12T06:00Z
 
+> **Superseded by 3.4.10 (2026-12-16, CTO assignment MC-A473).** Hosted Memory now runs 3.4.10, and its witness is Memory record `cecc0732`. This document stays as the dated 3.4.8 evidence that nothing else records: the hang, the R6/R7 receipts and the plan-prefetch `l9-workspace` refusal.
+
 Lane: [MEM-CONSUMPTION-WITNESS](../lanes/MEM-CONSUMPTION-WITNESS.md). This is activation evidence only: nothing was released, deployed or changed.
 
 **Final verdict (re-run 14:51Z, after the operator restart): fresh-session hydrate DEMONSTRATED; plan-prefetch path NOT DEMONSTRATED.**
