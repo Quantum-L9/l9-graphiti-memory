@@ -1,4 +1,4 @@
-# Lane P35-OFFLINE: P3-5 publication plan and offline qualification (DISC-4)
+# Lane P35-OFFLINE: P3-5 publication plan and offline qualification
 
 Campaign meta-topo-mem-act, master directive MC-A317 item 1. CTO
 session_013kCcgNL9XYYGMqHLiZe3DR, builder 3.
@@ -21,6 +21,41 @@ Deliverable: [`../P35-OFFLINE.md`](../P35-OFFLINE.md).
 >    needs: the workflow or job in l9-deploy, its inputs, the principal it runs
 >    as, its environment and approvals, and the plan artifact's location and
 >    digest. Cite file:line.
+
+## Input amendment (CTO directive MC-A429, 2026-12-16)
+
+The input is no longer the DISC-3 packet. DISC is evidence only. The input is:
+
+- **The T2 Topology Packet and publication plan, by digest.** The Founder's
+  plan session runs the Meta→Topology feed. Its step T2 compiles the fed Meta
+  packets into a Topology Packet and emits the publication plan of
+  `memory.ingest` intents.
+- **This lane consumes those two bundles.** They are resolved by the digests
+  the CTO relays, never by tag.
+- **Brief item 1 becomes "take T2's plan and validate it".** The plan is not
+  regenerated here.
+
+Items 2 and 3 are unchanged: offline qualification only, a double dry-run
+proof of idempotency, no hosted write, and a stop at the governed-runner step.
+#370 does not merge until the T2 plan is qualified.
+
+| Input | Digest |
+|---|---|
+| T2 Topology Packet bundle | `<T2 TOPOLOGY PACKET DIGEST — PENDING, relayed by the CTO>` |
+| T2 publication plan bundle | `<T2 PUBLICATION PLAN DIGEST — PENDING, relayed by the CTO>` |
+
+## Handover
+
+The lane is parked until T2 produces its first plan. To resume:
+
+1. Fill both digests above and in `../P35-OFFLINE.md` from the CTO relay.
+2. Run `../P35-OFFLINE.md` Step 1: fetch the bundles, confirm the digests,
+   record the plan id, version and `semantic_hash`, apply the offline gate, and
+   take the plan's exact namespaces.
+3. Run `p35/offline_qualify.sh` on the two bundles. It exits 0 only when the
+   admission, identity and store checks all pass.
+4. Fill the "P3-5 plan" receipt table and the plan artifact digest in
+   Step 3, then publish through `PR_REMEDIATE=1 make pr`.
 
 ## Acceptance
 

@@ -4,9 +4,22 @@ Campaign meta-topo-mem-act, master directive MC-A317 item 1 (DISC-4). CTO
 session_013kCcgNL9XYYGMqHLiZe3DR, builder 3. Lane spec:
 [`lanes/P35-OFFLINE.md`](lanes/P35-OFFLINE.md).
 
-**Status: procedure ready.** The real plan is PENDING its input. The input is
-the DISC-3 multi-repo discovery packet from builder 2, relayed by the CTO, and
-it has not arrived. The 146-record local witness is never used.
+**Status: procedure ready.** The real plan is PENDING its input.
+
+**Input (CTO directive MC-A429): the T2 Topology Packet and publication plan,
+taken by digest.** The Founder's plan session runs the Meta→Topology feed. Its
+step T2 compiles the fed Meta packets into a Topology Packet and emits the
+publication plan of `memory.ingest` intents. This lane consumes those two
+bundles exactly as T2 emits them, resolved by the digests the CTO relays and
+never by tag or branch:
+
+| Input | Digest |
+|---|---|
+| T2 Topology Packet bundle | `<T2 TOPOLOGY PACKET DIGEST — PENDING, relayed by the CTO>` |
+| T2 publication plan bundle | `<T2 PUBLICATION PLAN DIGEST — PENDING, relayed by the CTO>` |
+
+The digests are not guessed. DISC is evidence only and is not an input to this
+lane. The 146-record local witness is never used.
 
 Nothing here writes to hosted Memory. The only Memory used is a local 3.4.10
 install on a fresh scratch SQLite store, with no remote URL and no credential.
@@ -19,52 +32,47 @@ install on a fresh scratch SQLite store, with no remote URL and no credential.
 | T | `Quantum-L9/l9-constellation-topology` | `1f3837780cdbffacb46dab2092cb2db2d0c54801` |
 | D | `Quantum-L9/l9-deploy` | `5735362b63ed761b06a3f2a3a9cc2c8a4682f823` |
 
-## Step 1 — generate the plan (Topology tooling)
+## Step 1 — take the T2 plan by digest
 
-The input is the DISC-3 packet. It is a set of owner-qualified Meta discovery
-packets (`--name Quantum-L9/<repo>`), as P3-2 produced them
-(`T:docs/campaigns/meta-topo-mem-act/P3-2/run.sh:95-104`).
+This lane does not generate or regenerate the plan. T2 produced it with the
+existing Topology tooling:
 
-1. Compile the Topology Packet twice and confirm the runs are identical. Then
-   validate it and verify determinism
-   (`T:…/P3-2/run.sh:106-115`):
+- `l9-topology compile-packet` compiles the Topology Packet.
+- `l9-topology plan-publication` writes the plan
+  (`T:src/l9_constellation_topology/cli.py:664-700`, `:869-878`).
 
-   ```bash
-   l9-topology compile-packet --input-bundle <disc3-packet>... --out <topo>/run1   # and run2; diff -r
-   l9-topology validate-packet --input-bundle <topo>/run1 --repository-bundle <disc3-packet>...
-   l9-topology verify-determinism --input-bundle <disc3-packet>...
-   ```
+Regenerating it here would give different bytes, because `plan-publication`
+stamps a wall-clock instant into every time field
+(`T:docs/campaigns/meta-topo-mem-act/P3-2/run.sh:125-127`). The plan qualified
+is therefore T2's own bundle.
 
-2. Plan the publication
-   (`T:src/l9_constellation_topology/cli.py:664-700`, `:869-878`):
-
-   ```bash
-   l9-topology plan-publication --input-bundle <topo>/run1 --out <plan>
-   ```
-
-   - The plan is written at version `1.1.0`
-     (`T:src/l9_constellation_topology/publication/contracts.py:28`).
-   - Policy-held and rejected candidates are part of the plan and stay in it.
-     Memory never ingests them (`M:docs/TOPOLOGY_PUBLICATION_ADMISSION.md:25-27`).
-     They are reported as `held_count` and `rejected_count` in every receipt.
-   - `plan-publication` stamps one wall-clock instant into every time field it
-     writes, and the manifest carries its own `created_at`. Plan bytes
-     therefore differ per run by design (`T:…/P3-2/run.sh:125-127`). The plan
-     that is qualified and digested is the one bundle kept.
-
-3. Record the plan id, version, `semantic_hash`, and the sha256 of
-   `publication-plan.json` and `manifest.json` (`T:…/lanes/TOPO-FMT.md:77-79`).
-
+1. Fetch both bundles from the location the CTO relays.
+   - Confirm their digests equal the two digests in the input table.
+   - Any mismatch stops the lane as a CTO-QUESTION. Nothing is run against an
+     unmatched bundle.
+2. Record the plan's `plan_id`, `plan_version` and `semantic_hash`, and the
+   sha256 of `publication-plan.json` and `manifest.json`
+   (`T:…/lanes/TOPO-FMT.md:77-79`).
+   - The version must be `1.0.0` or `1.1.0`, with empty `scope_observations`
+     for `1.1.0` (`M:docs/TOPOLOGY_PUBLICATION_ADMISSION.md:63-80`).
+   - The plan's `source_topology_packet` must name the T2 Topology Packet
+     (`:58-61`). Memory checks this binding again in Step 2.
+3. Policy-held and rejected candidates are part of the plan and stay in it.
+   Memory never ingests them (`M:docs/TOPOLOGY_PUBLICATION_ADMISSION.md:25-27`).
+   They are reported as `held_count` and `rejected_count` in every receipt.
 4. Apply the offline gate from `T:…/lanes/TOPO-FMT.md:80-84`. Every eligible
    intent's `request.provenance.repository` must be `owner/name` or absent, and
    none may start with `repo:`.
+5. Take the exact `l9.constellation/…` namespaces named by the eligible intents
+   from the plan. They become the local namespaces in Step 2 and the runner's
+   grant (AUTH-DELTA row 7).
 
 ## Step 2 — validate against Memory 3.4.10 and dry-run twice
 
 [`p35/offline_qualify.sh`](p35/offline_qualify.sh) runs on the plan:
 
 ```bash
-bash p35/offline_qualify.sh <mem-venv> <plan> <topo>/run1 <out> "<exact l9.constellation/... namespaces of the plan>"
+bash p35/offline_qualify.sh <mem-venv> <t2-plan-bundle> <t2-topology-packet-bundle> <out> "<exact l9.constellation/... namespaces of the plan>"
 ```
 
 - **Install.** `l9-graphite-memory==3.4.10` from PyPI, in its own venv.
@@ -117,7 +125,7 @@ the tooling works. The receipt is
 
 ### The P3-5 plan
 
-PENDING DISC-3. The same table is filled from the real plan, together with the
+PENDING the T2 plan. The same table is filled from the real plan, together with the
 plan id, version, `semantic_hash`, and the bundle's location and digest.
 
 ## Step 3 — the governed runner (stop here)
@@ -156,7 +164,7 @@ Whichever runner the Founder or the CTO designates needs:
 1. **Workflow or job.** One that runs, on the Memory runtime host, inside or
    beside `l9-graphiti-memory-app-1` (the container `M:.l9/deployment.yaml:128`
    names), in order:
-   - `l9-memory ingest-topology-plan --plan <plan> --topology-bundle <topo>`
+   - `l9-memory ingest-topology-plan --plan <t2-plan-bundle> --topology-bundle <t2-topology-packet-bundle>`
      (preflight);
    - the same command with `--apply`;
    - the same `--apply` again (replay; expect duplicates equal to admitted,
@@ -167,7 +175,7 @@ Whichever runner the Founder or the CTO designates needs:
    - The plan bundle and the topology bundle. The plan bundle is
      `publication-plan.json`, `manifest.json` and `intents/memory-ingest.json`
      (`T:src/l9_constellation_topology/publication/bundle.py:29-30`, `:151`).
-   - Their sha256 digests, recorded in Step 1.3 and checked before the run, as
+   - Their sha256 digests, confirmed in Step 1.1 and checked before the run, as
      `--expected-plan-digest` does for deploys.
 3. **Principal.** The runtime's local principal, never an OAuth subject or an
    agent (`M:src/l9_graphite_memory/cli.py:1232-1249`). It needs
@@ -183,4 +191,4 @@ Whichever runner the Founder or the CTO designates needs:
    - Location: the bundle produced in Step 1, uploaded as a workflow
      artifact.
    - Digest: the `publication-plan.json` and `manifest.json` sha256 values
-     recorded above (PENDING DISC-3).
+     recorded above (PENDING the T2 plan).
