@@ -49,6 +49,7 @@ from l9_graphite_memory.contracts.class_vocabulary import (
     alias_summary,
     resolve_memory_class,
 )
+from l9_graphite_memory.contracts.generated_data import MemoryReuseEvent
 from l9_graphite_memory.contracts.identity import (
     ACTOR_REGISTRY_PREFIX,
     HOOK_PRINCIPAL_TYPE,
@@ -92,6 +93,11 @@ def _object_schema(properties: dict[str, Any], required: list[str] | None = None
         "required": required or [],
         "additionalProperties": False,
     }
+
+
+def _memory_reuse_event_schema() -> dict[str, Any]:
+    """Publish MemoryReuseEvent's JSON schema as the record_reuse event contract."""
+    return MemoryReuseEvent.model_json_schema()
 
 
 def _consent_schema() -> dict[str, Any]:
@@ -687,7 +693,7 @@ CANONICAL_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "memory.record_reuse",
         "description": "Persist one generated-data reuse event through MemoryService.write.",
-        "inputSchema": _object_schema({"event": {"type": "object"}}, []),
+        "inputSchema": _object_schema({"event": _memory_reuse_event_schema()}, []),
     },
     {
         "name": "memory.invalidate_source",

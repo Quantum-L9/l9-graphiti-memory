@@ -5,15 +5,19 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-31
+#   version: 2.3.0
+#   updated: 2026-12-15
 
 # Mirrors .github/workflows/publish.yml (the Python package's own release
-# workflow): a pushed tag is the explicit human action, and the `release`
-# GitHub Environment supplies the approval gate via required reviewers
-# instead of a workflow_dispatch boolean input that is easy to forget to
-# set. Uses a distinct tag prefix (client-v*) so it never collides with the
-# Python package's v* release tags in the same repository.
+# workflow): a pushed tag is the explicit human action. Uses a distinct tag
+# prefix (client-v*) so it never collides with the Python package's v*
+# release tags in the same repository.
+#
+# The publish job runs only on a client-v* tag ref, and only when the tag
+# names the version in clients/typescript/package.json (MEM-REL-ENV-GATE).
+# It does not depend on required reviewers on the `release` environment
+# (ADR-022 amendment 2026-12-11): a workflow_dispatch from a branch, or a tag
+# that names another version, publishes nothing.
 name: Publish TypeScript memory client
 
 on:
@@ -27,6 +31,8 @@ permissions:
 
 jobs:
   publish:
+    # Only a client-v* tag ref publishes; a branch dispatch skips the job.
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'client-v')
     runs-on: ubuntu-latest
     environment: release
     defaults:
@@ -40,6 +46,16 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
           cache: npm
           cache-dependency-path: clients/typescript/package-lock.json
+      - name: Require the tag to name the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          if [[ "$TAG" != "client-v${version}" ]]; then
+            echo "::error::tag $TAG does not name package.json version ${version} (expected client-v${version})" >&2
+            exit 1
+          fi
       - run: npm ci --ignore-scripts
       - run: npm run verify:all
       - run: npm publish

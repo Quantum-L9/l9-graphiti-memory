@@ -33,16 +33,23 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE = WORKFLOWS / "release-container.yml"
 DOCKERFILE = ROOT / "Dockerfile"
 ADMISSION_TOOL = ROOT / "tools" / "assurance" / "verify_release_admission.py"
-# l9-ci-core main carrying the l9.deployment-request/v2 producer
-# (container-release emits l9.release.requested.v2, the only event l9-deploy accepts).
-# Moved from 89c9bc4e to ff4d6c9a on 2026-11-23: .github/actions/container-release
-# is the same git tree (b80cf42a) at both revisions, so the producer is unchanged
-# byte for byte; analyze-semgrep.yml differs only in two pins inside Core.
+BINDINGS = ROOT / ".l9" / "bindings.yaml"
+# l9-ci-core carries the l9.deployment-request/v2 producer (container-release
+# emits l9.release.requested.v2, the only event l9-deploy accepts). WHICH Core
+# revision the caller pins is not this test's to say: .l9/bindings.yaml enrolls
+# the pins in the binding engine (class core-ref, channel v2), and the engine's
+# own pull request moves them. This test proves the shape the engine must keep:
+# one publisher call, both Core call sites at one full SHA, each marked with the
+# binding's channel.
 CORE = "Quantum-L9/l9-ci-core"
-CORE_REVISION = "ff4d6c9a11c28db306caf053463a1e8a705a0048"
-CONTAINER_RELEASE = f"{CORE}/.github/actions/container-release@{CORE_REVISION}"
-ANALYSIS = f"{CORE}/.github/workflows/analyze-semgrep.yml@{CORE_REVISION}"
+CONTAINER_RELEASE_SURFACE = ".github/actions/container-release"
+ANALYSIS_SURFACE = ".github/workflows/analyze-semgrep.yml"
 FULL_SHA = re.compile(r"@[0-9a-f]{40}$")
+_REVISION = re.compile(r"^[0-9a-f]{40}$")
+_CORE_PIN = re.compile(
+    r"^\s*(?:-\s*)?uses:\s*(?P<repository>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/"
+    r"(?P<surface>[^@\s]+)@(?P<ref>[^\s#]+)\s*(?:#\s*(?P<comment>\S.*?))?\s*$"
+)
 PUBLISHING = re.compile(r"--push\b|docker\s+(login|push)\b|\bghcr\.io\b|/dispatches\b")
 
 
@@ -84,14 +91,161 @@ def test_dispatch_is_the_only_trigger() -> None:
     assert triggers["workflow_dispatch"]["inputs"]["environment"]["options"] == ["production"]
 
 
+def _core_binding() -> dict[str, Any]:
+    """The binding that governs the release workflow's Core pins."""
+    document = yaml.safe_load(BINDINGS.read_text(encoding="utf-8"))
+    governing = [
+        binding
+        for binding in document["bindings"]
+        if binding.get("file") == RELEASE.relative_to(ROOT).as_posix()
+    ]
+    assert len(governing) == 1, governing
+    binding: dict[str, Any] = governing[0]
+    assert binding["producer"] == CORE
+    assert binding["class"] == "core-ref"
+    assert binding["version_source"] == {"kind": "core-qualified"}
+    return binding
+
+
+def _verify_core_caller(release_text: str, other_texts: list[str], channel: str) -> str:
+    """The one Core revision the release workflow pins, or AssertionError.
+
+    Both Core call sites (the analysis gate and the publisher) are pinned at the
+    same full 40-hex SHA and marked with the binding's channel; the publisher is
+    Core's container-release action and is called exactly once across every
+    workflow.
+    """
+    pins = [
+        match
+        for line in release_text.splitlines()
+        if (match := _CORE_PIN.match(line)) and match["repository"] == CORE
+    ]
+    surfaces = sorted(pin["surface"] for pin in pins)
+    assert surfaces == sorted([ANALYSIS_SURFACE, CONTAINER_RELEASE_SURFACE]), surfaces
+    for pin in pins:
+        assert _REVISION.fullmatch(pin["ref"]), f"{pin['surface']} pins {pin['ref']!r}"
+        assert pin["comment"] == channel, f"{pin['surface']} is not marked # {channel}"
+    revisions = {pin["ref"] for pin in pins}
+    assert len(revisions) == 1, f"Core call sites pin different revisions: {sorted(revisions)}"
+    publishers = [
+        line.split("uses:", 1)[1].split("#", 1)[0].strip()
+        for text in [release_text, *other_texts]
+        for line in text.splitlines()
+        if "uses:" in line and "container-release" in line.split("#", 1)[0]
+    ]
+    (revision,) = revisions
+    assert publishers == [f"{CORE}/{CONTAINER_RELEASE_SURFACE}@{revision}"], publishers
+    return revision
+
+
+def _workflow_texts() -> tuple[str, list[str]]:
+    others = [
+        path.read_text(encoding="utf-8")
+        for path in sorted(WORKFLOWS.glob("*.y*ml"))
+        if path != RELEASE
+    ]
+    return RELEASE.read_text(encoding="utf-8"), others
+
+
 def test_the_core_publisher_is_called_exactly_once_at_the_v2_producer_revision() -> None:
+    channel = _core_binding()["channel"]
+    assert channel == "v2"
+    release_text, others = _workflow_texts()
+    revision = _verify_core_caller(release_text, others, channel)
+    container_release = f"{CORE}/{CONTAINER_RELEASE_SURFACE}@{revision}"
     every_use = [use for path in sorted(WORKFLOWS.glob("*.y*ml")) for use in _uses(_workflow(path))]
-    assert [use for use in every_use if "container-release" in use] == [CONTAINER_RELEASE]
-    release_uses = _uses(_jobs()["release"])
-    assert CONTAINER_RELEASE in release_uses
-    assert _jobs()["analysis"]["uses"] == ANALYSIS
+    assert [use for use in every_use if "container-release" in use] == [container_release]
+    assert container_release in _uses(_jobs()["release"])
+    assert _jobs()["analysis"]["uses"] == f"{CORE}/{ANALYSIS_SURFACE}@{revision}"
     # Every third-party reference in the caller is immutable.
     assert all(FULL_SHA.search(use) for use in _uses(_workflow())), _uses(_workflow())
+
+
+_MAIN = "ff4d6c9a11c28db306caf053463a1e8a705a0048"
+
+
+def _swap_core_revision(text: str, revision: str) -> str:
+    current = _verify_core_caller(text, [], "v2")
+    return text.replace(current, revision)
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [_MAIN, "5fdd4742e76e85cabb12aeff30a0ce1866ea3a3c"],
+    ids=["main-ff4d6c9a", "engine-pr-5fdd4742"],
+)
+def test_the_caller_check_holds_for_any_revision_the_engine_moves_to(revision: str) -> None:
+    release_text, others = _workflow_texts()
+    moved = _swap_core_revision(release_text, revision)
+    assert _verify_core_caller(moved, others, "v2") == revision
+
+
+def _broken(mutate: Any) -> str:
+    release_text, _ = _workflow_texts()
+    return str(mutate(release_text))
+
+
+@pytest.mark.parametrize(
+    ("mutate", "others", "reason"),
+    [
+        (
+            lambda t: t.replace(_verify_core_caller(t, [], "v2"), "v2", 1),
+            [],
+            "a floating tag instead of a full SHA",
+        ),
+        (
+            lambda t: t.replace(
+                _verify_core_caller(t, [], "v2"), _verify_core_caller(t, [], "v2")[:12]
+            ),
+            [],
+            "an abbreviated SHA",
+        ),
+        (
+            lambda t: t.replace(CONTAINER_RELEASE_SURFACE + "@", ".github/actions/container-push@"),
+            [],
+            "the wrong Core action path",
+        ),
+        (
+            lambda t: t.replace(" # v2\n", "\n", 1),
+            [],
+            "a Core pin without its # v2 channel comment",
+        ),
+        (
+            lambda t: t.replace(" # v2\n", " # v1\n", 1),
+            [],
+            "a Core pin marked with another channel",
+        ),
+        (
+            lambda t: t.replace(_verify_core_caller(t, [], "v2"), "0" * 40, 1),
+            [],
+            "two different Core SHAs",
+        ),
+        (
+            lambda t: t,
+            [
+                (
+                    "jobs:\n  again:\n    steps:\n      - uses: "
+                    f"{CORE}/{CONTAINER_RELEASE_SURFACE}@{_MAIN} # v2\n"
+                )
+            ],
+            "a second container-release call",
+        ),
+    ],
+    ids=[
+        "floating-tag",
+        "short-sha",
+        "wrong-action-path",
+        "missing-channel-comment",
+        "wrong-channel-comment",
+        "two-shas",
+        "second-call",
+    ],
+)
+def test_the_caller_check_refuses(mutate: Any, others: list[str], reason: str) -> None:
+    broken = _broken(mutate)
+    assert broken != _workflow_texts()[0] or others, reason
+    with pytest.raises(AssertionError):
+        _verify_core_caller(broken, others, "v2")
 
 
 def test_no_other_workflow_builds_pushes_or_dispatches_an_image() -> None:

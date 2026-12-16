@@ -1,0 +1,38 @@
+{
+  "schema": "l9.memory.release-governance/v1",
+  "repository": "Quantum-L9/l9-graphiti-memory",
+  "note": "Declared release governance (ADR-022, 2026-12-15 amendment, WP7). The repository owner applies the environments, the tag ruleset and the App; scripts/check_release_governance.py proves the workflows agree with this file, and --live reads back what GitHub holds. This file grants nothing by itself.",
+  "app": {
+    "purpose": "mint annotated v<MAJOR.MINOR.PATCH> release tags, nothing else",
+    "installation": "single repository: Quantum-L9/l9-graphiti-memory",
+    "permissions": {
+      "contents": "write",
+      "metadata": "read"
+    },
+    "client_id_variable": "RELEASE_TAG_APP_CLIENT_ID",
+    "private_key_secret": "RELEASE_TAG_APP_PRIVATE_KEY",
+    "slug_variable": "RELEASE_TAG_APP_SLUG"
+  },
+  "environments": {
+    "release-tag": {
+      "deployment_branch_policy": {"type": "selected", "branches": ["main"], "tags": []},
+      "required_reviewers": [],
+      "variables": ["RELEASE_TAG_APP_CLIENT_ID", "RELEASE_TAG_APP_SLUG"],
+      "secrets": ["RELEASE_TAG_APP_PRIVATE_KEY"]
+    },
+    "release": {
+      "deployment_branch_policy": {"type": "selected", "branches": [], "tags": ["v*.*.*", "client-v*"]},
+      "required_reviewers": [],
+      "variables": [],
+      "secrets": []
+    }
+  },
+  "tag_ruleset": {
+    "name": "Release tags are minted by the release-tag App only",
+    "target": "tag",
+    "enforcement": "active",
+    "include": ["refs/tags/v*"],
+    "rules": ["creation", "update", "deletion", "non_fast_forward"],
+    "bypass_actors": [{"actor_type": "Integration", "app": "the release-tag App", "bypass_mode": "always"}]
+  }
+}

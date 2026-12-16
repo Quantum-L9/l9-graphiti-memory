@@ -5,7 +5,7 @@
 # layer: deployment
 # owner: memory-control-plane
 # status: candidate
-# version: 3.4.8
+# version: 3.4.10
 # updated: 2026-11-13
 # --- /L9_META ---
 #
@@ -69,7 +69,9 @@ runtime:
     L9_MEMORY_JSON_LOGS: "1"
 health:
   # Through the existing HTTPS endpoint. /readyz answers 200 only while the
-  # canonical PostgreSQL store is healthy.
+  # canonical PostgreSQL store is healthy. Its body reports the running release
+  # under package_version (no version key), which l9-deploy records as the
+  # deployed version.
   startup:
     type: http
     path: /readyz
@@ -77,6 +79,7 @@ health:
     timeout_seconds: 10
     interval_seconds: 5
     attempts: 24
+    version_field: package_version
   post_deploy:
     type: http
     path: /readyz
@@ -84,6 +87,7 @@ health:
     timeout_seconds: 10
     interval_seconds: 5
     attempts: 12
+    version_field: package_version
 release:
   strategy: replace
   automatic_rollback: true
@@ -255,5 +259,5 @@ targets:
     # Only the admitted release tag. A version bump moves this with
     # PACKAGE_VERSION (tests/deployment/carrier/test_deployment_profile.py).
     allowed_source_refs:
-      - refs/tags/v3.4.8
+      - refs/tags/v3.4.10
     secrets_environment: prod

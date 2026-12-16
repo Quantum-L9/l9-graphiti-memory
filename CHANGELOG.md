@@ -3,40 +3,93 @@
 Releases of the `l9-graphite-memory` package. One dated section per tagged release, newest first.
 Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the long-form entries.
 
-## Unreleased
+## 3.4.10 - 2026-12-14
 
-- MEM-CONV-335 F01: publication is idempotent, not only serialized. Before uploading, `publish.yml` compares PyPI's
-  files for the version with the admission receipt's digests (`release_receipt_check.py upload`, run from the
-  default branch). All present and equal is success with no upload, any other digest or an unadmitted file refuses
-  before any upload, and only admitted files PyPI lacks are uploaded, so an interrupted publish resumes. The
-  `release.yml` plan now treats a partial upload as `publish` instead of refusing it for ever, and refuses any
-  PyPI state for a version whose tag is absent. The GitHub Release stays create-or-verify and the tag is never moved.
-- MEM-CONV-335 F02: the two startup advisory-lock waits (MEM-FIX-CARRY, below) run under the long
-  `startup_lock_timeout_ms` (default 600 000 ms) instead of no `statement_timeout`. A lock holder that never
-  releases fails startup with `StoreError` after that bound instead of hanging it: neither the image healthcheck
-  nor the restart policy restarts a stalled initializer.
-- MEM-PRETRIGRAM: the PostgreSQL lexical pre-filter is `LIKE ANY` over escaped `%term%` patterns, which a
+Corrective release of 3.4.9. `v3.4.9` is published (tag and PyPI files are immutable) but has no image: its
+container release (run 49333759324) failed the release-class analysis, so 3.4.9 cannot be deployed. 3.4.10 carries
+everything in 3.4.9 plus the one change below; nothing else differs.
+
+- #361 (MEM-REL-SQLFORM-3410): the trigram `CREATE INDEX` statements added by #337 are composed with
+  `psycopg2.sql` before `tx.execute`, the store's compose-then-execute form. The 3.4.9 release analysis blocked on
+  `L9-PYTHON-SQL-STRING-FORMAT` at `postgres_store.py:889` and `:894`, which matches `execute(<query>.format(...))`.
+  The statements sent to PostgreSQL are unchanged (pinned by `tests/unit/test_trigram_index_statements.py`).
+
+## 3.4.9 - 2026-12-12
+
+Hang and wait bounds for the hosted server and store, the organization namespace (ADR-111, a behaviour change for
+writes), and release automation. The bounds are the fix for the 3.4.8 MCP pool exhaustion (two incidents on
+2026-12-12).
+
+- #331 (MEM-HANG): the hosted server never hangs an authenticated call. A tool call runs under
+  `L9_MEMORY_TOOL_TIMEOUT_SECONDS` (default 25 s) and past it returns JSON-RPC `-32603` with
+  `data.type = ToolTimeoutError`. `initialize`, `tools/list` and `ping` answer on the event loop while every tool
+  worker is busy. `memory.search` and `memory.hydrate` with no caller deadline run under
+  `L9_MEMORY_DEFAULT_READ_DEADLINE_MS` (default 20 000). A projection search runs under
+  `L9_MEMORY_PROJECTION_SEARCH_TIMEOUT_SECONDS` (default 5 s) and its timeout degrades the search instead of failing
+  it. A failed JWKS fetch stamps its backoff after the failure. Each tool call logs one duration line.
+- #330 (MEM-PG-PREFILTER): the PostgreSQL store bounds every wait. Connections carry libpq `connect_timeout` (10 s),
+  every session sets `lock_timeout` (10 000 ms), and the search-window read sets its own `statement_timeout`
+  (10 000 ms). A search cancelled by its bound returns a `FAILED` receipt naming the store and `lexical-ranking`
+  failures instead of waiting out the 30 s session timeout.
+- #325: the store search window applies a lexical pre-filter before it cuts the `limit * 20` candidate window, so
+  a lexically exact older record is no longer pushed out by newer records that share no query term (ADR-039
+  amendment 2026-12-11, now Accepted).
+- #337 (MEM-PRETRIGRAM): the PostgreSQL lexical pre-filter is `LIKE ANY` over escaped `%term%` patterns, which a
   `pg_trgm` GIN index can serve, plus a separate arm for the two single-character Unicode-fold needles.
   Initialization creates `idx_records_content_trgm`, `idx_records_assertion_trgm` and the partial
   `idx_records_prefilter_fold` only when the database already has pg_trgm (never installing it), under a savepoint
   so a failed build leaves startup and results unchanged. Without pg_trgm the read keeps its statement-timeout bound.
-- #325: the store search window applies a lexical pre-filter before it cuts the `limit * 20` candidate window, so
-  a lexically exact older record is no longer pushed out by newer records that share no query term (ADR-039
-  amendment 2026-12-11, now Accepted).
-- MEM-PG-PREFILTER: the PostgreSQL store bounds every wait. Connections carry libpq `connect_timeout` (10 s), every
-  session sets `lock_timeout` (10 000 ms), and the search-window read sets its own `statement_timeout`
-  (10 000 ms). A search cancelled by its bound returns a `FAILED` receipt naming the store and `lexical-ranking`
-  failures instead of waiting out the 30 s session timeout. A `pg_trgm` index for the pre-filter is a follow-up.
-- MEM-FIX-CARRY: schema initialization and the schema-9 backfill wait out a concurrent initializer's advisory
+- #335 (MEM-FIX-CARRY): schema initialization and the schema-9 backfill wait out a concurrent initializer's advisory
   locks instead of failing startup at the session `lock_timeout` or `statement_timeout` (that transaction alone
-  runs with no `lock_timeout`, and the two lock waits alone with no `statement_timeout`; every other statement
-  stays bounded). `publish.yml` runs one publish per release tag at a time
-  (a tag push and the release dispatch share one group, never cancelled mid-upload), and each `release.yml` stage
-  after `resolve` is serialized per version.
-- MEM-PG-SETTINGS: the PostgreSQL bounds are settings. `L9_MEMORY_POSTGRES_CONNECT_TIMEOUT_S` (default 10),
+  runs with no `lock_timeout`; every other statement stays bounded). `publish.yml` runs one publish per release
+  tag at a time (a tag push and the release dispatch share one group, never cancelled mid-upload), and each
+  `release.yml` stage after `resolve` is serialized per version.
+- #344 (MEM-CONV-335 F02): the two startup advisory-lock waits run under the long `startup_lock_timeout_ms`
+  (default 600 000 ms) instead of no `statement_timeout`. A lock holder that never releases fails startup with
+  `StoreError` after that bound instead of hanging it: neither the image healthcheck nor the restart policy
+  restarts a stalled initializer.
+- #344 (MEM-CONV-335 F01): publication is idempotent, not only serialized. Before uploading, `publish.yml` compares
+  PyPI's files for the version with the admission receipt's digests (`release_receipt_check.py upload`, run from
+  the default branch). Any other digest or an unadmitted file refuses before any upload; the upload then ships the
+  validated `dist/` with `skip-existing`, so all present and equal is success with no upload and an interrupted
+  publish resumes. The `release.yml` plan treats a partial upload as `publish` instead of refusing it for ever, and
+  refuses any PyPI state for a version whose tag is absent. The GitHub Release stays create-or-verify and the tag
+  is never moved.
+- #339 (MEM-PG-SETTINGS): the PostgreSQL bounds are settings. `L9_MEMORY_POSTGRES_CONNECT_TIMEOUT_S` (default 10),
   `L9_MEMORY_POSTGRES_LOCK_TIMEOUT_MS` (10 000), `L9_MEMORY_POSTGRES_SEARCH_STATEMENT_TIMEOUT_MS` (10 000) and
-  `L9_MEMORY_POSTGRES_STARTUP_LOCK_TIMEOUT_MS` (600 000, MEM-CONV-335 F02) reach the store through `build_store`; a
-  value out of range, zero included, fails startup with `ConfigurationError`.
+  `L9_MEMORY_POSTGRES_STARTUP_LOCK_TIMEOUT_MS` (600 000) reach the store through `build_store`; a value out of
+  range, zero included, fails startup with `ConfigurationError`.
+- #332, #341 (ADR-111, now Accepted): one organization namespace, `quantum-l9`, for agent and hook memory.
+  - `memory.write_agent`, `memory.write_governed`, `memory.ingest` and `memory.close` require `repository`
+    (owner/name), stored as `provenance.repository`. A governed candidate stores its `source.repository` there.
+    `l9-memory write` and `close`, remote and local, send it from `--repository`; remotely it falls back to the
+    corpus member of the resolved namespace.
+  - Search and hydrate name no namespace by default and then cover `quantum-l9`, the caller's concrete read grants, and the legacy per-repository namespaces the caller may read. A multi-namespace read searches
+    the authorized subset and reports the rest in `namespaces_refused` instead of failing whole.
+  - A read of the org namespace also reads, through the legacy alias, the per-repository namespaces the caller may
+    read. `l9.constellation/*` stays separate.
+  - New `repository` selector and `prefer_repository` ranking boost (0.05), forwarded by the remote client too.
+    Search selectors move to v4 and ranking to `memory-ranking/v3`.
+  - `tools/migrate_org_namespace.py` copies legacy records into `quantum-l9` on the operator MAINTAIN path. It is a
+    dry run by default and idempotent. It copies in dependency order and rebinds each correction to its original's
+    copy in `quantum-l9`; a correction whose original has no copy is reported `unresolved_dependency`. Every record
+    gets one disposition, and the tool exits 0 only when the scope completed (2 when incomplete, 1 on a setup
+    error).
+- #357: `memory.record_reuse` advertises the `MemoryReuseEvent` JSON schema for its `event` argument (required
+  `event_id`, `record_id`, `outcome`, plus the attribution refs) instead of an untyped object, so MCP clients see the
+  request contract the tool already enforced (#343).
+- #329 (MEM-AUTO-RELEASE): merging an admission receipt (`docs/receipts/l9-memory-release-<version>.md`) on the
+  default branch starts `release.yml`, which derives the version and admitted commit from the added receipt, and
+  the container release follows automatically. `workflow_dispatch` stays for manual recovery. Admission is
+  unchanged: the merged receipt is the decision (ADR-094).
+- #334: the packaged repository-corpus projection is regenerated from `Quantum-L9/.github` @ `88fa4077`.
+- #328, #336, #338: ADR records only (ADR-109 Accepted; the ADR-039 MEM-I9 amendment Accepted; ADR-111 acceptance).
+- #349: integration fixtures build schema-bound DSNs through `schema_bound_dsn`, so they pass with URI and keyword
+  DSNs (tests only).
+- #326, #340: release and campaign records (the 3.4.8 admission receipt; the campaign auditor grant).
+- #342, #346, #348, #351: evidence and roadmap records (the lifecycle witness and the HOOK-QUAL-348 hook-lane
+  qualification against hosted 3.4.8, combined-main convergence evidence, and the CTO end-session briefs);
+  documentation only.
 
 ## 3.4.8 - 2026-12-11
 

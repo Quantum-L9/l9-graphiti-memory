@@ -268,3 +268,124 @@ previous commit, a possibly truncated listing, a manual dispatch) and pins the
 wiring. `tests/deployment/release_dispatch/test_release_dispatch_workflow.py`
 pins the call; `tests/deployment/carrier/test_release_workflow.py` pins the
 deployment-request asset.
+
+## Amendment — release tags are minted and published from main only (2026-12-15)
+
+**Decision date:** 2026-12-15 (campaign meta-topo-mem-act, lane REL-SAFE;
+release-autonomy prerequisites B3/H04; C6 audit).
+
+### The gap
+
+The C6 audit classified `publish.yml` and `release-container.yml` UNSAFE. Both
+can be started on a tag ref, and a run on a tag runs the workflow file of that
+tag. Neither bound the tag to the default branch, so a tag minted on a branch
+that never reached `main` would build that branch's code. The receipt check
+binds a version and its digests to the default branch's receipt, but it does
+not bind where the tag points. `release.yml`'s `tag` job refused a non-default
+ref in code, but it minted the tag with the job's own `GITHUB_TOKEN`, which
+held `contents: write` and had no environment around it.
+
+### Decision
+
+1. The `tag` job is bound to a new environment, `release-tag`, whose
+   deployment-branch policy admits `main` alone. That environment holds the
+   tag App's credentials (`vars.RELEASE_TAG_APP_CLIENT_ID`,
+   `secrets.RELEASE_TAG_APP_PRIVATE_KEY`). The job's first step still refuses
+   any ref but the default branch, before any credential is minted.
+2. The tag is written with a single-repository installation token from
+   `actions/create-github-app-token` (pinned by commit), scoped to this
+   repository and to `contents: write`. The job token drops to
+   `contents: read` plus `actions: write`, which it needs to dispatch
+   `publish.yml`.
+3. `scripts/require_release_tag_on_main.sh` refuses unless the tag is an
+   annotated `v<MAJOR.MINOR.PATCH>` tag whose commit `compare` reports
+   `ahead` or `identical` against the default branch. It reads every fact
+   from the REST API, never from the lightweight, often shallow tag
+   checkout. `publish.yml` runs it directly after the checkout, and also
+   requires the checked-out commit to be the tag's. `release-container.yml`'s
+   `admission` job runs it with the run's commit, before anything is built.
+
+### Consequences
+
+- An App-minted tag fires `publish.yml`'s `push: tags` trigger, which a
+  `GITHUB_TOKEN`-minted tag did not, so it starts alongside the explicit
+  dispatch. The per-tag concurrency group serializes the two runs, and the
+  upload step skips only files PyPI already holds as the admitted bytes, so
+  the second run publishes nothing.
+- Until the repository owner creates `release-tag` with the `main`-only
+  branch policy, installs the App on this repository alone and stores its
+  client id and key there, the `tag` job cannot mint a tag. This is a
+  deliberate fail-closed state, not a fallback to the job token.
+
+### Rollback
+
+Remove `environment: release-tag` and the token step from the `tag` job, and
+restore `contents: write` with `GH_TOKEN: github.token` on the tag step. The
+binding script and its two call sites can stay, because they only refuse states
+that were never admissible.
+
+### Validation
+
+`tests/deployment/release_automation/test_release_tag_main_binding.py` runs the
+real script and the workflow steps that call it against a stubbed `gh`. It
+covers an annotated tag on `main`, one `behind` or `diverged`, a lightweight
+tag, a tag of a non-commit, a non-release tag name, and a tag on another commit
+than the run. It also runs the `tag` job's guard on non-default refs, and pins
+the environment, the step order and the token scope.
+
+## Amendment — the release approval is removable once release autonomy is proven (2026-12-15)
+
+**Decision date:** 2026-12-15 (campaign meta-topo-mem-act, WP7, CTO directive
+MC-A256; Founder-approved scope amendment).
+
+### The gap
+
+Every Memory release still waits for a person to approve the `release`
+environment (required reviewer on the `release` environment; the stale
+`publish.yml` run 47211002354 has waited on it since 2026-12-03). That approval
+names a run, not a release, so it adds nothing the release path does not already
+decide, provided the path itself guarantees what the approval stood in for. It
+did not yet: tags could be created by anyone with push rights (no tag ruleset),
+and nothing checked who wrote a release tag.
+
+### Decision
+
+1. `.github/release-governance.json` declares the release governance as code:
+   the release-tag App (single repository, `contents: write` and
+   `metadata: read`), the `release-tag` environment (deployment branch `main`
+   only), the `release` environment (deployment refs `v*.*.*` and `client-v*`
+   tags only, no required reviewers), and a tag ruleset restricting creation,
+   update and deletion of `refs/tags/v*` to that App. The repository owner
+   applies it; nothing here grants anything.
+2. Trusted source identity: with `vars.RELEASE_TAG_APP_SLUG` set,
+   `scripts/require_release_tag_on_main.sh` refuses a release tag whose author is
+   not `<slug>[bot]`; `publish.yml` and `release-container.yml` pass it.
+3. `scripts/check_release_governance.py` proves six conditions against the
+   workflows and the declaration: trusted source identity, exact-subject
+   qualification, authorized tag creation and main-bound publication,
+   least-privilege App permissions, environments and the ruleset declared as
+   code, and replay and duplicate-publication safety. A declared `release`
+   environment without reviewers is accepted only while all six hold.
+   `--live` reads back, GET only, what GitHub holds, and fails on anything
+   missing or unreadable.
+4. The recurring approval is removed only by the repository owner, after
+   `check_release_governance.py --live` passes. `release.yml` no longer prompts
+   for it.
+
+### Consequences
+
+Until the owner applies the declaration (environments, ruleset, App and its
+variables), the live check fails and the approval stays: removing it earlier
+would rest on guarantees GitHub does not yet enforce.
+
+### Rollback
+
+Restore the required reviewer on `release`. Nothing in the code depends on its
+absence.
+
+### Validation
+
+`tests/deployment/release_automation/test_release_governance.py` proves every
+condition holds on this tree, breaks each one on a copy (12 breaks) and requires
+the checker to fail it and to refuse the approval's removal, and checks the live
+read-back. `test_release_tag_main_binding.py` covers the tag-author check.
