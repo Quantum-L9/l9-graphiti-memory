@@ -89,9 +89,9 @@ was reproduced locally with Core's own pinned scanners instead:
 | #5 | `py/clear-text-storage-sensitive-data` | sink `tools/phase6/scripts/phase6ctl.py:783` (`report.write_text(render_report(decision))`), sources `:751` and `:753` (`decision['trusted_ledger_key_fingerprint']`, `decision['trusted_evidence_key_fingerprint']`) | `d622d977` 2026-07-27 (pack import) |
 | #98 | `js/missing-rate-limiting` | `docs/WIP/l9-bot-memory-integration-pr-pack/repos/SEO-Bot/files/src/api/clients/register.ts` | `c0dd23b1` 2026-07-31 (#26) |
 | #99 | `py/overly-permissive-file` | `tools/phase6/scripts/generate_signing_key.py:55` (`os.chmod(public_key, 0o640)`, "group readable") | `d557bc74` 2026-11-21 |
-| #100 | gitleaks `l9-neo4j-password-assignment` | `.github/workflows/graph-qualification.yml:50` (`L9_MEMORY_TEST_NEO4J_PASSWORD: l9-qual-${{ github.run_id }}`) | `eba5238b` 2026-09-27 (#74) |
-| #101 | gitleaks `l9-redis-url-password` | `src/l9_graphite_memory/client_config/mcp_probe.py:83` (docstring example `rediss://user:pw@host`) | `46859f6e` 2026-09-04 (#54) |
-| #102 | gitleaks `generic-api-key` | `tools/phase6/tests/test_hardening.py:231` (`wrong_key: Ed25519PrivateKey`, a parameter annotation) | `d622d977` 2026-07-27 |
+| #100 | gitleaks `l9-neo4j-password-assignment` | `.github/workflows/graph-qualification.yml:50` (the job env assigns the test Neo4j password a literal prefix plus the run id) | `eba5238b` 2026-09-27 (#74) |
+| #101 | gitleaks `l9-redis-url-password` | `src/l9_graphite_memory/client_config/mcp_probe.py:83` (a docstring example of a TLS Redis URL with inline user and password) | `46859f6e` 2026-09-04 (#54) |
+| #102 | gitleaks `generic-api-key` | `tools/phase6/tests/test_hardening.py:231` (the type annotation of the `create_synthetic_record` parameter that carried the wrong signing key) | `d622d977` 2026-07-27 |
 
 **Cause of the count rises.** No commit since 2026-12-14 touches any of the six files: their last commits are
 `d557bc74` (11-21), `468906be` (12-01), `9a05f729` (12-07), `caffc265` (12-01) and `c0dd23b1` (07-31). Every flagged
