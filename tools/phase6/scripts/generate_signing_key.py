@@ -32,6 +32,16 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from phase6_integrity import confined, key_fingerprint, private_key_pem, public_key_pem
 
 
+_OWNER_ONLY = 0o600
+
+
+def _write_owner_only(path: Path, data: bytes) -> None:
+    """Create ``path`` exclusively with mode 0o600 and write ``data`` to it."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _OWNER_ONLY)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--purpose", required=True, choices=["ledger", "evidence-attestor"])
@@ -47,12 +57,13 @@ def main() -> int:
     private_key.parent.mkdir(parents=True, exist_ok=True)
     public_key.parent.mkdir(parents=True, exist_ok=True)
     private = Ed25519PrivateKey.generate()
-    private_key.write_bytes(private_key_pem(private))
-    os.chmod(private_key, 0o600)
-    public_key.write_bytes(public_key_pem(private.public_key()))
-    # Owner read/write, group read: a public key needs no world bit to be shared
-    # through the pack's evidence handoff.
-    os.chmod(public_key, 0o640)
+    # Each file is created owner-only (0o600) in the same call that creates it,
+    # so no key material is ever readable by another user, not even between a
+    # default-mode write and a later chmod. O_EXCL keeps the refusal above to
+    # overwrite an existing key atomic. The operator hands the public key on by
+    # copying it; the pack's evidence handoff needs no group or world bit.
+    _write_owner_only(private_key, private_key_pem(private))
+    _write_owner_only(public_key, public_key_pem(private.public_key()))
     print(json.dumps({
         "status": "PASS",
         "purpose": args.purpose,
