@@ -115,8 +115,9 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # Re-pinned 108 -> 109 for ADR-109 (hook continuation supersession).
         # Re-pinned 109 -> 110 for ADR-110 (reuse attribution dimensions).
         # Re-pinned 110 -> 111 for ADR-111 (organization namespace).
-        "111 ADRs complete and indexed",
-        r"PASS: 111 ADRs",
+        # Re-pinned 111 -> 112 for ADR-112 (per-actor agent principals).
+        "112 ADRs complete and indexed",
+        r"PASS: 112 ADRs",
     ),
     CheckSpec(
         "V-004",
