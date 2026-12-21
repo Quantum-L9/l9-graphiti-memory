@@ -197,8 +197,12 @@ def test_dedupe_never_merges_identical_words_from_two_repositories(
 def test_dedupe_within_one_repository_keeps_its_repository(
     service, store, maintenance, writer, maintainer, clock
 ) -> None:
-    first = write(service, writer, "the default branch is protected", repository=REPO_A, source_id="a")
-    second = write(service, writer, "the default branch is protected", repository=REPO_A, source_id="b")
+    first = write(
+        service, writer, "the default branch is protected", repository=REPO_A, source_id="a"
+    )
+    second = write(
+        service, writer, "the default branch is protected", repository=REPO_A, source_id="b"
+    )
 
     clock.advance(hours=1)
     receipt = run(maintenance, maintainer, MaintenanceOperation.DEDUPE)
@@ -213,7 +217,7 @@ def test_dedupe_within_one_repository_keeps_its_repository(
             query="default branch protected", namespaces=(NAMESPACE,), repository=REPO_A
         ),
     ).hits
-    assert [hit.record_id for hit in hits] == [derived.record_id]
+    assert [hit.record.record_id for hit in hits] == [derived.record_id]
 
 
 def test_records_without_repository_still_deduplicate(
@@ -325,9 +329,7 @@ def test_refine_within_one_repository_keeps_its_repository(
 # -- SMI-D3 distill -----------------------------------------------------------------
 
 
-def test_distilling_the_same_text_for_a_second_repository_writes_it(
-    service, writer
-) -> None:
+def test_distilling_the_same_text_for_a_second_repository_writes_it(service, writer) -> None:
     distiller = SourceDistiller(service)
     text = "The staging cluster runs on Hetzner."
     first = distiller.distill_text(
@@ -367,7 +369,9 @@ def test_one_supporter_repeated_three_times_does_not_promote(service, writer) ->
 def test_the_promoted_record_does_not_support_itself(service, writer) -> None:
     claim = write(service, writer, "retry with backoff fixes flaky pulls", repository=REPO_A)
     other = write(service, writer, "retry fixed one flaky pull", repository=REPO_A, source_id="x")
-    third = write(service, writer, "retry fixed another flaky pull", repository=REPO_A, source_id="y")
+    third = write(
+        service, writer, "retry fixed another flaky pull", repository=REPO_A, source_id="y"
+    )
 
     with pytest.raises(AuthorizationError, match="promotion denied"):
         service.promote(
@@ -377,6 +381,49 @@ def test_the_promoted_record_does_not_support_itself(service, writer) -> None:
                 target_class=MemoryClass.SEMANTIC,
                 supporting_record_ids=(claim.record_id, other.record_id, third.record_id),
                 reason="self support",
+            ),
+        )
+
+
+def test_three_copies_of_one_proof_do_not_promote(service, writer) -> None:
+    claim = write(service, writer, "retry with backoff fixes flaky pulls", repository=REPO_A)
+    copies = [
+        write(service, writer, "retry fixed the flaky pull", repository=REPO_A, source_id=f"c{n}")
+        for n in range(3)
+    ]
+
+    with pytest.raises(AuthorizationError, match="promotion denied"):
+        service.promote(
+            writer,
+            PromotionRequest(
+                record_id=claim.record_id,
+                target_class=MemoryClass.SEMANTIC,
+                supporting_record_ids=tuple(item.record_id for item in copies),
+                reason="one proof written three times",
+            ),
+        )
+
+
+def test_superseded_supporters_do_not_count(
+    service, store, maintenance, writer, maintainer, clock
+) -> None:
+    """A consolidated original and the record that consolidated it are one."""
+
+    claim = write(service, writer, "retry with backoff fixes flaky pulls", repository=REPO_A)
+    first = write(service, writer, "retry fixed pull one", repository=REPO_A, source_id="a")
+    second = write(service, writer, "retry fixed pull one", repository=REPO_A, source_id="b")
+    clock.advance(hours=1)
+    receipt = run(maintenance, maintainer, MaintenanceOperation.DEDUPE)
+    derived = receipt.applied_actions[0].result_record_id
+
+    with pytest.raises(AuthorizationError, match="promotion denied"):
+        service.promote(
+            writer,
+            PromotionRequest(
+                record_id=claim.record_id,
+                target_class=MemoryClass.SEMANTIC,
+                supporting_record_ids=(first.record_id, second.record_id, derived),
+                reason="originals and their consolidation",
             ),
         )
 
@@ -400,9 +447,7 @@ def test_three_distinct_active_supporters_still_promote(service, writer) -> None
     assert receipt.record_id != claim.record_id
 
 
-def test_an_unverified_test_success_count_does_not_promote_a_procedure(
-    service, writer
-) -> None:
+def test_an_unverified_test_success_count_does_not_promote_a_procedure(service, writer) -> None:
     claim = write(service, writer, "pin the runner image to stop drift", repository=REPO_A)
 
     with pytest.raises(AuthorizationError, match="promotion denied"):
@@ -417,9 +462,7 @@ def test_an_unverified_test_success_count_does_not_promote_a_procedure(
         )
 
 
-def test_three_supporters_backed_by_test_evidence_promote_a_procedure(
-    service, writer
-) -> None:
+def test_three_supporters_backed_by_test_evidence_promote_a_procedure(service, writer) -> None:
     claim = write(service, writer, "pin the runner image to stop drift", repository=REPO_A)
     tests = [
         write(
@@ -493,9 +536,7 @@ def test_a_run_whose_real_actions_all_failed_is_not_reported_applied(
 
     monkeypatch.setattr(maintenance, "_apply_consolidation", boom)
     clock.advance(hours=1)
-    receipt = run(
-        maintenance, maintainer, MaintenanceOperation.DEDUPE, MaintenanceOperation.REFINE
-    )
+    receipt = run(maintenance, maintainer, MaintenanceOperation.DEDUPE, MaintenanceOperation.REFINE)
 
     outcomes = [action.details.get("outcome") for action in receipt.actions]
     assert "consent_mismatch" in outcomes, outcomes

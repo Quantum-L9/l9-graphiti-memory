@@ -145,6 +145,15 @@ class MaintenanceService:
             raise AdmissionError(
                 f"consolidation sources hold different consent grants: {action.action_digest}"
             )
+        # Likewise, the planner groups by repository (ADR-111): a consolidation
+        # over two repositories would erase the scope of both, so it is refused,
+        # and a same-repository consolidation keeps that repository.
+        repositories = {record.provenance.repository for record in ordered}
+        if len(repositories) > 1:
+            raise AdmissionError(
+                f"consolidation sources are about different repositories: {action.action_digest}"
+            )
+        (repository,) = repositories
         # Lineage survives consolidation, so the derived record is no more
         # supersedable than its sources were (ADR-075 amendment, D2). A source
         # of unknown lineage leaves the derived lineage unknown.
@@ -191,6 +200,7 @@ class MaintenanceService:
                 source=MAINTENANCE_SOURCE,
                 source_id=action.action_digest,
                 source_digest=primary.normalized_digest,
+                repository=repository,
                 tool="MaintenanceService",
                 extraction_method=f"maintenance-{action.operation.value}/v1",
                 transformed_at=now,
@@ -495,9 +505,12 @@ class MaintenanceService:
                 tenant_id=principal.tenant_id,
                 namespace=request.namespace,
                 status=(OperationStatus.PARTIAL if failures else OperationStatus.COMPLETE),
+                # ``applied`` also lists actions that were only reported
+                # (consent refusals, deferred or held reviews). A run whose
+                # every real action failed applied nothing, so it is FAILED.
                 maintenance_status=(
                     MaintenanceStatus.FAILED
-                    if failures and not applied
+                    if failures and not any(action.applied for action in applied)
                     else MaintenanceStatus.APPLIED
                 ),
                 applied=True,
