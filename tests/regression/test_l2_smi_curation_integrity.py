@@ -543,3 +543,52 @@ def test_a_run_whose_real_actions_all_failed_is_not_reported_applied(
     assert receipt.failures
     assert receipt.applied_actions == ()
     assert receipt.maintenance_status is MaintenanceStatus.FAILED
+
+
+# -- SMI-D8 reuse events (State–Memory Integration M5) ------------------------------
+
+
+def test_two_reuses_of_one_record_stay_two_observations(
+    service, store, maintenance, writer, maintainer, clock
+) -> None:
+    """Cross-campaign reuse is counted from reuse events; dedupe must not merge them.
+
+    Each event is a distinct observation (its own event id, campaign and
+    references) of the same sentence, ``reuse:<outcome>:<record_id>``.
+    """
+
+    from l9_graphite_memory.services.generated_data import GeneratedDataService
+
+    lesson = write(service, writer, "pin the runner image to stop drift", repository=REPO_A)
+    reuse = GeneratedDataService(service)
+    first = reuse.record_reuse(
+        writer,
+        {
+            "event_id": "campaign-a:reuse-1",
+            "record_id": str(lesson.record_id),
+            "outcome": "confirmed",
+        },
+    )
+    second = reuse.record_reuse(
+        writer,
+        {
+            "event_id": "campaign-b:reuse-1",
+            "record_id": str(lesson.record_id),
+            "outcome": "confirmed",
+        },
+    )
+    assert first.status.value == second.status.value == "recorded"
+
+    clock.advance(hours=1)
+    receipt = run(maintenance, maintainer, MaintenanceOperation.DEDUPE)
+
+    assert receipt.applied_actions == ()
+    events = [
+        record
+        for record in store.list_records("tenant-a", NAMESPACE, limit=None)
+        if record.state is MemoryState.ACTIVE and "reuse" in record.tags
+    ]
+    assert sorted(record.metadata["reuse_event_id"] for record in events) == [
+        "campaign-a:reuse-1",
+        "campaign-b:reuse-1",
+    ]
