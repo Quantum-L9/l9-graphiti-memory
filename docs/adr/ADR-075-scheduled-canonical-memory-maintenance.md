@@ -378,3 +378,16 @@ consolidates them.
 
 **Rollback.** Revert the planner keys, the derived-record repository and the
 status rule together; records written in the meantime are unaffected.
+
+## Amendment 2026-12-21 (b) — Reuse events are never deduplicated (SMI-D8)
+
+A reuse event (`memory.record_reuse`) is stored as one META record whose content
+is `reuse:<outcome>:<record_id>`. Two campaigns reusing one record therefore wrote
+byte-identical content, and dedupe merged them into one derived record that kept
+neither event id nor its attribution, so reuse could no longer be counted across
+campaigns (State–Memory Integration M5). Dedupe now skips records whose
+`provenance.extraction_method` is `REUSE_EVENT_EXTRACTION_METHOD`
+(`reuse-event/v1`, `contracts/generated_data.py`): each event is an append-only
+observation, not a duplicate fact. Exact retries are unaffected; they already
+resolve through the event's idempotency key. Validation:
+`tests/regression/test_l2_smi_curation_integrity.py`. Rollback: remove the skip.

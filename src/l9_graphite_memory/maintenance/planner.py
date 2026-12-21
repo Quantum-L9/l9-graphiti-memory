@@ -33,6 +33,7 @@ from l9_graphite_memory.contracts import (
     MemoryRecord,
     MemoryState,
 )
+from l9_graphite_memory.contracts.generated_data import REUSE_EVENT_EXTRACTION_METHOD
 from l9_graphite_memory.curation import RetentionEngine, RetentionPolicy
 from l9_graphite_memory.extraction.atomic import DeterministicAtomicExtractor
 
@@ -213,6 +214,10 @@ class MaintenancePlanner:
 
         groups: dict[tuple[str, str, str], list[MemoryRecord]] = {}
         for record in records:
+            # A reuse event is an append-only observation: two events about one
+            # record share their sentence but are two observations (SMI-D8).
+            if record.provenance.extraction_method == REUSE_EVENT_EXTRACTION_METHOD:
+                continue
             groups.setdefault(
                 (record.memory_class.value, record.normalized_digest, repository_key(record)),
                 [],
