@@ -314,7 +314,7 @@ def test_the_nightly_release_proof_refuses_an_empty_suite_base(ci, tmp_path, bas
     assert exit_status(PREVIOUS) == 0 and ran.exists()
 
 
-def test_the_nightly_lane_has_one_whole_suite_run(ci) -> None:
+def test_where_the_whole_suite_runs(ci) -> None:
     """Every other pytest call in the workflow names literal test paths."""
 
     whole = []
