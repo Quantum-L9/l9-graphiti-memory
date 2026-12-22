@@ -126,6 +126,10 @@
 		{
 			"node_id": "tests/unit/test_consumer_conformance.py::test_hydrate_with_one_unauthorized_namespace_fails_whole_request",
 			"reason": "Reversed expectation (ADR-111 decision e, filter-and-report): one unauthorized namespace no longer fails the whole hydrate. Renamed to tests/unit/test_consumer_conformance.py::test_hydrate_with_one_unauthorized_namespace_reads_the_rest_and_reports_it, which asserts the refused namespace is not read and is reported; the whole-request refusal when no namespace is authorized is tests/unit/test_consumer_conformance.py::test_hydrate_with_no_authorized_namespace_fails_whole_request."
+		},
+		{
+			"node_id": "tests/regression/test_suite_base_event_fallback.py::test_repo_validate_hands_the_event_base_to_the_release_script",
+			"reason": "Renamed to tests/regression/test_suite_base_event_fallback.py::test_release_validation_hands_the_event_base_to_the_release_script, same assertions plus the suite-base prerequisite: the recipe moved from repo-validate to its own target repo-release-validation, which ci.yml's nightly lane runs (issue #404, ADR-101 amendment 2026-12-22)."
 		}
 	]
 }
