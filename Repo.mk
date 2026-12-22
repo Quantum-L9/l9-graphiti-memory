@@ -13,8 +13,8 @@
 #   check    -> ruff check, ruff format --check, mypy, the active-memory public API gate, and the
 #               scripts/validate_release.sh assurance validators that need no
 #               external service
-#   test-fast -> the bounded selection the organization's required check runs
-#               on pull requests, merge groups and pushes (see repo-test-fast)
+#   test-fast -> the bounded selection for a local or manual run (see
+#               repo-test-fast); no event runs it since TEST-NIGHTLY (2026-12-21)
 #   test     -> the full pytest suite (the run scripts/validate_release.sh and
 #               the coverage step make)
 #   validate -> check, then the active-memory subsystem tests, then
@@ -116,9 +116,10 @@ repo-check: ## ruff check, ruff format --check, mypy, active-memory public API, 
 repo-test-active: ## The active-memory subsystem tests CI runs as their own step
 	pytest tests/unit/active tests/conformance/active tests/external_runtime -v
 
-# make-v2's bounded pull-request selection. Core's required check runs this,
-# not repo-test, on a runner that provides no PostgreSQL, Redis, Neo4j or model
-# keys, so it names the plain-runner layers whole and literally: unit,
+# make-v2's bounded pull-request selection. Core's required check runs no test
+# phase since TEST-NIGHTLY (founder decision 2026-12-21); its nightly full suite
+# runs repo-test. This selection is for a runner that provides no PostgreSQL,
+# Redis, Neo4j or model keys, so it names the plain-runner layers whole and literally: unit,
 # regression and security tests, which need no external service (about 1,800
 # tests, under two minutes). Integration, conformance, deployment, external
 # runtime and qualification tests need those services or the built wheel, and
