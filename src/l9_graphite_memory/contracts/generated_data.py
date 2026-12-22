@@ -301,6 +301,13 @@ REUSE_ATTRIBUTION_FIELDS: tuple[str, ...] = (
 _EVIDENCE_REF_MAX_LENGTH = 2048
 
 
+#: ``provenance.extraction_method`` of a reuse-event record. A reuse event is an
+#: append-only observation: two events about one record share their sentence
+#: (``reuse:<outcome>:<record_id>``) but are two observations, so maintenance never
+#: consolidates them (State–Memory Integration M5, SMI-D8).
+REUSE_EVENT_EXTRACTION_METHOD = "reuse-event/v1"
+
+
 class MemoryReuseEvent(BaseModel):
     model_config = ConfigDict(extra="allow")
 

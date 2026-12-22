@@ -173,6 +173,21 @@ def test_promotion_default_deny_and_explicit_allow(memory_service, principal) ->
                 reason="not enough proof",
             ),
         )
+    # A test-success count is honoured only as far as distinct supporting
+    # records carry TEST evidence (ADR-009 amendment, SMI-D5).
+    runs = [
+        memory_service.write(
+            principal,
+            request(f"explicit retries passed run {n}").model_copy(
+                update={
+                    "evidence": (
+                        EvidenceRef(kind=EvidenceKind.TEST, description=f"run {n} passed"),
+                    )
+                }
+            ),
+        )
+        for n in range(3)
+    ]
     promoted = memory_service.promote(
         principal,
         PromotionRequest(
@@ -180,6 +195,7 @@ def test_promotion_default_deny_and_explicit_allow(memory_service, principal) ->
             target_class=MemoryClass.PROCEDURAL,
             reason="three successful tests",
             test_success_count=3,
+            supporting_record_ids=tuple(run.record_id for run in runs),
         ),
     )
     assert promoted.record_id != original.record_id

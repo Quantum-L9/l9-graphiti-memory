@@ -335,3 +335,59 @@ its new workflow's runner labels, approval gate, and pinned actions.
 **Rollback.** Remove the dispatch and watch steps and restore the previous
 in-repo maintain command only on a runner that can reach the store. Do not
 publish the database port to make a hosted runner work.
+
+## Amendment 2026-12-21 — Curation stays inside one repository; a run that applied nothing is FAILED (SMI)
+
+**Context.** ADR-111 moved every repository into one organization namespace
+and put repository identity in `provenance.repository`. Maintenance still
+grouped by namespace-level keys: dedupe by `(memory_class, normalized_digest)`,
+refine by `(subject, predicate, object)`, supersede by `(subject, predicate)`.
+Identical words about two repositories therefore merged into one derived record
+whose provenance carried no repository, corroboration from two repositories
+merged the same way, and a later fact about repository B retired a different
+fact about repository A. Separately, a run whose every real action failed was
+reported `APPLIED` whenever a consent refusal or a deferred or held review was
+also reported, because those reported-only actions share the receipt's action
+list. Found by the State–Memory Integration mandate's curation probes
+(`tests/regression/test_l2_smi_curation_integrity.py`).
+
+**Decision.**
+
+1. Dedupe, refine and automatic supersede partition by `provenance.repository`
+   in addition to their existing keys. Records with no repository (written
+   before ADR-111) form one partition, exactly as before. Reconcile, which
+   changes nothing, is unchanged.
+2. A consolidation keeps the repository its sources share in the derived
+   record's provenance. The service refuses, as a per-action failure, a
+   consolidation whose sources name different repositories, as it already
+   refuses one across consent grants (M-03).
+3. `maintenance_status` is `FAILED` when the run recorded failures and no
+   action in it was applied. `applied` on the run still means "an apply run",
+   and per-action `applied` remains the proof of what committed.
+4. The distill idempotency key includes the repository when one is given, so
+   the same text distilled for two repositories is two facts. Without a
+   repository the key is byte-identical to before.
+
+**Consequences.** Cross-repository duplicates stay separate and stay
+discoverable through the `repository` selector. A re-distill that names a
+repository for a source first distilled before this amendment writes its
+sentences once more under the new key; same-repository dedupe then
+consolidates them.
+
+**Validation.** `tests/regression/test_l2_smi_curation_integrity.py`.
+
+**Rollback.** Revert the planner keys, the derived-record repository and the
+status rule together; records written in the meantime are unaffected.
+
+## Amendment 2026-12-21 (b) — Reuse events are never deduplicated (SMI-D8)
+
+A reuse event (`memory.record_reuse`) is stored as one META record whose content
+is `reuse:<outcome>:<record_id>`. Two campaigns reusing one record therefore wrote
+byte-identical content, and dedupe merged them into one derived record that kept
+neither event id nor its attribution, so reuse could no longer be counted across
+campaigns (State–Memory Integration M5). Dedupe now skips records whose
+`provenance.extraction_method` is `REUSE_EVENT_EXTRACTION_METHOD`
+(`reuse-event/v1`, `contracts/generated_data.py`): each event is an append-only
+observation, not a duplicate fact. Exact retries are unaffected; they already
+resolve through the event's idempotency key. Validation:
+`tests/regression/test_l2_smi_curation_integrity.py`. Rollback: remove the skip.
