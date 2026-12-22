@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.6.0
-#   updated: 2026-11-23
+#   version: 2.7.0
+#   updated: 2026-12-22
 
 # Two lanes, one workflow (ADR-093 and ADR-097 amendments, 2026-11-20):
 #
@@ -14,8 +14,10 @@
 #   `constellation-contract`. SonarQube Cloud was dropped (operator decision
 #   2026-12-03): the quantum-l9 organization is over its plan's lines limit, so
 #   every analysis was rejected.
-# - Nightly lane (`schedule`, `workflow_dispatch`): the live-service suites
-#   `graph-live` and `full-capability-live`. `nightly-gate` skips a scheduled
+# - Nightly lane (`schedule`, `workflow_dispatch`): `release-validation` (the
+#   whole suite once, with coverage, and the release proof), the live suites
+#   `graph-live`, `full-capability-live` and `carrier-live`, and
+#   `constellation-contract`. `nightly-gate` skips a scheduled
 #   firing only when main's HEAD already has a successful nightly-lane run of
 #   this workflow (tools/ci/nightly_head_gate.py); a lookup failure runs the
 #   lane, and a manual dispatch always runs it.
@@ -37,8 +39,8 @@
 # the test selection every pull-request and push job runs (l9-ci-core
 # tools/pr_expense_guard.py, make-v2) and blocks a whole-tree pytest there.
 # `validate` therefore collects coverage over a literal, bounded path list
-# with its own measured floor, and the nightly-lane job `coverage-full` runs
-# the whole suite with branch coverage on `schedule` and `workflow_dispatch`.
+# with its own measured floor, and the nightly-lane job `release-validation`
+# measures branch coverage in the whole-suite run V-001 judges (ADR-101).
 name: CI
 on:
   push:
@@ -66,6 +68,7 @@ jobs:
     outputs:
       should_run: ${{ steps.gate.outputs.should_run }}
       reason: ${{ steps.gate.outputs.reason }}
+      suite_base: ${{ steps.gate.outputs.suite_base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -170,8 +173,8 @@ jobs:
       # and conformance matrices still run against the real backends. Measured
       # 2026-11-23: 44.09% branch coverage of l9_graphite_memory, so the floor
       # is 44. Deployment, external-runtime and qualification tests run in
-      # scripts/validate_release.sh above and in the nightly `coverage-full`
-      # job, which collects the whole suite's coverage.
+      # scripts/validate_release.sh above and in the nightly
+      # `release-validation` job, which measures the whole suite's coverage.
       - name: Collect coverage report (bounded PR selection)
         run: >-
           PYTHONPATH=src pytest -q -p no:cacheprovider
@@ -203,8 +206,13 @@ jobs:
   # the V-001 execution count in tools/assurance/generate_validation_evidence.py
   # stays put instead of moving every time this job changes.
   constellation-contract:
-    # PR lane only.
-    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
+    # Both lanes: no other job installs the SDK, so without a nightly run these
+    # tests would run on no night. `!cancelled()` because `nightly-gate` is
+    # skipped in the PR lane, and a skipped need skips this job by default.
+    needs: nightly-gate
+    if: >-
+      !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push' ||
+      github.event_name == 'merge_group' || needs.nightly-gate.outputs.should_run == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -359,18 +367,11 @@ jobs:
           print("no live graph test skipped")
           PY
 
-  # ADR-097: the consumer-selected full-capability deployment is one process
-  # composed from settings over the shared PostgreSQL store, the Neo4j
-  # graph-intelligence reader and the Redis active store plus awareness bus,
-  # every family required. `validate` has no Neo4j and `graph-live` has no
-  # PostgreSQL or Redis, so the suite that proves the composed chain, the
-  # per-family readiness verdict and the Redis outage behavior gets the three
-  # backends here and fails if any of its cases skips. Nightly lane.
-  # Nightly lane: the whole suite with branch coverage, against the same
-  # PostgreSQL and Redis services `validate` provisions. Core's PR test-expense
-  # judge keeps a whole-tree pytest out of the PR lane, so the full coverage
-  # report is collected here, once a night when main changed, and on dispatch.
-  coverage-full:
+  # Nightly lane: the release path, proven every night main changed rather than
+  # on release day. scripts/validate_release.sh runs the whole suite once, with
+  # the services V-001's strict `ci` profile needs (ADR-101), and that one run
+  # also measures coverage. publish.yml still runs it for the released revision.
+  release-validation:
     needs: nightly-gate
     if: needs.nightly-gate.outputs.should_run == 'true'
     runs-on: ubuntu-latest
@@ -400,38 +401,104 @@ jobs:
     env:
       L9_MEMORY_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres dbname=l9memtest
       L9_MEMORY_TEST_REDIS_URL: redis://localhost:6379/0
+      L9_SEMANTIC_AUTHORITY_ROOT: build/semantic-authority
+      L9_SUITE_PROFILE: ci
+      L9_RELEASE_COVERAGE: '1'
+      # The commit V-001 compares the collected suite with. On main the default,
+      # the merge-base with origin/main, is HEAD itself and compares nothing.
+      L9_SUITE_BASE_REF: ${{ needs.nightly-gate.outputs.suite_base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The whole suite includes the pinned 3.1.0 consumer test, which
-          # `git archive`s the v3.1.0 release head (e9ce2ef) from this clone.
-          # A shallow checkout lacks that object (run 47045570704), so this
-          # job needs full history, exactly like `validate`.
+          # Full history: the suite base, and the v3.1.0 release head the pinned
+          # consumer test archives from this clone (run 47045570704).
           fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           python-version: '3.12'
       - name: Sync locked environment
-        run: uv sync --frozen --no-install-project --no-build --extra dev --extra server --extra postgres --extra active --extra zep
-      # The event test is redundant at run time (this job runs only in the
-      # nightly lane) but states the lane statically, which is what Core's PR
-      # test-expense judge reads (as in l9-ci-sdk's ci.yml).
-      - name: Collect coverage report (whole suite)
+        run: make setup
+      - name: Check out the bound semantic authority
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Quantum-L9/.github
+          ref: d4397e53f8f4c23458a80f87db9552463ad9e26f
+          token: ${{ secrets.L9_GITHUB_READ_TOKEN }}
+          path: build/semantic-authority
+          persist-credentials: false
+      # The event test is redundant at run time but states the lane statically,
+      # which is what Core's PR test-expense judge reads.
+      - name: Validate the release path, running the whole suite once
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: >-
-          PYTHONPATH=src .venv/bin/python -m pytest -q -p no:cacheprovider
-          --cov=l9_graphite_memory --cov-branch
-          --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
-          tests
+        run: |
+          : "${L9_SUITE_BASE_REF:?nightly-gate named no suite base, so a lost test could go unseen (ADR-101)}"
+          make repo-release-validation
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: coverage-full-py3.12
-          path: coverage.xml
+          name: release-validation-py3.12
+          path: build/release-validation/
           if-no-files-found: error
 
+  # Nightly lane: the tests that need a built carrier image or a
+  # Cursor-Governance checkout. They skip in `release-validation` (SKIP-002,
+  # SKIP-003, SKIP-009) and used to run only for a release or on a developer
+  # machine. The producer contract is checked against Cursor-Governance's
+  # default branch, because drift there is what it exists to catch.
+  carrier-live:
+    needs: nightly-gate
+    if: needs.nightly-gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Quantum-L9/Cursor-Governance
+          path: build/cursor-governance
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: '3.12'
+      - name: Sync locked environment
+        run: make setup
+      - name: Build a local test image
+        run: >-
+          docker buildx build --platform linux/amd64 --load
+          --build-arg "L9_SOURCE_REVISION=$GITHUB_SHA"
+          --tag l9-graphite-memory:carrier-live .
+      - name: Run the carrier-image and producer-contract suites
+        env:
+          L9_MEMORY_TEST_CARRIER_IMAGE: l9-graphite-memory:carrier-live
+          CURSOR_GOVERNANCE_ROOT: ${{ github.workspace }}/build/cursor-governance
+        run: |
+          PYTHONPATH=src .venv/bin/python -m pytest -rs -p no:cacheprovider \
+            --junitxml=carrier-live.xml \
+            tests/deployment/carrier/test_container_carrier.py \
+            tests/deployment/generated_data/test_cross_repo_contract.py \
+            tests/deployment/generated_data/test_runtime_status_protocol.py
+      - name: Fail if any carrier or producer-contract test skipped
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          suites = ET.parse("carrier-live.xml").getroot().iter("testsuite")
+          skipped = sum(int(s.get("skipped", 0)) for s in suites)
+          if skipped:
+              raise SystemExit(f"{skipped} carrier or producer-contract test(s) skipped")
+          print("no carrier or producer-contract test skipped")
+          PY
+
+  # ADR-097: the consumer-selected full-capability deployment is one process
+  # composed from settings over the shared PostgreSQL store, the Neo4j
+  # graph-intelligence reader and the Redis active store plus awareness bus,
+  # every family required. `validate` has no Neo4j and `graph-live` has no
+  # PostgreSQL or Redis, so the suite that proves the composed chain, the
+  # per-family readiness verdict and the Redis outage behavior gets the three
+  # backends here and fails if any of its cases skips. Nightly lane.
   full-capability-live:
     needs: nightly-gate
     if: needs.nightly-gate.outputs.should_run == 'true'

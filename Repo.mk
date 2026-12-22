@@ -72,6 +72,7 @@ export L9_SUITE_PROFILE
 	repo-setup \
 	repo-validate \
 	repo-suite-base \
+	repo-release-validation \
 	repo-check \
 	repo-test-fast \
 	repo-test \
@@ -140,7 +141,12 @@ repo-test: ## Run the full pytest suite
 # repo-test. That is deliberate: Core runs the phases as separate processes and
 # a stamp that skipped a phase because another had passed would be the kind of
 # coverage claim l9.contract/validation-and-correctness@1 forbids.
-repo-validate: repo-suite-base repo-check repo-test-active ## base, check, active-memory tests, scripts/validate_release.sh
+repo-validate: repo-suite-base repo-check repo-test-active repo-release-validation ## base, check, active-memory tests, release validation
+
+# scripts/validate_release.sh with its suite base made resolvable first. ci.yml's
+# nightly `release-validation` job runs this target, with PostgreSQL, Redis,
+# L9_SUITE_PROFILE=ci and the last green nightly's commit as L9_SUITE_BASE_REF.
+repo-release-validation: repo-suite-base ## Run scripts/validate_release.sh against a resolved suite base
 	ref="$${L9_SUITE_BASE_REF:-}"; \
 	if [ -z "$$ref" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
 		ref="$$(git rev-parse --verify --quiet $(SUITE_BASE_EVENT_REF) || true)"; \
@@ -169,7 +175,7 @@ repo-validate: repo-suite-base repo-check repo-test-active ## base, check, activ
 #     names the base without a network call. That commit must already be in
 #     the checkout (Core fetches the candidate at depth 2, which includes the
 #     merge commit's base parent) and have a merge-base with HEAD. It is
-#     recorded under refs/l9/suite-base, which repo-validate hands to
+#     recorded under refs/l9/suite-base, which repo-release-validation hands to
 #     scripts/validate_release.sh as L9_SUITE_BASE_REF. It is the pull
 #     request's own base, which for a stacked pull request is its parent
 #     branch rather than main;
