@@ -230,9 +230,11 @@ They change what is measured, not which tests run or how they are judged. A
 release leaves it unset.
 
 **Skips.** SKIP-002, SKIP-003 and SKIP-009 stay declared for this run. The
-nightly `carrier-live` job runs those tests and fails if one skips. Two declared
-skips still run on no schedule: SKIP-007 (one test) needs a live Graphiti
-endpoint, and SKIP-004 (one parameter) has nothing to assert.
+nightly `carrier-live` job runs those tests and fails if one skips. In run
+51195118380 the nightly jobs together ran 5083 of the 5092 collected tests. The
+other nine: SKIP-010 (seven, under `tests/qualification`) runs on C1, SKIP-007
+(one) needs a live Graphiti endpoint, and SKIP-004 (one parameter) has nothing
+to assert.
 
 ## Supersedes / Superseded By
 

@@ -257,6 +257,41 @@ a break shows the next morning instead of on the pull request.
 
 **Rollback.** Restore the previous `repo-validate` prerequisites and recipe.
 
+## Amendment — a pull request tests what it changes (2026-12-22)
+
+**Context.** For any change, `ci.yml`'s PR lane ran the release script and then a
+bounded coverage run: 4995 and 4637 tests, mostly the same (run 51135646781).
+
+**Decision.** `validate` runs `make validate check`, then the tests the change
+can affect, with PostgreSQL and Redis. Core's selector
+(`tools/pr_test_scope.py`, at the Core revision `release-container.yml` pins)
+decides which, and `tools/ci/pr_tests.py` maps its answer:
+
+| Change | Tests |
+|---|---|
+| Core names the affected files | those files |
+| only `.github/` | the literal list of tests that read those files |
+| Core cannot tell, or a data file under `src/` or `config/` | the bounded list, plus changed tests outside it |
+| Core finds no test | none |
+
+- `constellation-contract` runs when the change touches the Gate SDK binding, and
+  every night. `validate` then leaves those test files out.
+- The corpus workflow no longer repeats four test files this lane runs.
+- `make validate check` here is a temporary copy of Core's check, which did not
+  run on this repository's pull requests on 2026-12-22. It goes when that does.
+- The coverage floor moves from the bounded list to the nightly whole-suite run.
+  It stays 44, set from the 44.24% measured in run 51195118380.
+
+**Given up.** A pull request no longer proves the release path or the whole
+suite. The nightly does (ADR-101 amendment 2026-12-22). That includes V-001's
+lost-test rule: a test renamed or deleted without a declared removal passes its
+pull request and fails the next nightly.
+
+**Limit.** `tests/conftest.py` imports most of the product, so a change to a core
+service still selects nearly every test file.
+
+**Rollback.** Restore the `validate` job's release-script and coverage steps.
+
 ## Supersedes / Superseded By
 
 Supersedes: nothing. Amends the top-level allowlist ADR-099 retained by two

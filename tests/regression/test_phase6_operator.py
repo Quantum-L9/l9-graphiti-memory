@@ -67,7 +67,8 @@ def test_pack_exact_state_validator_passes() -> None:
 
 
 def test_pack_adversarial_hardening_suite_passes() -> None:
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    # The outer run's selection (ci.yml's PR lane) must not reach this one.
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTEST_ADDOPTS="")
     result = subprocess.run(
         [
             sys.executable,
