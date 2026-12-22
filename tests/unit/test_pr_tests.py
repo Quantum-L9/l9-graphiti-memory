@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -129,6 +131,13 @@ def test_an_undecided_change_gets_the_bounded_list_and_the_sdk_job(
     left_out = " ".join(SKIP_SDK) if outputs["sdk"] == "true" else ""
     assert outputs["scope"] == "bounded" and outputs["addopts"] == left_out
     assert outputs["sdk"] == ("false" if payload.get("before") == commits[0] else "true")
+
+
+def test_the_selection_does_not_reach_a_pytest_that_a_test_starts() -> None:
+    probe = "import os; from tests import conftest; print('PYTEST_ADDOPTS' in os.environ)"
+    env = {**os.environ, "PYTEST_ADDOPTS": "--deselect=x"}
+    command = [sys.executable, "-c", probe]
+    assert subprocess.check_output(command, cwd=ROOT, env=env, text=True).strip() == "False"
 
 
 # -- agreement with ci.yml ------------------------------------------------------

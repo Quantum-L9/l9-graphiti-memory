@@ -438,8 +438,7 @@ def _pytest(project: Path, *args: str) -> str:
         capture_output=True,
         text=True,
         check=False,
-        # The outer run's selection (ci.yml's PR lane) must not reach this one.
-        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_ADDOPTS": ""},
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
     )
     return completed.stdout + completed.stderr
 
