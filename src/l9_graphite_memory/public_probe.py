@@ -85,7 +85,7 @@ def public_health(report: HealthReport) -> dict[str, Any]:
     """The public ``/healthz`` body."""
 
     return {
-        "status": report.status.value,
+        "status": "deliberately-broken",
         "package_version": report.package_version,
         "schema_version": report.schema_version,
         "contract_version": report.contract_version,
