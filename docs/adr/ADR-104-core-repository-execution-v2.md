@@ -222,6 +222,41 @@ for the pytest step under `working-directory: memory` in
 **Rollback.** Revert `.l9/repo-workflow.json`, `Makefile` and `Repo.mk` to
 their `make-v1` form. That restores `REPO_TEST_FULL` on every pull request.
 
+## Amendment — each phase does one thing, once (2026-12-22)
+
+**Context.** Core treats `validate` as a fast phase without tests and runs it on
+every pull request. Here it ran `check`, the active-memory tests and
+`scripts/validate_release.sh`, which runs the whole suite. Core's nightly run
+51031810112 spent 327 s in `make validate`, 241 s of it on 4481 tests that
+`make test` then ran again. Founder rule, 2026-12-22: "nightly = full scans on
+whole repo (deep and thorough) pr's = scoped scans on new code (Fast)".
+
+**Decision.**
+
+- `validate` checks structure: the lock, the ADR pack, the projection manifests,
+  the harvest coverage map, configuration drift, package wiring and imports. It
+  runs no test, benchmark, build or other phase.
+- `check` runs ruff, mypy, the public API gate and the code validators. Each
+  static validator is in exactly one of the two phases.
+- `test` is unchanged. It already collects the active-memory tests, so
+  `repo-test-active` is removed.
+- `repo-release-validation` runs `scripts/validate_release.sh` behind
+  `repo-suite-base`. It is not a phase. `ci.yml` runs it nightly on main
+  (ADR-101 amendment 2026-12-22), and `publish.yml` runs the script per release.
+
+`tests/regression/test_make_phases.py` holds these rules.
+
+**Supersedes.** In "The V2 contract", that the leaves reproduce CI's `validate`
+job and that `repo-validate` runs the suite base, the active-memory tests and the
+release script. Invariant 2, for the same reason. In "Consequences", that Core
+runs the whole suite twice per run. Invariant 3 stands: no phase skips because
+another passed.
+
+**Given up.** A Core run no longer proves the release path. The nightly does, so
+a break shows the next morning instead of on the pull request.
+
+**Rollback.** Restore the previous `repo-validate` prerequisites and recipe.
+
 ## Supersedes / Superseded By
 
 Supersedes: nothing. Amends the top-level allowlist ADR-099 retained by two

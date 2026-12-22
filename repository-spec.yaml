@@ -136,7 +136,7 @@ capabilities:
 invariants: []
 forbidden: []
 commands:
-  # Makefile `validate: repo-validate` (Repo.mk: base, check, active-memory tests, scripts/validate_release.sh).
+  # Makefile `validate: repo-validate` (Repo.mk: lock, packs, manifests, wiring, imports; no test).
   validate: make validate
   rules:
   - validation_command_must_be_repository_local

@@ -15,13 +15,13 @@ updated: 2026-12-01
 2. Read the ADRs touching your change.
 3. Keep adapters thin and route behavior through MemoryService.
 4. Add deterministic tests before live-provider tests.
-5. Run `bash scripts/validate_release.sh`. The root `Makefile` is Core's generated
-   `make-v2` facade (never edit it); `make setup`, `make check`, `make test` and
-   `make validate` run the `Repo.mk` leaves that mirror CI's `validate` job, and
-   `make validate` includes `scripts/validate_release.sh`. `make test-fast` runs
-   the bounded selection Core's required check runs on pull requests
-   (`tests/unit`, `tests/regression`, `tests/security`); `make test` stays the
-   whole suite.
+5. Run `make setup`, then `make validate` (structure, no tests), `make check`
+   (lint, types, code validators) and the tests that own your change. `make test`
+   is the whole suite and `make test-fast` a bounded part of it
+   (`tests/unit`, `tests/regression`, `tests/security`). The root `Makefile` is
+   Core's generated `make-v2` facade (never edit it); recipes live in `Repo.mk`.
+   `scripts/validate_release.sh` is the release gate: CI runs it nightly on main
+   and for each release. Run it yourself when you change the release path.
 6. Include migration and rollback notes in the pull request.
 7. Test fixtures carry no secret shapes: no `user:password@` URLs, fake secrets
    use `l9-test-placeholder-<purpose>`, and a redaction test builds any real

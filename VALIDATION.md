@@ -15,6 +15,8 @@ updated: 2026-11-14
 > (2026-10-15) the "L9 metadata coverage" and "release manifest integrity"
 > checks below no longer exist; current release validation is
 > `scripts/validate_release.sh` and its evidence under `build/release-validation`.
+> Since 2026-12-22 `ci.yml` also runs that script nightly on main, and
+> `make validate` no longer does (ADR-104).
 
 ## 3.0.0 release run — owed
 
