@@ -17,4 +17,10 @@ Publish docs/campaigns/mem-conv-12-10/evidence/CONSUMPTION-WITNESS-<UTC>.md as a
 
 ## Result
 
-Re-run 14:51Z after the restart: fresh-session hydrate served `c1f4aa8e` and `17b1bd30` (DEMONSTRATED); plan prefetch NOT DEMONSTRATED (hosted 3.4.8 refuses the whole request over `l9-workspace`). The first run, at 06:00Z, was BLOCKED by the hosted read hang. Evidence: [CONSUMPTION-WITNESS-20261212T060000Z.md](../evidence/CONSUMPTION-WITNESS-20261212T060000Z.md).
+Hosted 3.4.8 only. Evidence: [CONSUMPTION-WITNESS-20261212T060000Z.md](../evidence/CONSUMPTION-WITNESS-20261212T060000Z.md).
+
+- **06:00Z run: BLOCKED.** Authenticated connector calls timed out.
+- **Single-namespace hydrate, re-run 14:51Z after the restart: DEMONSTRATED for two of the three targets.** `c1f4aa8e` and `17b1bd30` were served. Each request named one namespace, and its task was sent after the session had read the targets.
+- **The hydrate step 2 asks for: NOT DEMONSTRATED.** One request over both namespaces at budget 8000 never completed, in either run. The full served id lists of the two completed hydrates, and the 25 ids the first one dropped, were not kept.
+- **Plan prefetch: NOT DEMONSTRATED.** Hosted 3.4.8 refuses the whole request over `l9-workspace`.
+- **3.4.10: NOT DEMONSTRATED.** No re-run on that release is recorded in this repository.
