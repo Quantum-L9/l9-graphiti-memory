@@ -1202,6 +1202,8 @@ circuit-breaker on dispatch — `send_to_gate` does not authorize those.
 bash scripts/validate_release.sh
 ```
 
+`ci.yml` runs this nightly on main (job `release-validation`, through `make repo-release-validation`), and `publish.yml` runs it for the exact released revision. `make validate` does not run it (ADR-104, 2026-12-22). If the nightly job fails, the release path is broken: fix it before cutting a release.
+
 The command writes evidence to the untracked `build/release-validation/` (never the tracked `validation/` tree) and exits nonzero on a hard failure. It does not claim live provider, hosted CI, production migration, or credential-rotation proof without those environments.
 
 Release artifacts are built only by `scripts/build_release_artifacts.sh` (also

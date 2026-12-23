@@ -41,6 +41,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -137,8 +138,8 @@ def _server_env(
 
 def _launch(tmp_path: Path, schema: str, *, root: Path, tenant: str = "l9", dsn: str | None = None):
     port = free_port()
-    workdir = tmp_path / f"server-{port}"
-    workdir.mkdir()
+    # Not named by the port alone: a later server may be given a stopped one's port.
+    workdir = Path(tempfile.mkdtemp(prefix=f"server-{port}-", dir=tmp_path))
     log = (workdir / "server.log").open("w")
     process = subprocess.Popen(
         [
@@ -158,6 +159,20 @@ def _launch(tmp_path: Path, schema: str, *, root: Path, tenant: str = "l9", dsn:
         stderr=log,
     )
     return process, f"http://127.0.0.1:{port}", workdir, log
+
+
+def test_a_reused_port_gives_the_next_server_its_own_workdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The OS may hand a stopped server's port to the next one (run 51211633835)."""
+
+    monkeypatch.setattr(sys.modules[__name__], "free_port", lambda: 54313)
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: None)
+    launched = [_launch(tmp_path, "schema", root=tmp_path, dsn="unused") for _ in range(2)]
+    for _, _, _, log in launched:
+        log.close()
+    assert len({url for _, url, _, _ in launched}) == 1
+    assert len({workdir for _, _, workdir, _ in launched}) == 2
 
 
 def _stop(process: subprocess.Popen[Any], log: Any) -> None:
