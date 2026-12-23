@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 1.0.0
-#   updated: 2026-11-20
+#   version: 1.1.0
+#   updated: 2026-12-22
 
 """The CI nightly lane runs once a night, and only when main changed.
 
@@ -19,6 +19,8 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import re
+import subprocess
 import urllib.error
 from pathlib import Path
 
@@ -194,7 +196,39 @@ def test_main_records_the_reason_in_outputs_and_summary(gate, tmp_path, monkeypa
     # No token: the lookup fails, so the lane runs, and says why.
     assert lines[0] == "should_run=true"
     assert lines[1].startswith("reason=lookup of earlier nightly runs failed")
+    # and no suite base is named, which release-validation refuses to run on.
+    assert lines[2] == "suite_base="
     assert "Nightly lane runs" in summary.read_text(encoding="utf-8")
+
+
+# -- the suite base: V-001 rule 4 on main, where HEAD is its own merge-base -----
+
+PREVIOUS = "a" * 40
+
+
+def test_suite_base_is_the_newest_other_commit_with_a_green_nightly(gate) -> None:
+    runs = [
+        _run(43),  # HEAD itself compares nothing
+        _run(42, sha="b" * 40, conclusion="failure"),
+        _run(41, sha="c" * 40, event="push"),
+        _run(40, sha=PREVIOUS),
+        _run(39, sha="d" * 40),
+    ]
+    assert gate.resolve_suite_base(HEAD, lambda: runs)[0] == PREVIOUS
+
+
+@pytest.mark.parametrize("runs", [[], [_run(43)], [_run(42, sha="not-a-sha")]])
+def test_no_suite_base_is_named_without_a_green_nightly(gate, runs) -> None:
+    base, reason = gate.resolve_suite_base(HEAD, lambda: runs)
+    assert base == "" and "no earlier successful scheduled run" in reason
+
+
+def test_a_failed_suite_base_lookup_names_no_base(gate) -> None:
+    def fetch():
+        raise urllib.error.URLError("connection refused")
+
+    base, reason = gate.resolve_suite_base(HEAD, fetch)
+    assert base == "" and "suite base lookup failed" in reason
 
 
 # -- the lane split in ci.yml -------------------------------------------------
@@ -240,11 +274,70 @@ def test_every_ci_job_runs_the_locked_python(ci) -> None:
     )
 
 
-@pytest.mark.parametrize("name", ["graph-live", "full-capability-live"])
+@pytest.mark.parametrize(
+    "name", ["release-validation", "graph-live", "full-capability-live", "carrier-live"]
+)
 def test_live_service_jobs_run_only_in_the_gated_nightly_lane(ci, name) -> None:
     job = ci["jobs"][name]
     assert job["needs"] == "nightly-gate"
     assert job["if"] == "needs.nightly-gate.outputs.should_run == 'true'"
+
+
+def test_the_nightly_lane_runs_the_strict_release_proof(ci) -> None:
+    job = ci["jobs"]["release-validation"]
+    assert set(job["services"]) == {"postgres", "redis"}
+    env = job["env"]
+    assert env["L9_SUITE_PROFILE"] == "ci"
+    assert env["L9_SUITE_BASE_REF"] == "${{ needs.nightly-gate.outputs.suite_base }}"
+    assert env["L9_SEMANTIC_AUTHORITY_ROOT"] == "build/semantic-authority"
+    assert "suite_base" in ci["jobs"]["nightly-gate"]["outputs"]
+    # The coverage floor needs the whole suite, so it is held here and nowhere else.
+    floors = [name for name, other in ci["jobs"].items() if "fail-under" in str(other)]
+    assert floors == ["release-validation"]
+
+
+@pytest.mark.parametrize("base", ["", None])
+def test_the_nightly_release_proof_refuses_an_empty_suite_base(ci, tmp_path, base) -> None:
+    """The step stops before make: `make` here would only prove the stub ran."""
+
+    step = next(s for s in ci["jobs"]["release-validation"]["steps"] if "make repo-" in str(s))
+    ran = tmp_path / "ran"
+    make = tmp_path / "make"
+    make.write_text(f"#!/bin/sh\ntouch {ran}\n", encoding="utf-8")
+    make.chmod(0o755)
+
+    def exit_status(suite_base: str | None) -> int:
+        env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+        if suite_base is not None:
+            env["L9_SUITE_BASE_REF"] = suite_base
+        command = ["bash", "-e", "-c", step["run"]]
+        return subprocess.run(command, env=env, capture_output=True, check=False).returncode
+
+    assert exit_status(base) != 0 and not ran.exists()
+    assert exit_status(PREVIOUS) == 0 and ran.exists()
+
+
+def test_where_the_whole_suite_runs(ci) -> None:
+    """Every other pytest call in the workflow names literal test paths."""
+
+    whole = []
+    for name, job in ci["jobs"].items():
+        for step in job.get("steps", []):
+            run = str(step.get("run", ""))
+            if "validate_release.sh" in run or "repo-release-validation" in run:
+                whole.append(name)
+            elif "pytest" in run:
+                assert "tests/" in run, (name, step.get("name"))
+                assert not re.search(r"(^|\s)tests(\s|$)", run), (name, step.get("name"))
+    assert whole == ["release-validation"]
+
+
+def test_constellation_contract_also_runs_nightly(ci) -> None:
+    job = ci["jobs"]["constellation-contract"]
+    assert job["needs"] == "nightly-gate"
+    # Without a status function a skipped need (the PR lane) would skip the job.
+    assert job["if"].startswith("!cancelled() && ")
+    assert "needs.nightly-gate.outputs.should_run == 'true'" in job["if"]
 
 
 def test_constellation_contract_stays_in_the_pr_lane(ci) -> None:

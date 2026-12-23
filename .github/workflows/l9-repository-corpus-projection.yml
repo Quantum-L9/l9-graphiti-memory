@@ -144,16 +144,6 @@ jobs:
         env:
           PYTHONPATH: src
         run: .venv/bin/python tools/authority/generate_group_registry.py --check
-      - name: Run repository corpus tests
-        working-directory: memory
-        env:
-          PYTHONPATH: src
-        run: |
-          .venv/bin/python -m pytest -q -p no:cacheprovider \
-            tests/unit/test_repository_corpus.py \
-            tests/unit/test_repository_corpus_projector.py \
-            tests/unit/test_group_registry_generation.py \
-            tests/integration/test_repository_corpus_ingestion.py
   refresh:
     if: >-
       github.event_name == 'schedule' ||

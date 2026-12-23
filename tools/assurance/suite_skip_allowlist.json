@@ -15,14 +15,14 @@
 			"kind": "skip",
 			"pattern": "Cursor-Governance checkout unavailable",
 			"profiles": ["ci", "local"],
-			"justification": "CI checks out only this repository; the cross-repo producer contract runs where a Cursor-Governance checkout is present."
+			"justification": "Release validation checks out only this repository; ci.yml's nightly carrier-live job runs the cross-repo producer contract against a Cursor-Governance checkout and fails on a skip."
 		},
 		{
 			"id": "SKIP-003",
 			"kind": "skip",
 			"pattern": "CURSOR_GOVERNANCE_ROOT is not configured",
 			"profiles": ["ci", "local"],
-			"justification": "The runtime-status protocol check runs only against an explicitly named Cursor-Governance checkout, which CI does not provide."
+			"justification": "The runtime-status protocol check runs only against an explicitly named Cursor-Governance checkout, which ci.yml's nightly carrier-live job provides."
 		},
 		{
 			"id": "SKIP-004",
@@ -64,7 +64,7 @@
 			"kind": "skip",
 			"pattern": "L9_MEMORY_TEST_CARRIER_IMAGE is not set; the carrier proof needs a built image",
 			"profiles": ["ci", "local"],
-			"justification": "The validate job does not build the carrier image (#101). release-container.yml builds it, runs tests/deployment/carrier in full, and fails the release if any carrier test skips."
+			"justification": "Release validation does not build the carrier image (#101). ci.yml's nightly carrier-live job builds it and runs this suite. release-container.yml builds it, runs tests/deployment/carrier in full, and fails the release if any carrier test skips."
 		},
 		{
 			"id": "SKIP-010",
