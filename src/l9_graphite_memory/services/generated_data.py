@@ -25,6 +25,7 @@ from l9_graphite_memory.contracts import (
     Provenance,
 )
 from l9_graphite_memory.contracts.generated_data import (
+    REUSE_EVENT_EXTRACTION_METHOD,
     GeneratedDataCapabilityResponse,
     GovernedMemoryCandidate,
     MemoryCandidateIngestionResult,
@@ -297,7 +298,7 @@ class GeneratedDataService:
                 source_id=event.event_id,
                 source_agent_id=principal.agent_id,
                 tool="generated-data.record-reuse",
-                extraction_method="reuse-event/v1",
+                extraction_method=REUSE_EVENT_EXTRACTION_METHOD,
             ),
             evidence=(
                 EvidenceRef(

@@ -176,9 +176,10 @@ def test_readable_origin_still_fetches_main_and_clears_a_stale_event_base(tmp_pa
     assert not _has_ref(cand)
 
 
-def test_repo_validate_hands_the_event_base_to_the_release_script() -> None:
+def test_release_validation_hands_the_event_base_to_the_release_script() -> None:
     text = REPO_MK.read_text(encoding="utf-8")
-    recipe = text.split("repo-validate: ", 1)[1].split("\n\n", 1)[0]
+    recipe = text.split("repo-release-validation: ", 1)[1].split("\n\n", 1)[0]
+    assert recipe.startswith("repo-suite-base ")
     assert "$(SUITE_BASE_EVENT_REF)" in recipe
     assert 'L9_SUITE_BASE_REF="$$ref" bash scripts/validate_release.sh' in recipe
     assert f"SUITE_BASE_EVENT_REF := {EVENT_REF}" in text

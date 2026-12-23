@@ -6,8 +6,8 @@
 #   layer: operations
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.5.0
-#   updated: 2026-10-02
+#   version: 2.6.0
+#   updated: 2026-12-22
 
 # Release validation is OBSERVATIONAL. It reads, hashes, builds into an
 # untracked workspace, runs tests, installs temporary artifacts, emits
@@ -22,6 +22,9 @@
 #   L9_RELEASE_ARTIFACT_DIR   publication mode: validate the wheel/sdist already
 #                             present there and build nothing. Unset: build the
 #                             artifact set once into the evidence workspace.
+#   L9_RELEASE_COVERAGE       1: the suite run also measures branch coverage into
+#                             the evidence workspace (ci.yml's nightly lane).
+#                             Unset for a release. The tests run are the same.
 set -euo pipefail
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
@@ -198,7 +201,14 @@ suite_base_collection() {
   cat "$log"
 }
 
-run pytest pytest -q --junitxml="$OUT/logs/pytest_junit.xml"
+SUITE_COVERAGE=()
+if [[ "${L9_RELEASE_COVERAGE:-}" == "1" ]]; then
+  export COVERAGE_FILE="$OUT/.coverage"
+  SUITE_COVERAGE=(--cov=l9_graphite_memory --cov-branch
+    --cov-report="xml:$OUT/coverage.xml" --cov-report=term:skip-covered)
+fi
+# The ${a[@]+...} form: bash 3.2 (Darwin) rejects an empty array under set -u.
+run pytest pytest -q --junitxml="$OUT/logs/pytest_junit.xml" ${SUITE_COVERAGE[@]+"${SUITE_COVERAGE[@]}"}
 run pytest_collect pytest --collect-only -q
 suite_base_collection
 run compileall python3 -m compileall -q src tests tools scripts

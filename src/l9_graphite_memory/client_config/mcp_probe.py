@@ -80,9 +80,10 @@ def redact_stderr(text: str, env: dict[str, str]) -> str:
     """Remove any environment-derived secret material from captured stderr.
 
     The name heuristic catches variables that announce themselves as secrets.
-    A connection string such as ``rediss://user:pw@host`` announces nothing in
-    its name, so credentials embedded in URLs are redacted structurally too;
-    the receipt is durable evidence and must not carry them.
+    A connection string that carries credentials in its URL userinfo (a Redis
+    or database URL, for instance) announces nothing in its name, so
+    credentials embedded in URLs are redacted structurally too; the receipt is
+    durable evidence and must not carry them.
     """
     text = _URL_USERINFO.sub(r"\g<scheme>[REDACTED]@", text)
     for value in _secret_values(env):
