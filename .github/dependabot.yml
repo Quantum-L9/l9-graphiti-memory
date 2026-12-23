@@ -16,3 +16,8 @@ updates:
         patterns:
           - "github/codeql-action"
           - "github/codeql-action/*"
+    ignore:
+      # The binding engine (.l9/bindings.yaml) moves these pins, together and to
+      # the revision Core qualified (Quantum-L9/.github ADR-0019). Dependabot
+      # moves one call site at a time to a revision nobody qualified.
+      - dependency-name: "Quantum-L9/l9-ci-core*"

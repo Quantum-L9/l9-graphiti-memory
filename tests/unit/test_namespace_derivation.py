@@ -26,11 +26,18 @@ from typing import Any
 import pytest
 import yaml
 
+from l9_graphite_memory.adapters import InMemoryRecordStore, NullProjection
 from l9_graphite_memory.authz.derived_grants import (
     L9_REPOSITORIES_TOKEN,
     expand_namespace_grants,
 )
 from l9_graphite_memory.config import MemorySettings
+from l9_graphite_memory.contracts import (
+    MemorySearchRequest,
+    MemoryWriteRequest,
+    Provenance,
+    WriteStatus,
+)
 from l9_graphite_memory.group_resolver import (
     METHOD_DERIVED,
     derive_namespace,
@@ -43,7 +50,8 @@ from l9_graphite_memory.repository_corpus import (
     RepositoryCorpusError,
     load_repository_corpus,
 )
-from l9_graphite_memory.runtime import local_principal_for_resolution
+from l9_graphite_memory.runtime import local_principal_for_resolution, resolve_local_context
+from l9_graphite_memory.services import MemoryService
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = REPO_ROOT / "tools" / "authority" / "generate_group_registry.py"
@@ -140,6 +148,97 @@ def test_registered_repository_beats_derivation(tmp_path: Path) -> None:
     result = resolve_group(checkout, settings=MemorySettings())
     assert result.group_id == "l9-ci-core"
     assert result.method == "registry"
+
+
+def _write(namespace: str, content: str) -> MemoryWriteRequest:
+    return MemoryWriteRequest(
+        namespace=namespace, content=content, provenance=Provenance(source="test")
+    )
+
+
+def _without_registration(tmp_path: Path, slug: str) -> MemorySettings:
+    """Settings whose registry is the packaged one before ``slug`` was registered."""
+
+    registry = load_registry(MemorySettings())
+    registry["repos"] = {key: value for key, value in registry["repos"].items() if key != slug}
+    path = tmp_path / "registry-before.yaml"
+    path.write_text(yaml.safe_dump(registry), encoding="utf-8")
+    return MemorySettings(registry_path=path)
+
+
+def test_registration_keeps_the_former_derived_namespace_readable(tmp_path: Path) -> None:
+    """A checkout keeps reading what it wrote before its repository was registered."""
+
+    checkout = _checkout(tmp_path / "work", "https://github.com/Quantum-L9/l9-ci-core.git")
+
+    before_settings = _without_registration(tmp_path, "l9-ci-core")
+    before = resolve_group(checkout, settings=before_settings)
+    assert before.method == METHOD_DERIVED
+    assert before.group_id == "quantum-l9-l9-ci-core"
+
+    after = resolve_group(checkout, settings=MemorySettings())
+    assert after.method == "registry"
+    assert after.group_id == "l9-ci-core"
+    assert after.legacy_group_ids == (before.group_id,)
+
+    principal = local_principal_for_resolution(MemorySettings(), after)
+    assert before.group_id in principal.read_namespaces
+    assert principal.write_namespaces == ("l9-ci-core",)
+    assert before.group_id not in principal.promote_namespaces
+    assert before.group_id not in principal.maintain_namespaces
+
+
+def test_a_search_after_registration_finds_the_record_written_before_it(tmp_path: Path) -> None:
+    """The same checkout and store: write unregistered, register, search, then try to write back."""
+
+    checkout = _checkout(tmp_path / "work", "https://github.com/Quantum-L9/l9-ci-core.git")
+    service = MemoryService(InMemoryRecordStore(), NullProjection())
+    service.initialize()
+
+    resolution, principal = resolve_local_context(
+        _without_registration(tmp_path, "l9-ci-core"), cwd=checkout
+    )
+    former = resolution.group_id
+    assert former == "quantum-l9-l9-ci-core"
+    written = service.write(principal, _write(former, "widget alpha decision"))
+    assert written.status == WriteStatus.ADMITTED
+
+    resolution, principal = resolve_local_context(MemorySettings(), cwd=checkout)
+    assert resolution.group_id == "l9-ci-core"
+    # No namespace is named: the principal's own read scope decides, as in `l9-memory search`.
+    found = service.search(principal, MemorySearchRequest(query="widget alpha"))
+    assert [hit.record.record_id for hit in found.hits] == [written.record_id]
+
+    refused = service.write(principal, _write(former, "a late write"))
+    assert refused.status == WriteStatus.REJECTED
+    assert refused.record_id is None
+
+
+def test_a_registered_repository_lists_no_reserved_or_repeated_legacy_namespace(
+    tmp_path: Path,
+) -> None:
+    # Quantum-L9/.github derives the legacy namespace dot-github already declares: listed once.
+    dot_github = resolve_group(
+        _checkout(tmp_path / ".github", "https://github.com/Quantum-L9/.github"),
+        settings=MemorySettings(),
+    )
+    assert dot_github.legacy_group_ids == ("quantum-l9-github",)
+
+    registry = load_registry(MemorySettings())
+    registry["repos"]["squatter"] = {
+        "github": "l9/state",
+        "remote_patterns": ["*/l9/state.git"],
+        "path_hints": [],
+    }
+    path = tmp_path / "registry.yaml"
+    path.write_text(yaml.safe_dump(registry), encoding="utf-8")
+    # "l9/state" derives "l9-state", another repository's registered namespace.
+    squatter = resolve_group(
+        _checkout(tmp_path / "work", "https://example.com/l9/state.git"),
+        settings=MemorySettings(registry_path=path),
+    )
+    assert squatter.group_id == "squatter"
+    assert squatter.legacy_group_ids == ()
 
 
 def test_explicit_namespace_beats_derivation(tmp_path: Path) -> None:

@@ -248,3 +248,35 @@ Rollback: restore the alias `dot-github: quantum-l9-github`, drop the legacy
 table, regenerate the corpus and registry, and revert the resolver. Records
 written under `dot-github` in the meantime stay in that namespace and need an
 explicit grant to be read.
+
+## Amendment — registration keeps earlier records readable; one open projection (2026-12-23)
+
+Findings F-399-2, F-409-1 and F-409-2 of the 2026-12-23 pull request audit.
+
+1. **The derived namespace becomes a read-only legacy namespace on
+   registration.** Decision 3 of the 2026-11-20 amendment gives an unregistered
+   checkout the namespace its origin remote derives to. When the projection
+   later registers that repository, `resolve_group` returns the registered
+   namespace and now also lists the derived one in `legacy_group_ids`, after
+   the entry's declared legacy namespaces. The unconfigured local principal
+   reads it and never writes it, under the same rule as decision 2 there. A
+   derivation the registry reserves (a registered slug, a declared legacy
+   namespace, the workspace namespace or a forbidden one) was never written
+   under and is not listed. Configured grants are unaffected: `@l9-repositories`
+   does not expand to a derived namespace, and hosted writes go to the
+   organization namespace (ADR-111). Stored records are not moved or rewritten.
+2. **A projection pull request opens only for a repository change.** The refresh
+   job compares the regenerated corpus with the committed one without its
+   `projection` block, and the parsed group registry
+   (`tools/authority/corpus_projection_change.py`). A new authority revision
+   that changes neither opens nothing, so the recorded `source_revision` may be
+   older than Quantum-L9/.github `main` while the membership is current. The
+   pull request names the repositories added, removed or changed, the grant
+   effect and the rollback.
+3. **At most one projection pull request stays open.** Every projection edits
+   the same generated lines. After a refresh from `main`, the `retire` job
+   closes the other open `automation/l9-repository-corpus-<revision>` pull
+   requests. It never merges and never deletes a branch.
+
+Rollback: revert the resolver change, the tool and the workflow jobs. No stored
+data changes in either direction.
