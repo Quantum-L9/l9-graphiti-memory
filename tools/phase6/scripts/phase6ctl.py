@@ -748,9 +748,9 @@ def render_report(decision: dict[str, Any]) -> str:
 
 **Validation mode:** `{decision['validation_mode']}`
 
-**Trusted ledger key:** `{decision['trusted_ledger_key_fingerprint']}`
-
-**Trusted evidence key:** `{decision['trusted_evidence_key_fingerprint']}`
+**Trust anchors:** the ledger and evidence-attestor key fingerprints are bound in
+`integrity/run-binding.json` and carried in `derived-decision.json`, which the
+decision digest below covers. This report does not copy them.
 
 **Decision digest:** `{decision['decision_digest']}`
 

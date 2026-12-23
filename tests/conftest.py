@@ -29,6 +29,10 @@ from l9_graphite_memory.services import MemoryService
 
 pytest_plugins: list[str] = []
 
+# ci.yml's pull request lane passes its test selection in PYTEST_ADDOPTS. This
+# pytest has read it by now; one that a test starts must not inherit it.
+os.environ.pop("PYTEST_ADDOPTS", None)
+
 POSTGRES_DSN_ENV = "L9_MEMORY_TEST_POSTGRES_DSN"
 
 # Every canonical store the contract suites exercise. "postgres" is the shared

@@ -228,7 +228,7 @@ def details_for(evidence_class: str, check_id: str) -> dict[str, object]:
     return result
 
 
-def create_synthetic_record(stage: Path, run_dir: Path, check_id: str, private: Ed25519PrivateKey, overrides: dict[str, object] | None = None, wrong_key: Ed25519PrivateKey | None = None) -> Path:
+def create_synthetic_record(stage: Path, run_dir: Path, check_id: str, private: Ed25519PrivateKey, overrides: dict[str, object] | None = None, wrong_signer: Ed25519PrivateKey | None = None) -> Path:
     spec = POLICY["checks"][check_id]
     evidence_class = spec["evidence_class"]
     artifacts = []
@@ -273,7 +273,7 @@ def create_synthetic_record(stage: Path, run_dir: Path, check_id: str, private: 
             for part in parts[:-1]:
                 target = target[part]  # type: ignore[assignment,index]
             target[parts[-1]] = value
-    signed = sign_record(record, wrong_key or private)
+    signed = sign_record(record, wrong_signer or private)
     output = stage / f"{check_id}.json"
     output.write_text(json.dumps(signed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return output
@@ -371,6 +371,35 @@ class Phase6HardeningTests(unittest.TestCase):
             ctl("generate-report", "--run-dir", run_dir, "--ledger-signing-key", private_path)
             result = ctl("validate-evidence", "--run-dir", run_dir, "--trusted-ledger-public-key", public_path, "--trusted-evidence-public-key", evidence_public_path, "--allow-synthetic")
             self.assertIn('"status": "PASS"', result.stdout)
+
+    def test_report_points_at_bound_trust_anchors_without_copying_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir, private_path, _, _, _, _ = build_bundle(Path(directory))
+            ctl("generate-report", "--run-dir", run_dir, "--ledger-signing-key", private_path)
+            report = (run_dir / "GO_NO_GO_REPORT.md").read_text(encoding="utf-8")
+            binding = json.loads((run_dir / "integrity/run-binding.json").read_text(encoding="utf-8"))
+            decision = json.loads((run_dir / "derived-decision.json").read_text(encoding="utf-8"))
+            self.assertIn("integrity/run-binding.json", report)
+            for field in ("ledger_key_fingerprint", "evidence_key_fingerprint"):
+                self.assertTrue(binding[field].startswith("sha256:"), field)
+                self.assertNotIn(binding[field], report, field)
+            self.assertEqual(decision["trusted_ledger_key_fingerprint"], binding["ledger_key_fingerprint"])
+            self.assertEqual(decision["trusted_evidence_key_fingerprint"], binding["evidence_key_fingerprint"])
+            self.assertIn(decision["decision_digest"], report)
+
+    def test_generated_signing_keys_are_owner_only_and_never_overwritten(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            private_path = base / "keys" / "ledger-private.pem"
+            public_path = base / "keys" / "ledger-public.pem"
+            run_script(SCRIPTS / "generate_signing_key.py", "--purpose", "ledger", "--private-key", private_path, "--public-key", public_path, cwd=base)
+            for path in (private_path, public_path):
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, path.name)
+            self.assertIn(b"PRIVATE KEY", private_path.read_bytes())
+            self.assertIn(b"PUBLIC KEY", public_path.read_bytes())
+            again = run_script(SCRIPTS / "generate_signing_key.py", "--purpose", "ledger", "--private-key", private_path, "--public-key", public_path, ok=False, cwd=base)
+            self.assertEqual(again.returncode, 2)
+            self.assertIn("refusing to overwrite", again.stderr)
 
     def test_arbitrary_evidence_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -503,7 +532,7 @@ class Phase6HardeningTests(unittest.TestCase):
             stage = base / "stage"
             stage.mkdir()
             wrong = Ed25519PrivateKey.from_private_bytes(b"\x99" * 32)
-            path = create_synthetic_record(stage, run_dir, "oidc_positive_exchange_passed", private, wrong_key=wrong)
+            path = create_synthetic_record(stage, run_dir, "oidc_positive_exchange_passed", private, wrong_signer=wrong)
             result = ctl("add-evidence", "--run-dir", run_dir, "--file", path, "--artifact-root", stage, "--ledger-signing-key", private_path, ok=False)
             self.assertIn("attestation", result.stdout)
 

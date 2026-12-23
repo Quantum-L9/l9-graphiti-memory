@@ -33,6 +33,7 @@ from l9_graphite_memory.contracts import (
     MemoryRecord,
     MemoryState,
 )
+from l9_graphite_memory.contracts.generated_data import REUSE_EVENT_EXTRACTION_METHOD
 from l9_graphite_memory.curation import RetentionEngine, RetentionPolicy
 from l9_graphite_memory.extraction.atomic import DeterministicAtomicExtractor
 
@@ -141,6 +142,20 @@ def document_digests(record: MemoryRecord) -> frozenset[str]:
     return frozenset({digest}) if digest else frozenset()
 
 
+def repository_key(record: MemoryRecord) -> str:
+    """The repository a record is about, as a grouping key (ADR-111).
+
+    Since ADR-111 every repository writes one organization namespace and
+    carries its identity in ``provenance.repository``. The same words about two
+    repositories can be two different facts, so consolidation and automatic
+    supersede act only within one repository. A record with no repository
+    (written before ADR-111) groups with the others that have none, exactly as
+    before.
+    """
+
+    return record.provenance.repository or ""
+
+
 def has_stated_valid_time(record: MemoryRecord) -> bool:
     """Whether a record's ``valid_from`` can order it against another record.
 
@@ -197,14 +212,19 @@ class MaintenancePlanner:
         would erase the gap between them.
         """
 
-        groups: dict[tuple[str, str], list[MemoryRecord]] = {}
+        groups: dict[tuple[str, str, str], list[MemoryRecord]] = {}
         for record in records:
-            groups.setdefault((record.memory_class.value, record.normalized_digest), []).append(
-                record
-            )
+            # A reuse event is an append-only observation: two events about one
+            # record share their sentence but are two observations (SMI-D8).
+            if record.provenance.extraction_method == REUSE_EVENT_EXTRACTION_METHOD:
+                continue
+            groups.setdefault(
+                (record.memory_class.value, record.normalized_digest, repository_key(record)),
+                [],
+            ).append(record)
 
         actions: list[MaintenanceAction] = []
-        for (_class_value, _digest), group in sorted(groups.items(), key=lambda item: item[0]):
+        for _key, group in sorted(groups.items(), key=lambda item: item[0]):
             if len(group) < 2:
                 continue
             for cluster in self._overlapping_clusters(group):
@@ -339,7 +359,7 @@ class MaintenancePlanner:
         derived assertion carrying the union of the evidence.
         """
 
-        groups: dict[tuple[str, str, str], list[MemoryRecord]] = {}
+        groups: dict[tuple[str, str, str, str], list[MemoryRecord]] = {}
         for record in records:
             if record.record_id in consumed:
                 continue
@@ -350,10 +370,11 @@ class MaintenancePlanner:
             if not obj:
                 continue
             subject, predicate = assertion_key
-            groups.setdefault((subject, predicate, obj), []).append(record)
+            groups.setdefault((repository_key(record), subject, predicate, obj), []).append(record)
 
         actions: list[MaintenanceAction] = []
-        for key, group in sorted(groups.items(), key=lambda item: item[0]):
+        for (_repository, *assertion), group in sorted(groups.items(), key=lambda item: item[0]):
+            key = (assertion[0], assertion[1], assertion[2])
             if len(group) < 2:
                 continue
             # Distinct wording only; identical content is dedupe's job.
@@ -446,7 +467,7 @@ class MaintenancePlanner:
         through reconciliation, which changes nothing.
         """
 
-        groups: dict[tuple[str, str], list[MemoryRecord]] = {}
+        groups: dict[tuple[str, str, str], list[MemoryRecord]] = {}
         for record in records:
             if record.record_id in consumed:
                 continue
@@ -457,10 +478,13 @@ class MaintenancePlanner:
             # "later" from, so the record neither retires nor is retired.
             if not has_stated_valid_time(record):
                 continue
-            groups.setdefault(key, []).append(record)
+            # A later fact about one repository never retires a fact about
+            # another (ADR-111 repository identity).
+            groups.setdefault((repository_key(record), *key), []).append(record)
 
         actions: list[MaintenanceAction] = []
-        for key, group in sorted(groups.items(), key=lambda item: item[0]):
+        for (_repository, *assertion), group in sorted(groups.items(), key=lambda item: item[0]):
+            key = (assertion[0], assertion[1])
             if len(group) < 2:
                 continue
             ordered = sorted(

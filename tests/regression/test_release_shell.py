@@ -118,6 +118,32 @@ def test_release_build_sets_reproducible_epoch() -> None:
     assert "1784592000" in script
 
 
+def test_coverage_is_opt_in_and_changes_no_selected_test(tmp_path: Path) -> None:
+    """A release measures nothing; the nightly adds only --cov options (ADR-101)."""
+
+    script = VALIDATOR.read_text(encoding="utf-8")
+    start = script.index("SUITE_COVERAGE=()")
+    block = script[start : script.index("run pytest_collect ", start)]
+
+    def arguments(value: str | None) -> list[str]:
+        env = {"PATH": os.environ["PATH"], "OUT": str(tmp_path)}
+        if value is not None:
+            env["L9_RELEASE_COVERAGE"] = value
+        shell = "set -euo pipefail\nrun() { shift; printf '%s\\n' \"$@\"; }\n" + block
+        result = subprocess.run(
+            ["bash", "-c", shell], env=env, capture_output=True, text=True, check=True
+        )
+        return result.stdout.splitlines()
+
+    release = arguments(None)
+    assert release == ["pytest", "-q", f"--junitxml={tmp_path}/logs/pytest_junit.xml"]
+    assert arguments("0") == release
+    nightly = arguments("1")
+    assert nightly[: len(release)] == release
+    assert nightly[len(release) :]
+    assert all(item.startswith("--cov") for item in nightly[len(release) :])
+
+
 # --- release validation is observational -------------------------------------
 
 
