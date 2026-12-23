@@ -84,6 +84,24 @@ jobs:
           # its merge-base against origin/main. A shallow tag checkout has no
           # origin/main, so the check would be UNKNOWN and block every release.
           fetch-depth: 0
+      # ADR-022 (2026-12-15): a run started on a tag runs that tag's workflow
+      # file, so nothing below may run for a tag that is not an annotated
+      # release tag on the default branch. The script reads the tag and the
+      # ancestry from the API, never from this (lightweight-tag) checkout.
+      - name: Refuse unless the release tag is annotated and on the default branch
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          RELEASE_TAG_APP_SLUG: ${{ vars.RELEASE_TAG_APP_SLUG }}
+        run: |
+          set -euo pipefail
+          commit="$(bash scripts/require_release_tag_on_main.sh)"
+          test "$(git rev-parse HEAD)" = "${commit}"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true

@@ -588,6 +588,13 @@ def test_a_resolved_base_is_exported_and_collected(tmp_path: Path) -> None:
     assert "tests/test_sample.py::test_param[c::d]" in ids
 
 
+def _runs_release_validation(steps: list[dict[str, object]]) -> bool:
+    """The script by path, or through the Repo.mk target that runs it."""
+
+    names = ("validate_release.sh", "repo-release-validation")
+    return any(name in str(step.get("run", "")) for step in steps for name in names)
+
+
 def test_every_workflow_running_release_validation_checks_out_full_history() -> None:
     """V-001 rule 4 needs origin/main; a shallow checkout makes it UNKNOWN.
 
@@ -602,7 +609,7 @@ def test_every_workflow_running_release_validation_checks_out_full_history() -> 
         doc = yaml.safe_load(path.read_text())
         for name, job in (doc.get("jobs") or {}).items():
             steps = job.get("steps") or []
-            if not any("validate_release.sh" in str(step.get("run", "")) for step in steps):
+            if not _runs_release_validation(steps):
                 continue
             checkouts = [
                 step
@@ -614,7 +621,7 @@ def test_every_workflow_running_release_validation_checks_out_full_history() -> 
             depth = (checkouts[0].get("with") or {}).get("fetch-depth")
             assert depth == 0, f"{path.name}:{name} must check out with fetch-depth: 0 (ADR-101)"
             checked.append(f"{path.name}:{name}")
-    assert checked, "no workflow runs scripts/validate_release.sh"
+    assert {"publish.yml:validate-and-publish", "ci.yml:release-validation"} <= set(checked)
 
 
 def test_every_workflow_running_release_validation_syncs_the_ci_extras() -> None:
@@ -638,10 +645,13 @@ def test_every_workflow_running_release_validation_syncs_the_ci_extras() -> None
         doc = yaml.safe_load(path.read_text())
         for name, job in (doc.get("jobs") or {}).items():
             steps = job.get("steps") or []
-            if not any("validate_release.sh" in str(step.get("run", "")) for step in steps):
+            if not _runs_release_validation(steps):
                 continue
+            # `make setup` syncs exactly Repo.mk's UV_SYNC_EXTRAS.
             syncs = [
-                str(step.get("run", "")) for step in steps if "uv sync" in str(step.get("run", ""))
+                str(step.get("run", "")).replace("make setup", f"uv sync {match.group(1)}")
+                for step in steps
+                if re.search(r"uv sync|make setup", str(step.get("run", "")))
             ]
             assert syncs, f"{path.name}:{name} runs release validation without a uv sync step"
             extras = set(re.findall(r"--extra (\S+)", " ".join(syncs)))
@@ -650,4 +660,4 @@ def test_every_workflow_running_release_validation_syncs_the_ci_extras() -> None
                 f"needs {sorted(expected)} (Repo.mk UV_SYNC_EXTRAS)"
             )
             checked.append(f"{path.name}:{name}")
-    assert checked, "no workflow runs scripts/validate_release.sh"
+    assert {"publish.yml:validate-and-publish", "ci.yml:release-validation"} <= set(checked)

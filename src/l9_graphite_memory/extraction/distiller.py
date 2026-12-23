@@ -38,17 +38,24 @@ _WHITESPACE = re.compile(r"\s+")
 _COMMITTING_STATUSES = frozenset({WriteStatus.ADMITTED, WriteStatus.SUPERSEDED})
 
 
-def distill_idempotency_key(namespace: str, source_digest: str, content: str) -> str:
+def distill_idempotency_key(
+    namespace: str, source_digest: str, content: str, repository: str | None = None
+) -> str:
     """Fixed-length key for one distilled sentence of one source revision.
 
     ``distill:v2:<sha256(namespace | source digest | normalized sentence)>``:
     75 characters whatever the sentence length, and free of line coordinates,
     so a long sentence never overflows ``MemoryWriteRequest.idempotency_key``
     and a coordinate correction never re-keys a sentence (ADR-048 amendment 2026-11-22, D1).
+
+    Since ADR-111 one organization namespace holds every repository, so the
+    same text distilled for two repositories is two facts. When a repository is
+    given it joins the digested material; without one the key is unchanged.
     """
 
     normalized = _WHITESPACE.sub(" ", content).strip().casefold()
-    material = f"{namespace}|{source_digest}|{normalized}".encode()
+    scope = f"{namespace}|{repository}" if repository else namespace
+    material = f"{scope}|{source_digest}|{normalized}".encode()
     return DISTILL_KEY_PREFIX + hashlib.sha256(material).hexdigest()
 
 
@@ -126,7 +133,7 @@ class SourceDistiller:
                     tags=("distilled", "atomic"),
                     metadata=candidate.metadata,
                     idempotency_key=distill_idempotency_key(
-                        namespace, result.source_digest, candidate.content
+                        namespace, result.source_digest, candidate.content, repository
                     ),
                     dry_run=dry_run,
                 )

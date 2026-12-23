@@ -80,6 +80,19 @@ jobs:
           set -euo pipefail
           test "$(git cat-file -t "$GITHUB_REF")" = tag
           test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+      # ADR-022 (2026-12-15): the annotated tag must also be on the default
+      # branch. A dispatch on a tag runs that tag's workflow file, so a tag
+      # minted on a side branch would otherwise build and release it.
+      - name: Require the release tag's commit to be on the default branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TAG: ${{ github.ref_name }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+          RELEASE_TAG_APP_SLUG: ${{ vars.RELEASE_TAG_APP_SLUG }}
+        run: bash scripts/require_release_tag_on_main.sh
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
@@ -149,7 +162,7 @@ jobs:
     name: Canonical release analysis
     needs: admission
     # The same Core revision as the container-release action below.
-    uses: Quantum-L9/l9-ci-core/.github/workflows/analyze-semgrep.yml@ff4d6c9a11c28db306caf053463a1e8a705a0048 # v2
+    uses: Quantum-L9/l9-ci-core/.github/workflows/analyze-semgrep.yml@f0a4e02d65de5fb43cd3fd1dc8decde8f49f6291 # v2
     permissions:
       actions: read
       checks: write
@@ -185,7 +198,7 @@ jobs:
         # Emits l9.deployment-request/v2 as l9.release.requested.v2, the only
         # event l9-deploy accepts, bound to the image digest and this run's
         # analysis artifact.
-        uses: Quantum-L9/l9-ci-core/.github/actions/container-release@ff4d6c9a11c28db306caf053463a1e8a705a0048 # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/container-release@f0a4e02d65de5fb43cd3fd1dc8decde8f49f6291 # v2
         with:
           deployment-profile: .l9/deployment.yaml
           image-repository: ghcr.io/quantum-l9/l9-graphiti-memory
@@ -220,7 +233,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: deployment-request
           path: request

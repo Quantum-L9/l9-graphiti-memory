@@ -73,3 +73,25 @@ Archive the promoted record and reactivate the source through a new status event
 Harvests deterministic promotion rules from L9 Repo memory and Memory Packs.
 
 No later ADR supersedes this decision as of 2026-07-21.
+
+## Amendments
+
+**2026-12-21 — support is counted, not listed (SMI).** The policy counted
+`len(supporting_record_ids)` and approved PROCEDURAL on a caller-supplied
+`test_success_count`, so one supporter listed three times, the promoted record
+supporting itself, three copies of one proof, or a superseded original next to
+the record that consolidated it all qualified, and an unverified integer
+promoted a procedure. `MemoryService.promote` now hands the policy only the
+support it may count:
+
+- a supporter counts once, only while `ACTIVE`, never when it is the promoted
+  record, and never when its normalized content repeats the claim or another
+  counted supporter;
+- `test_success_count` counts only as far as that many counted supporters carry
+  `EvidenceKind.TEST` evidence.
+
+The thresholds, the default deny, explicit confirmation and governance
+approval are unchanged. A caller that promoted a procedure on the integer alone
+must now cite the test-backed records. Validation:
+`tests/regression/test_l2_smi_curation_integrity.py` and
+`tests/integration/test_memory_service.py`.

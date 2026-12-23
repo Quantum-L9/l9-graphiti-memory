@@ -35,9 +35,9 @@ from l9_graphite_memory.ports.constellation import TransportPacketPort
 
 AUTHORITATIVE_PACKAGE = "constellation-node-sdk"
 AUTHORITATIVE_REPO = "Quantum-L9/Gate_SDK"
-SUPPORTED_VERSION_RANGE = ">=1.0.1,<1.1.0"
+SUPPORTED_VERSION_RANGE = ">=1.0.1,<2.0.0"
 _SUPPORTED_MAJOR = 1
-_SUPPORTED_MINOR = 0
+_SUPPORTED_MIN_MINOR = 0
 _SUPPORTED_MIN_PATCH = 1
 
 
@@ -60,10 +60,10 @@ def _parse_version(value: str) -> tuple[int, int, int]:
 
 
 def assert_supported_sdk_version(installed: str) -> str:
-    """Fail closed when the shared package is outside the supported 1.0.x range."""
+    """Fail closed when the shared package is outside the supported 1.x range (>=1.0.1)."""
 
     major, minor, patch = _parse_version(installed)
-    if major != _SUPPORTED_MAJOR or minor != _SUPPORTED_MINOR or patch < _SUPPORTED_MIN_PATCH:
+    if major != _SUPPORTED_MAJOR or (minor, patch) < (_SUPPORTED_MIN_MINOR, _SUPPORTED_MIN_PATCH):
         raise UnsupportedTransportPacketVersion(
             f"{AUTHORITATIVE_PACKAGE} {installed} is outside {SUPPORTED_VERSION_RANGE}"
         )

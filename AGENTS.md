@@ -71,3 +71,20 @@ generated `make-v2` facade (`Quantum-L9/l9-ci-core`
 recipes still belong in `Repo.mk`. `make-v2` adds `make test-fast`, the bounded
 pull-request selection Core's required check runs; `make test` remains the
 whole suite.
+
+## Correction — what to run before a merge (2026-12-22)
+
+The "Change requirements" section above says to run
+`bash scripts/validate_release.sh` before proposing a merge, and that
+`make validate` runs it. Neither holds any more (issue #404, ADR-104 amendment
+2026-12-22). Before proposing a merge, run `make validate`, `make check` and the
+tests that own the change.
+
+- `make validate` checks structure in seconds and runs no test.
+- `make check` runs the linters, mypy and the code validators.
+- `make test` is the whole suite, active-memory tests included. It is for CI.
+- `scripts/validate_release.sh` is the release gate. `ci.yml` runs it nightly on
+  main (`make repo-release-validation`) and `publish.yml` runs it for the exact
+  released revision. Run it yourself when you change the release path.
+
+`make test-fast` is a bounded selection for local use. No CI event runs it.
