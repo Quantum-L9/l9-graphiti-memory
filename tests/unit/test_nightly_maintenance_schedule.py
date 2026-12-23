@@ -51,11 +51,23 @@ def workflow() -> dict:
 # -- SP-15: the schedule ------------------------------------------------------
 
 
-def test_workflow_is_scheduled_on_both_candidate_utc_instants(workflow) -> None:
-    """02:00 America/New_York is 06:00 UTC in EDT and 07:00 UTC in EST."""
+def test_no_run_waits_for_a_runner_that_does_not_exist() -> None:
+    """ADR-075, amendment 2026-12-23: nothing is scheduled, and a manual run says why it stops."""
 
-    schedule = workflow[True]["schedule"]
-    assert [entry["cron"] for entry in schedule] == ["0 6,7 * * *"]
+    for name in ("nightly-maintenance.yml", "c1-graph-ops.yml"):
+        document = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text("utf-8"))
+        assert set(document[True]) == {"workflow_dispatch"}, name
+        jobs = document["jobs"]
+        assert jobs["no-runner"]["runs-on"] == "ubuntu-latest", name
+        assert jobs["no-runner"]["steps"][-1]["run"].rstrip().endswith("exit 1"), name
+        for job, body in jobs.items():
+            if job == "no-runner":
+                continue
+            needs = body["needs"]
+            assert "no-runner" in ([needs] if isinstance(needs, str) else needs), (name, job)
+            # A job that runs whatever its needs came to must ask about this one by name.
+            condition = str(body.get("if", ""))
+            assert "always()" not in condition or "needs.no-runner.result == 'success'" in condition
 
 
 def test_workflow_declares_the_maintenance_timezone(gate) -> None:
@@ -152,7 +164,7 @@ def _job(workflow: dict) -> dict:
 
 
 def test_workflow_runs_on_the_c1_runner(workflow) -> None:
-    """D-MAINT (Q3): the command runs on C1, inside the release container."""
+    """D-MAINT (Q3): the work l9-deploy takes over runs inside the release container."""
 
     job = _job(workflow)
     assert job["runs-on"] == ["self-hosted", "l9-memory"]

@@ -4,19 +4,23 @@
 #   path: .github/workflows/c1-graph-ops.yml
 #   layer: ci
 #   owner: memory-control-plane
-#   status: active
-#   version: 3.4.1
-#   updated: 2026-12-03
+#   status: disabled
+#   version: 3.5.0
+#   updated: 2026-12-23
 
 name: C1 graph operations
 
 # Configure-and-test operations on C1 for the GRAPH-ON production closure.
 #
-# C1's private l9-runtime network (canonical PostgreSQL, the Neo4j/GDS graph
-# substrate and the Graphiti MCP server) is reachable only from C1, and C1 is
-# not SSH-reachable from the agents that run this campaign. This workflow runs
-# on the repository's own C1 runner (labels: self-hosted, l9-memory), the same
-# runner nightly-maintenance.yml uses, and executes tools/ci/c1_graph_ops.sh.
+# Out of service since 2026-12-23: a run stops in its first job.
+#
+# This repository has no runner that reaches the server, and gets none: it is
+# public, and the server, rebuilt on 2026-12-23, takes jobs from l9-deploy only.
+#
+# The deployment contract now provides Neo4j and the backup directory, and
+# l9-deploy's own playbooks the firewall rule for outgoing traffic. What is left
+# without a home is the Graphiti MCP server: its image, its provider keys and its
+# container (RUNBOOK.md, "The graph after the rebuild").
 #
 # It never copies repository code onto the host and never patches a running
 # release: the Memory release reaches C1 only through release-container.yml and
@@ -50,11 +54,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Without this, a run would wait a day for a runner that does not exist.
+  no-runner:
+    name: Stop, because no runner here reaches the server
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Say why
+        run: |
+          echo "::error::These operations have no runner. They have to run in Quantum-L9/l9-deploy; see RUNBOOK.md, The graph after the rebuild." >&2
+          exit 1
+
   # The Graphiti MCP build context is prepared on a GitHub-hosted runner (it
   # needs git and fetches upstream), then built on C1 with docker alone. Nothing
   # is pushed to a registry: Core's container-release is this repository's only
   # OCI publisher.
   source:
+    needs: no-runner
     if: inputs.operation == 'build-graphiti-mcp'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -72,8 +88,8 @@ jobs:
           retention-days: 30
 
   operate:
-    needs: source
-    if: always() && (needs.source.result == 'success' || needs.source.result == 'skipped')
+    needs: [no-runner, source]
+    if: always() && needs.no-runner.result == 'success' && (needs.source.result == 'success' || needs.source.result == 'skipped')
     runs-on: [self-hosted, l9-memory]
     environment: memory-maintenance
     timeout-minutes: 45

@@ -5,8 +5,8 @@ path: RUNBOOK.md
 layer: repository
 owner: memory-control-plane
 status: active
-version: 2.4.0
-updated: 2026-12-02
+version: 2.5.0
+updated: 2026-12-23
 /L9_META -->
 
 # Runbook
@@ -169,6 +169,10 @@ Use `l9-memory client cursor install` for Cursor (with `inspect`, `verify`, `sta
 
 ## Remote HTTP MCP
 
+**Status (2026-12-23).** The server was rebuilt and runs no Memory until the first
+deployment described under "Hosted Memory on C1". What follows is the status of
+2026-12-01, before that.
+
 **Status (2026-12-01).** Memory 3.0.0 is deployed: one `MemoryService`
 on the operator's Hetzner C1 environment, reached by authorized agents over
 authenticated HTTPS MCP and backed by PostgreSQL 16 (ADR-038, ADR-100). Its
@@ -252,80 +256,91 @@ server does not accept bearer tokens, so bearer clients such as the
 TypeScript client cannot use it. Roll back with
 `L9_MEMORY_HTTP_AUTH_MODE=bearer`, or stop the HTTP transport.
 
-### Hosted Memory on C1: operator procedure (3.0.0)
+### Hosted Memory on C1
 
-**Written before the C1 deployment.** This section was written for the
-operator on 2026-11-13, while Docker on C1 was out of reach. 3.0.0 has since
-been deployed there: C1's public `/healthz` reported `package_version` `3.0.0`
-on 2026-12-01 (see "Remote HTTP MCP" above). This repository has no record of
-which steps below ran on C1 or how. The marks record the evidence as it was
-when the section was written, not what was later run.
-Each step carries one mark for the strongest evidence behind it:
+The server was rebuilt on 2026-12-23 and starts with an empty disk. Nobody logs in to it: SSH is
+closed to the internet, and every change arrives as a job of `Quantum-L9/l9-deploy` on the server's
+one runner (its ADR 0020). What Memory needs there is declared in `.l9/deployment.yaml`, and the
+deployment creates it.
 
-- **[repo]** — the fact the step relies on is verified in this repository
-  (file named in the step).
-- **[l9-deploy]** — the step relies on l9-deploy behaviour as verified by the
-  campaign coordinator in `Quantum-L9/l9-deploy@c89be89`; not re-verified here.
-- **[not run on C1]** — written from documentation and from a rehearsal on a
-  throwaway local Docker 29.9.2 engine (2026-11-13); no evidence from C1.
+| Thing | Name |
+|---|---|
+| Host | C1, `46.62.243.82`; l9-deploy connects as `l9deploy`, from the host itself |
+| Docker network | `l9-runtime`; nothing on it publishes a port but the release, on `127.0.0.1:8200` |
+| Release container | `l9-graphiti-memory-app-1` |
+| Database | container `l9-graphiti-memory-postgres`, volume `l9-graphiti-memory-postgres-data`, role and database `l9_memory` |
+| Graph | container `l9-graphiti-memory-neo4j`, volume `l9-graphiti-memory-neo4j-data`, user `neo4j` |
+| Web address | `https://memory.quantumaipartners.com`, a Caddy site l9-deploy writes; Caddy obtains the certificate |
+| Secrets | Infisical project slug `l9-graphite-memory-4b-bv`, environment `prod`, rendered into the release's `runtime.env` |
+| Backups | `/srv/l9/backups/l9-graphiti-memory/production/<request_id>.sql.gz`, on the same disk |
 
-No mark means the step ran on C1. Placeholders in `<ANGLE_BRACKETS>` are values
-this repository does not record; they are collected under
-[Operator must confirm](#operator-must-confirm). No command below contains or
-prints a secret value.
+#### First deployment on the empty host
 
-Fixed names used throughout:
+Before it, all of this must be true:
 
-| Thing | Name | Source |
-|---|---|---|
-| Host | C1, `46.62.243.82`; l9-deploy connects as `actions` (non-root, escalates with sudo); the operator steps below run as `root` | `.l9/deployment.yaml` |
-| Docker network | `l9-runtime` (external, shared) | l9-deploy |
-| Release container | `l9-graphiti-memory-app-1` | l9-deploy: `<project.id>-app-1` |
-| Service port | `127.0.0.1:8200` on the host, `8200` in the container | `.l9/deployment.yaml` |
-| Database container | `l9-graphiti-memory-postgres` | chosen here |
-| Database volume | `l9-graphiti-memory-postgres-data` | chosen here |
-| Database role and database | `l9_memory` / `l9_memory` | chosen here |
-| Database image | `postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97` | `.l9/deployment.yaml` (the image the backup and restore test run) |
-| Secret store | Infisical project named `l9-graphite-memory`, slug `l9-graphite-memory-4b-bv` (l9-deploy resolves the exact slug), environment `prod` | `.l9/deployment.yaml` |
-| Backups | `/srv/l9/backups/l9-graphiti-memory/<ENVIRONMENT>/<request_id>.sql.gz` | `.l9/deployment.yaml` |
+1. The l9-deploy release that knows the contract's `postgresql-database` and `neo4j-password`
+   bootstraps (its ADR 0022) is on its `main`.
+2. The release's tag is on a commit that has this contract. l9-deploy reads the contract from the
+   tagged commit, so `v3.4.10` can never be deployed to the rebuilt host: its contract names another
+   host key, another login and a proxy that is gone.
+3. Ports 80 and 443 reach the host, and the name resolves to it. Caddy cannot obtain a certificate
+   otherwise, and the health check goes through the web address.
+4. Infisical `prod` holds the settings below. While old records are still to be loaded, the three
+   that let writers in are closed.
 
-The database is a dedicated PostgreSQL 16 container on `l9-runtime` with a named
-volume and **no published host port**. It is not C1's existing loopback database
-on `127.0.0.1:5432`, which a container cannot reach. Its host name resolves only
-on `l9-runtime`, so every command that talks to it runs inside a container on
-that network or through `docker exec` into the database container; a client on
-the host with the service's DSN cannot resolve the name. l9-deploy does not
-provision it (`services.postgres.mode: external`).
+| Variable | For the first start |
+|---|---|
+| `L9_MEMORY_POSTGRES_DSN` | Host `l9-graphiti-memory-postgres`, port 5432, role and database `l9_memory`. The deployment creates both with this password and refuses a string that names anything else. No `sslmode=require`: the server has no certificate, and the connection never leaves the host. |
+| `L9_MEMORY_GRAPH_NEO4J_PASSWORD` | At least 8 characters. |
+| `L9_MEMORY_LOCAL_TENANT_ID` (and `_ORGANIZATION_ID`, `_WORKSPACE_ID`) | The tenant of the records to be loaded. If it is absent, the service starts and uses `local`. |
+| `L9_MEMORY_OAUTH_GRANTS_JSON` | `{}`: nobody holds a namespace. |
+| `L9_MEMORY_OAUTH_ACTORS_JSON` | absent |
+| `L9_MEMORY_HOOK_PRINCIPALS_JSON` | absent |
 
-Nothing is imported: the database starts empty (ADR-100), and no ledger, graph,
-Redis state or older backup is loaded into it.
+Then the release goes out as usual ("Package release" below), and l9-deploy creates the network, the
+databases and the web address, starts the release and checks `/readyz`. A deployment that fails says
+in its receipt which step refused.
 
-#### Before you start
+If the job "Publish immutable image and request deployment" fails at its last action because
+l9-deploy refused the token, the image is already published. Take `deployment-request.json` from the
+run's artifact `deployment-request`, commit it to l9-deploy as `requests/<request_id>.json`, and
+dispatch its `deploy-manual.yml` with that path.
 
-The hosted door is Auth0 OAuth only (ADR-100). The carrier serves the package's
-OAuth resource-server mode (ADR-102) with operator-bound actors (ADR-103):
-`.l9/deployment.yaml` pins `L9_MEMORY_HTTP_AUTH_MODE=oauth` and the issuer, and
-the image entrypoint (`l9-memory-carrier` in `Dockerfile`) exits with status 64
-on any other mode or without the issuer. **Sections A and B can be done at any
-time. Do not start section C until the `v3.0.0` tag exists and the OAuth
-configuration below is in Infisical `prod`**: C stops the legacy service, and a
-carrier that cannot start would leave the port empty.
+#### Keep the database empty until the old records are in
+
+l9-deploy's `recover-data.yml`, stage `load`, refuses a database that holds a single row. The service
+creates its tables at its first start and writes one row, into `schema_migrations`, which the load
+expects. Its health checks, its projection worker and refused callers write nothing. Measured on
+2026-12-23 with the published 3.4.10 image.
+
+With the three settings above, no caller can write: a hook's token is refused before any tool runs,
+and a person's token is refused every tool that writes. All three matter. `{}` alone leaves the hooks
+in, and a leftover actor binding stores a receipt for each write it is refused.
+
+After the load:
+
+1. Read the tenant ids that `load` prints and compare them with `L9_MEMORY_LOCAL_TENANT_ID` in
+   Infisical. A tenant id is not a secret. Records of another tenant are not visible to anybody.
+2. Put the grants, the actors and the hook principal back.
+3. Deploy the same release again. A settings change needs no new release, only a new request: commit a
+   copy of the last request to l9-deploy as `requests/<new id>.json`, with `request_id` as the only
+   change, and dispatch `deploy-manual.yml`.
 
 #### OAuth configuration the operator supplies
 
-**[repo]** The profile pins the non-secret door settings where a stored value
+The profile pins the non-secret door settings where a stored value
 cannot override them (`runtime.environment` in `.l9/deployment.yaml`):
 `L9_MEMORY_HTTP_AUTH_MODE=oauth` and `L9_MEMORY_HTTP_OAUTH_ISSUER`, the Auth0
 tenant's issuer with its trailing slash (compared with the token's `iss`
 character for character). Do not put either in Infisical.
 
-**[repo]** Operator data, rendered from Infisical `prod` into `runtime.env`,
+Operator data, rendered from Infisical `prod` into `runtime.env`,
 never committed and never in the profile (names only; `docs/REMOTE_MCP_CONTRACT.md`
 §2a gives the shapes):
 
 | Variable | Required | What it is |
 |---|---|---|
-| `L9_MEMORY_POSTGRES_DSN` | yes | Section B step 5. |
+| `L9_MEMORY_POSTGRES_DSN` | yes | See "First deployment on the empty host". |
 | `L9_MEMORY_OAUTH_GRANTS_JSON` | yes | Token subject (`sub`) to `read_namespaces`, `write_namespaces`, `promote_namespaces`, `roles`. `{}` grants nobody; an `is_admin` grant stops startup. |
 | `L9_MEMORY_OAUTH_ACTORS_JSON` | no | Token subject to client id to `actor_ref` (and optional `surface_ref`) in the organization's canonical coordinates. Absent, every OAuth write is refused and reads still work. A client id is never an actor. |
 | `L9_MEMORY_HOOK_PRINCIPALS_JSON` | no | Client id of the `l9-memory-hooks` machine application to its hook envelope (ADR-108; shape in `docs/REMOTE_MCP_CONTRACT.md` §2b). Absent, every client-credentials token is refused. |
@@ -335,7 +350,7 @@ A subject or client id is an account identifier, not a secret, but it is still
 kept out of this repository. Changing grants or actors is an Infisical change
 followed by a redeploy, not a release.
 
-**[operator] Repository grants follow the organization registry (ADR-107).** A
+**Repository grants follow the organization registry (ADR-107).** A
 subject's namespace list may name `@l9-repositories` instead of listing
 repositories by hand. The server expands it at startup from the
 receipt-verified projection of `Quantum-L9/.github`:
@@ -369,7 +384,7 @@ after the projection is regenerated and released. Regenerate with
 If the projection is missing or stale, a server whose grants name the token
 does not start. The rollback is to put the explicit list back.
 
-**[operator] Before rolling back to a release older than ADR-107**, replace
+**Before rolling back to a release older than ADR-107**, replace
 `@l9-repositories` in every grant with the expanded explicit namespace list,
 then roll back. A pre-ADR-107 release raises no error for the token (see step 2
 above): repository access is lost silently, so startup refusal is not a
@@ -454,7 +469,7 @@ Run it from a workstation, not on C1. `$AUTH0_DOMAIN` is the tenant domain of
 again. Revoke at the source with `DELETE /api/v2/client-grants/<id>` or by
 rotating the secret (`POST /api/v2/clients/<client_id>/rotate-secret`).
 
-**[not run on C1]** Auth0 tenant settings the door depends on, each confirmed
+Auth0 tenant settings the door depends on, each confirmed
 by the live PKCE receipt on issue #108 (2026-11-13T19:25:56Z, `receipt_sha256`
 `sha256:8e0eeb4ed9cb8853b71e448cc38b0ea0fd801372eddc04b2d3f39e6f671b02ad`):
 
@@ -466,11 +481,9 @@ by the live PKCE receipt on issue #108 (2026-11-13T19:25:56Z, `receipt_sha256`
   `https://memory.quantumaipartners.com/mcp`, signing with an asymmetric
   algorithm (RS256), and no default audience points at it.
 
-**[not run on C1]** The reverse proxy must pass both `/mcp` and
-`/.well-known/oauth-protected-resource/mcp` to `127.0.0.1:8200`: MCP clients
-read the second, unauthenticated, to find the issuer. Observed 2026-11-13: the
-host's Caddy sends every path of `memory.quantumaipartners.com` except
-`/graphiti/*` to `127.0.0.1:8200`, so it does. Check after the cutover:
+MCP clients read `/.well-known/oauth-protected-resource/mcp`, unauthenticated, to
+find the issuer. The Caddy site sends every path of the name to the release, so
+the `/graphiti/*` route of the old host is gone. Check after the deployment:
 
 ```bash
 curl -fsS https://memory.quantumaipartners.com/.well-known/oauth-protected-resource/mcp | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d["resource"], d["authorization_servers"])'
@@ -479,330 +492,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://memory.quantumaipartner
 
 Expected: the Memory resource and the issuer; then `401`.
 
-#### Deploy user
+#### Backup, verify and restore test
 
-**[repo]** l9-deploy connects as `actions` (`targets.production.server.ssh.user`),
-a non-root user (operator decision 2026-11-13), and runs its target
-configuration with privilege escalation. Observed on C1 2026-11-13: the
-deployment runner runs as `actions` on C1 itself; `actions` is in the groups
-`docker` and `l9deploy` and has passwordless sudo; `/srv/l9` is
-`root:l9deploy`, mode 750; no user named `l9deploy` exists; the group
-`l9backup` does not exist.
-
-**[not run on C1]** Host steps, as `root`, before the first release request.
-Each is a check first; change only what the check shows missing.
-
-1. The runner's SSH public key is authorised for `actions`. Compare the key the
-   l9-deploy runner presents with the file, and append it only if absent:
-
-   ```bash
-   ls -l /home/actions/.ssh/authorized_keys
-   ssh-keygen -lf /home/actions/.ssh/authorized_keys
-   ```
-
-   The file must be owned by `actions` and mode 600, its directory 700.
-
-2. `actions` escalates without a password, which l9-deploy's configure step
-   needs:
-
-   ```bash
-   sudo -l -U actions
-   id actions
-   ```
-
-   Expected: `(ALL) NOPASSWD: ALL` (or the narrower set l9-deploy documents),
-   and the groups `docker` and `l9deploy`.
-
-3. The deploy user can write under `/srv/l9`, or l9-deploy's configure step
-   (which escalates) creates what it needs. Group `l9deploy` has no write bit
-   on `/srv/l9` today (mode 750). Either leave it and let the escalated step
-   create `/srv/l9/<project>`, or give the group write on the directory:
-
-   ```bash
-   stat -c '%U:%G %a' /srv/l9
-   chmod 2770 /srv/l9   # only if the operator chooses group write
-   ```
-
-4. The backup commands write `/srv/l9/backups/l9-graphiti-memory/...` and run
-   `docker`, which `actions` can do through the `docker` group. If the operator
-   wants backups readable by a separate group, `l9backup` must be created first
-   (`groupadd l9backup`); nothing in this repository requires it.
-
-#### Docker log rotation
-
-**[not run on C1]** Observed 2026-11-13: C1's Docker uses the `json-file` log
-driver with no rotation, and the Compose file l9-deploy renders sets no
-`logging` (the pinned v2 profile schema has no logging field). The release
-container's log then grows without bound. The service logs no token, key or
-password (carrier proof), but an unbounded log can fill the Docker root.
-
-Check the daemon setting:
-
-```bash
-docker info --format '{{.LoggingDriver}}'
-cat /etc/docker/daemon.json 2>/dev/null
-```
-
-To bound it, add to `/etc/docker/daemon.json` (merge with what is there):
-
-```json
-{ "log-driver": "json-file", "log-opts": { "max-size": "50m", "max-file": "5" } }
-```
-
-A daemon setting applies only to containers created after it, and applying it
-needs `systemctl restart docker`, which restarts every container on the shared
-host. That is an operator decision with its own window; it is not part of this
-release. Until then, watch `docker inspect --format '{{.LogPath}}' l9-graphiti-memory-app-1`
-with `du -h`.
-
-#### A. Preconditions on C1
-
-Run on C1 as `root`. Stop at the first check that fails.
-
-- [ ] **Precondition for the C1 deploy:** every Python consumer of the memory client pins l9-graphite-memory ≥3.1.0 (Cursor-Governance CG-PIN at minimum). From 3.2.0 a pre-M-0 (3.0.x) client refuses the capability receipt (D31).
-
-1. **[not run on C1]** Docker answers:
-
-   ```bash
-   docker info --format '{{.ServerVersion}} {{.DockerRootDir}}'
-   ```
-
-2. **[l9-deploy]** Compose is 2.30.0 or newer. l9-deploy refuses the host
-   otherwise, and with `host.docker: verify` it never installs or upgrades
-   Docker, so an older Compose must be upgraded by the operator first:
-
-   ```bash
-   docker compose version --short
-   ```
-
-3. **[not run on C1]** Free disk for the image (about 650 MB), the data volume
-   and the dumps. Use the `DockerRootDir` printed in step 1:
-
-   ```bash
-   df -h <DOCKER_ROOT_DIR> /srv
-   ```
-
-4. **[l9-deploy]** The shared network exists. l9-deploy creates it at deploy
-   time if it is missing, but the database must join it before the first
-   deploy:
-
-   ```bash
-   docker network inspect l9-runtime --format '{{.Name}} {{.Driver}} {{.Scope}}'
-   ```
-
-   If it is missing, see "Operator must confirm" before creating it with
-   `docker network create l9-runtime`.
-
-5. **[not run on C1]** The names this procedure creates are free. Both commands
-   must print nothing:
-
-   ```bash
-   docker ps -a --filter 'name=^l9-graphiti-memory-postgres$' --format '{{.Names}}'
-   docker volume ls --filter 'name=^l9-graphiti-memory-postgres-data$' --format '{{.Name}}'
-   ```
-
-#### B. Provision the PostgreSQL 16 container (once)
-
-Run on C1 as `root`, in one interactive `bash` session. The two passwords are
-generated into shell variables by command substitution, passed on by variable
-name or on standard input, and never appear on a command line, in shell
-history or on the terminal.
-
-1. **[not run on C1]** Keep this session out of shell history and make new
-   files private:
-
-   ```bash
-   set +o history
-   umask 077
-   IMAGE='postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97'
-   docker pull "$IMAGE"
-   ```
-
-2. **[not run on C1]** Start the container: pinned image, on `l9-runtime`,
-   named volume at the image's data path, restart policy, and no `-p` or
-   `--publish`. `-e POSTGRES_PASSWORD` without a value forwards the variable
-   from the shell. It is the bootstrap superuser password and is removed in
-   step 4:
-
-   ```bash
-   POSTGRES_PASSWORD="$(openssl rand -hex 32)"
-   export POSTGRES_PASSWORD
-   docker run -d \
-     --name l9-graphiti-memory-postgres \
-     --network l9-runtime \
-     --restart unless-stopped \
-     --volume l9-graphiti-memory-postgres-data:/var/lib/postgresql/data \
-     -e POSTGRES_PASSWORD \
-     "$IMAGE"
-   unset POSTGRES_PASSWORD
-   ```
-
-3. **[not run on C1]** Wait until it accepts connections:
-
-   ```bash
-   until docker exec l9-graphiti-memory-postgres pg_isready -U postgres -q; do sleep 1; done
-   ```
-
-4. **[not run on C1]** Create the service's own role and database, and remove
-   the superuser's password. Administration from here on goes through
-   `docker exec` and the container's local socket, which the image trusts; no
-   superuser can log in over the network. The SQL travels on standard input
-   (`printf` is a shell builtin), not on a command line:
-
-   ```bash
-   APP_PASSWORD="$(openssl rand -hex 32)"
-   printf "CREATE ROLE l9_memory LOGIN PASSWORD '%s';\nCREATE DATABASE l9_memory OWNER l9_memory;\nALTER ROLE postgres PASSWORD NULL;\n" "$APP_PASSWORD" \
-     | docker exec -i l9-graphiti-memory-postgres psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres
-   ```
-
-5. **[not run on C1]** Put the DSN straight into Infisical as
-   `L9_MEMORY_POSTGRES_DSN` (project `l9-graphiti-memory`, environment `prod`).
-   The value goes through a root-only file on tmpfs that the Infisical CLI
-   reads (`NAME=@file`), so it is never an argument and never displayed. Do
-   not `cat` the file. The DSN is written in libpq keyword form; the generated
-   password is hexadecimal, so it needs no quoting:
-
-   ```bash
-   install -m 600 /dev/null /run/l9-memory-dsn
-   printf 'host=l9-graphiti-memory-postgres port=5432 dbname=l9_memory user=l9_memory password=%s' "$APP_PASSWORD" > /run/l9-memory-dsn
-   unset APP_PASSWORD
-   infisical secrets set L9_MEMORY_POSTGRES_DSN=@/run/l9-memory-dsn --env=prod --projectId=<INFISICAL_PROJECT_ID>
-   rm -f /run/l9-memory-dsn
-   set -o history
-   ```
-
-   **Known limitation, accepted for this release by the campaign coordinator
-   (2026-11-13):** the DSN carries no `sslmode=require`. The image starts
-   without a server certificate, and the connection never leaves the
-   `l9-runtime` bridge on this host. `l9-runtime` is shared, so other
-   containers on it can reach port 5432; the role password is the only
-   control. No other project should be attached to the database container's
-   network alias (checked in step 6).
-
-6. **[not run on C1]** Verify it is up, restarts by policy, sits only on
-   `l9-runtime` and publishes nothing:
-
-   ```bash
-   docker inspect l9-graphiti-memory-postgres --format \
-     '{{.State.Status}} restart={{.HostConfig.RestartPolicy.Name}} ports={{json .HostConfig.PortBindings}} networks={{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
-   docker port l9-graphiti-memory-postgres
-   docker exec l9-graphiti-memory-postgres psql -U postgres -d l9_memory -tAc 'select version()'
-   ```
-
-   Expected: `running restart=unless-stopped ports={} networks=l9-runtime`, no
-   output from `docker port`, and a `PostgreSQL 16.` version line. Then list
-   what else is on the network, and confirm no other container answers to the
-   name `l9-graphiti-memory-postgres`:
-
-   ```bash
-   docker network inspect l9-runtime --format '{{range .Containers}}{{.Name}}{{"\n"}}{{end}}'
-   docker ps -a --filter 'network=l9-runtime' --format '{{.Names}}\t{{.Image}}'
-   ```
-
-7. **[repo]** There is no schema step. The database stays empty until the
-   service first starts: `PostgresStore` creates its tables, `memory_records`
-   included, with `CREATE TABLE IF NOT EXISTS` under an advisory lock and
-   records the schema version in `schema_migrations`
-   (`src/l9_graphite_memory/adapters/postgres_store.py`). The profile declares
-   `migrations.enabled: false` for that reason.
-
-#### C. Cut over from the legacy service
-
-Port 8200 on C1 is held by the legacy 2.2.0 systemd service
-(`.l9/deployment.yaml`). This repository does not record that unit's name.
-The order matters: the new container cannot bind `127.0.0.1:8200` while the
-legacy unit holds it, and from step 3 until step 6 passes, agents have no
-hosted memory.
-
-1. **[not run on C1]** Name the legacy unit from the process that holds the
-   port, and keep its definition for the rollback:
-
-   ```bash
-   ss -ltnp 'sport = :8200'
-   systemctl status <PID_FROM_SS> --no-pager
-   systemctl cat <LEGACY_MEMORY_UNIT> > /root/<LEGACY_MEMORY_UNIT>.before-cutover
-   ```
-
-2. **[repo]** Confirm the release can be requested: sections A and B are done,
-   `L9_MEMORY_POSTGRES_DSN` and the OAuth operator data ("OAuth configuration
-   the operator supplies") are in Infisical `prod`, the deploy-user host steps
-   are done, the `v3.0.0` tag exists, and the host key in
-   `.l9/deployment.yaml` has been re-verified against C1 over a trusted channel
-   (the profile records it as an evidence lead only).
-
-3. **[not run on C1]** Stop and disable the legacy unit:
-
-   ```bash
-   systemctl disable --now <LEGACY_MEMORY_UNIT>
-   systemctl is-active <LEGACY_MEMORY_UNIT>
-   systemctl is-enabled <LEGACY_MEMORY_UNIT>
-   ```
-
-   Expected: `inactive` and `disabled`.
-
-4. **[not run on C1]** Confirm the port is free. This must print no listener:
-
-   ```bash
-   ss -ltn 'sport = :8200'
-   ```
-
-5. **[repo]** Request the release: dispatch the release workflow on the tag,
-   then approve the protected environment in l9-deploy when it asks
-   (`.github/workflows/release-container.yml` accepts only a `v<MAJOR.MINOR.PATCH>`
-   tag run and the `production` target):
-
-   ```bash
-   gh workflow run release-container.yml --repo Quantum-L9/l9-graphiti-memory --ref v3.0.0 -f environment=production
-   ```
-
-6. **[not run on C1]** Confirm the new service is the one answering. All four
-   must hold:
-
-   ```bash
-   docker ps --filter 'name=^l9-graphiti-memory-app-1$' --format '{{.Names}} {{.Status}} {{.Ports}}'
-   ss -ltnp 'sport = :8200'
-   curl -fsS http://127.0.0.1:8200/readyz | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d["package_version"], d["status"])'
-   docker inspect l9-graphiti-memory-app-1 --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
-   ```
-
-   Expected: the container is `Up` and healthy with `127.0.0.1:8200->8200/tcp`;
-   the listener on 8200 belongs to Docker, not to the legacy process;
-   `/readyz` answers 200 with `package_version` `3.0.0` (the legacy service is
-   2.2.0) and its body carries no `records` key (3.0.0 probe bodies are public
-   allowlists, `docs/REMOTE_MCP_CONTRACT.md` §1a; the record count is on the
-   authenticated `memory.health` tool); and the revision label equals the commit of the tag
-   (`git rev-parse 'v3.0.0^{commit}'` in a checkout). Then check the public
-   route through the host's existing proxy:
-
-   ```bash
-   curl -fsS https://memory.quantumaipartners.com/readyz >/dev/null && echo ok
-   ```
-
-**Manual rollback of a failed first deploy.** **[l9-deploy]** A first release
-has no previous release, so l9-deploy has nothing to roll back to and leaves
-the new container in place even with `release.automatic_rollback: true`.
-**[not run on C1]** Restore the legacy service by hand:
-
-```bash
-docker logs --tail 200 l9-graphiti-memory-app-1 > /root/l9-graphiti-memory-first-deploy.log 2>&1
-docker rm -f l9-graphiti-memory-app-1
-ss -ltn 'sport = :8200'
-systemctl enable --now <LEGACY_MEMORY_UNIT>
-systemctl is-active <LEGACY_MEMORY_UNIT>
-ss -ltnp 'sport = :8200'
-curl -fsS http://127.0.0.1:8200/<LEGACY_HEALTH_PATH>
-```
-
-Expected: after `docker rm`, no listener on 8200; after `enable --now`,
-`active`, with the legacy process holding the port again. Only the one named
-container is removed. The database container and its volume stay; anything
-written to PostgreSQL during the window is not visible to the legacy service,
-which keeps its own store. Leave `l9-graphiti-memory-postgres` running for the
-next attempt.
-
-#### D. Backup, verify and restore test
-
-**[repo]** The three commands are `backup.command`, `backup.verify_command` and
+The three commands are `backup.command`, `backup.verify_command` and
 `backup.restore_test_command` in `.l9/deployment.yaml`, pinned by
 `tests/deployment/carrier/test_deployment_profile.py`:
 
@@ -818,110 +510,59 @@ next attempt.
   PostgreSQL 16 container with `--network none` and must contain the
   `memory_records` table. It never connects to the live database.
 
-**[l9-deploy]** They run on C1 over SSH from l9-deploy's backup-verify
-workflow, not from a deployment. The executor joins each argument with
-`shlex.join`, so the multi-line backup script arrives intact, and
-`l9-backup-verify` checks a `.sha256` that records the dump's absolute path,
-which is the form `backup.command` writes. A deployment does not run them:
-this profile has migrations off and no persistent volume, so a deployment plan
-contains no pre-deploy backup step.
-Invoke `<L9_DEPLOY_BACKUP_VERIFY_WORKFLOW>` for project `l9-graphiti-memory`.
-
-**[not run on C1]** A pass looks like this:
-
-- backup exits 0 and prints the dump's path,
-  `/srv/l9/backups/l9-graphiti-memory/<ENVIRONMENT>/<request_id>.sql.gz`;
-- verify exits 0 and prints `<that path>: OK`;
-- the restore test exits 0, prints the same `OK` line, and leaves no container
-  named `l9-restore-l9-graphiti-memory-<ENVIRONMENT>` behind;
-- on C1, both files exist and are readable by `root` only:
-
-  ```bash
-  ls -l /srv/l9/backups/l9-graphiti-memory/<ENVIRONMENT>/
-  ```
+They run when somebody dispatches l9-deploy's `backup.yml` for environment
+`production`, with the run id and the plan digest of the deployment that is
+running. It takes a backup, verifies it and tests the restore, all on C1.
+`backup-verify.yml` only verifies the newest dump. A deployment runs none of
+them: this profile has migrations off and no persistent volume. All three
+commands passed on 2026-12-23 on a throwaway host built from this contract; no
+run on C1 is recorded.
 
 A backup that fails leaves no `.sql.gz` for that request: a wrong password, a
 stopped release container or an interrupted dump each end the command non-zero
 before the file is moved into place.
 
-**Recovery point.** Nothing in this repository schedules a backup, and a
-deployment does not take one. The recovery point is the last time the
-operator ran the backup-verify workflow; until the operator schedules it, it
-is unbounded. There is no WAL archiving and no point-in-time recovery. The
-dumps sit on the same host as the database, so losing C1 loses both unless the
-operator copies them elsewhere. Nothing here prunes old dumps.
+**Recovery point.** Nothing schedules a backup, so the recovery point is the last
+time somebody dispatched one. There is no WAL archiving and no point-in-time
+recovery. The dumps are on the same disk as the database and nothing copies them
+elsewhere: losing the server, or rebuilding it, loses both. Nothing prunes old
+dumps. The graph has no backup and needs none, because it is rebuilt from the
+records.
 
-**Restoring the live database** (**[not run on C1]**; every agent loses hosted
-memory from the `docker stop` until `/readyz` passes). The current database is
-renamed, not dropped, so the step can be undone:
-
-```bash
-f=/srv/l9/backups/l9-graphiti-memory/<ENVIRONMENT>/<request_id>.sql.gz
-/usr/local/sbin/l9-backup-verify "$f"
-docker stop l9-graphiti-memory-app-1
-docker exec l9-graphiti-memory-postgres psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres \
-  -c 'ALTER DATABASE l9_memory RENAME TO l9_memory_before_restore' \
-  -c 'CREATE DATABASE l9_memory OWNER l9_memory'
-gzip -dc "$f" | docker exec -i l9-graphiti-memory-postgres psql -v ON_ERROR_STOP=1 -q -U l9_memory -d l9_memory >/dev/null
-docker start l9-graphiti-memory-app-1
-curl -fsS http://127.0.0.1:8200/readyz >/dev/null && echo ready
-```
-
-Dumps are taken with `--no-owner`, so loading as `l9_memory` makes the service
-role the owner of every table. Drop `l9_memory_before_restore` only after the
-restored service has been checked, by its exact name.
+**Restoring the live database** has no job yet. The profile declares no
+`backup.restore_command`, and nobody can run one by hand on the server.
 
 **If the service fails.** A failed MemoryService or proxy affects every
 connected agent, and there is no fallback door: Memory stdio is not a rollback
 of the hosted service (ADR-100). A local stdio entry writes to its own local
 store, so nothing written there is in the shared memory.
 
-#### E. The older database on C1 (optional, not part of this deployment)
+#### The graph after the rebuild
 
-The operator has stated (2026-11-13) that an older database on C1 is stale and
-already backed up. Removing it is optional housekeeping. No step above depends
-on it, and nothing is imported from it. This repository does not record its
-container or volume name, so name both exactly before removing anything:
+The deployment starts an empty Neo4j. The records reach it through the Graphiti MCP server
+(`GRAPHITI_MCP_URL`, `tools/graphiti-mcp-server/`), and that server is not on the rebuilt host. The
+deployment contract cannot declare it yet, for two reasons:
+
+- its image is in no registry, because it was built on the old host;
+- it needs two provider keys and the Neo4j password, and l9-deploy hands no secret to a declared
+  container.
+
+Until it is there, Memory works without the graph: `/readyz` answers 200 with status `partial`, search
+uses PostgreSQL alone, and each delivery gives up after eight attempts. That loses nothing.
+`rebuild-projection` queues every active record that has no copy in the graph, whatever became of its
+earlier delivery.
+
+Once the server is there, per namespace, in the release container:
 
 ```bash
-docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
-docker inspect <OLD_DB_CONTAINER> --format '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{"\n"}}{{end}}'
-docker ps -a --filter 'volume=<OLD_DB_VOLUME>' --format '{{.Names}}'
+l9-memory rebuild-projection --group-id <namespace>            # says how many; writes nothing
+l9-memory rebuild-projection --group-id <namespace> --apply    # queues up to 1000 records at a time
 ```
 
-**[not run on C1]** Proceed only if `<OLD_DB_CONTAINER>` is not
-`l9-graphiti-memory-postgres`, is not the database other services on C1 use
-through `127.0.0.1:5432`, and the last command lists that container alone:
-
-```bash
-docker stop <OLD_DB_CONTAINER>
-docker rm <OLD_DB_CONTAINER>
-docker volume rm <OLD_DB_VOLUME>
-```
-
-`docker volume rm` refuses a volume that a container still uses; treat a
-refusal as a stop, not as something to force. Never use `docker system prune`,
-`docker volume prune`, `-f` or a wildcard here: C1 is shared, and those remove
-other services' state.
-
-#### Operator must confirm
-
-| Placeholder or assumption | What to confirm |
-|---|---|
-| `<LEGACY_MEMORY_UNIT>` | The systemd unit of the legacy 2.2.0 service holding port 8200 (found in C step 1). |
-| `<LEGACY_HEALTH_PATH>` | A path the legacy service answers, to confirm a rollback. |
-| `<INFISICAL_PROJECT_ID>` | The id of the Infisical project named `l9-graphite-memory` (slug `l9-graphite-memory-4b-bv`); that the Infisical CLI is installed and authenticated where step B5 runs, and that its version accepts `NAME=@file` (newer CLIs spell the command `infisical sm secrets set`). Without it, set the secret by another route that does not display it. |
-| `<ENVIRONMENT>` | The environment name l9-deploy substitutes into backup paths and the restore container name (`production`, the target name, is expected). |
-| `<L9_DEPLOY_BACKUP_VERIFY_WORKFLOW>` | The exact l9-deploy workflow and inputs that run backup, verify and restore test, and who schedules it. |
-| `<OLD_DB_CONTAINER>`, `<OLD_DB_VOLUME>` | The stale database's exact container and volume, if it is removed at all. |
-| `<DOCKER_ROOT_DIR>` | Printed by A step 1. |
-| `l9-runtime` created by hand | That a plain `docker network create l9-runtime` is the network l9-deploy expects, if it does not exist yet. |
-| Network alias | That no other project's container is attached to `l9-runtime` under the name `l9-graphiti-memory-postgres` (B step 6). The connection has no TLS; the role password is the only control. |
-| Proxy route | That the host's existing Caddy already routes `memory.quantumaipartners.com` to `127.0.0.1:8200`; l9-deploy never edits it (`ingress.mode: external`). |
-| Auth0 tenant | That `resource_parameter_profile` is still `compatibility` and the Memory API identifier is unchanged since the 2026-11-13 PKCE receipt. |
-| Deploy user | That the l9-deploy runner's key is authorised for `actions` and that l9-deploy's escalation works for it ("Deploy user"). |
-| Log rotation | Whether and when to bound C1's Docker logs ("Docker log rotation"). |
-| After a manual rollback | That l9-deploy accepts a new first release after the container was removed by hand. |
+The release's own worker delivers them. The receipt's `actor` is `<tenant>:<principal>`, so the dry run
+also shows which tenant the service is configured with. l9-deploy has no job that runs a command in the
+release container, and nobody has a shell on the server: that job is the other thing the rebuild
+needs. Scheduled maintenance waits for the same job (ADR-075, amendment 2026-12-23).
 
 ### Client adoption
 
@@ -1034,21 +675,24 @@ Consolidation is additive: it writes a derived record citing its sources and mar
 
 ### Nightly scheduled run
 
-`.github/workflows/nightly-maintenance.yml` runs maintenance at 02:00 America/New_York.
+Out of service since 2026-12-23 (ADR-075, amendment of that date). The store is reachable only on the
+server, this public repository has no runner there, and the unattended run was a dry run. A manual run
+of `.github/workflows/nightly-maintenance.yml` stops in its first job and says so. The file keeps the
+exact work: `l9-memory maintain --all-granted` inside the release container `l9-graphiti-memory-app-1`,
+which carries the store DSN. This repository holds no database credential.
 
-GitHub evaluates cron in UTC only, so the workflow fires at both 06:00 and 07:00 UTC (02:00 EDT and 02:00 EST) and `tools/ci/nightly_maintenance_gate.py` admits exactly one. On the spring-forward date, when 02:00 local does not exist, the gate admits the 03:00 firing so the day is not skipped.
+These settings apply to whatever runs that command:
 
-The runner is a caller, not a replica. It runs on the repository's own C1 runner (labels `self-hosted, l9-memory`), provisioned once by `Quantum-L9/l9-deploy`'s `secondary-runner.yml`, and executes `l9-memory maintain` inside the release container `l9-graphiti-memory-app-1` on C1. The canonical store publishes no host port and its name resolves only on C1's `l9-runtime` network (ADR-075, amendment 2026-12-01 decision 3), which is why a GitHub-hosted runner cannot reach it. The container carries the store DSN; this repository holds no database credential, and the run never creates, caches, downloads, or commits a database file. The maintenance receipt is uploaded as an artifact with 90-day retention.
-Configure before enabling:
-| Setting | Kind | Purpose |
-|---|---|---|
-| `self-hosted, l9-memory` | runner labels | the repository's C1 runner, installed once with `Quantum-L9/l9-deploy` `secondary-runner.yml` at `/opt/actions-runner-l9-memory` |
-| `L9_MEMORY_TENANT_ID` | environment variable (optional) | tenant the run operates in; blank falls back to `l9` |
-| `L9_MEMORY_MAINTENANCE_GRANTS` | environment variable (optional) | comma-separated concrete namespaces the nightly principal may read and maintain. This is the grant. A wildcard is not concrete and is not run. Blank falls back to `l9-graphiti-memory`. |
-| `L9_MEMORY_MAINTENANCE_NAMESPACES` | environment variable (optional) | optional narrowing override. Every name must already be a concrete grant. A name that is not granted fails the run before any namespace is maintained. Blank means every concrete grant. |
-| `L9_MEMORY_MAINTENANCE_BACKUP_ID` | environment variable (optional) | id of a verified backup. A manual apply without this, or the dispatch `backup_id`, is refused. |
-Scope the settings to the `memory-maintenance` GitHub environment. The workflow grants the run `MAINTAIN` and the read that maintenance needs — it sets no write, promote, or administrator namespaces, and the database role the container connects as should be similarly restricted. The override is not copied into the grant.
-The only schedule is this workflow. It runs `l9-memory maintain --all-granted` in the release container on C1 (D-MAINT). It does not publish the database, and the deployment profile does not add a second maintenance command. An unattended firing is a dry run. `workflow_dispatch` applies only when `apply` is checked and a verified backup id is present. A dispatch `namespace` is the same narrowing override for that run only.
+| Setting | Purpose |
+|---|---|
+| `L9_MEMORY_TENANT_ID` | tenant the run operates in; blank falls back to `l9` |
+| `L9_MEMORY_MAINTENANCE_GRANTS` | comma-separated concrete namespaces the nightly principal may read and maintain. This is the grant. A wildcard is not concrete and is not run. Blank falls back to `l9-graphiti-memory`. |
+| `L9_MEMORY_MAINTENANCE_NAMESPACES` | optional narrowing override. Every name must already be a concrete grant. A name that is not granted fails the run before any namespace is maintained. Blank means every concrete grant. |
+| `L9_MEMORY_MAINTENANCE_BACKUP_ID` | id of a verified backup. Applying without this, or the dispatch `backup_id`, is refused. |
+
+The principal gets `MAINTAIN` and the read that maintenance needs, and no write, promote or
+administrator namespaces. The override is not copied into the grant. An unattended firing is a dry
+run; only a manual run with `apply` checked and a verified backup id changes anything.
 
 ## Rebuilding a projection
 
@@ -1082,7 +726,7 @@ Drained requests still pass authorization, consent, admission, idempotency, and 
 
 This section is for a local SQLite ledger. The hosted store on C1 is PostgreSQL;
 its backup, verification, restore test and live restore are in
-[Hosted Memory on C1, section D](#d-backup-verify-and-restore-test).
+[Hosted Memory on C1](#backup-verify-and-restore-test).
 
 Back up:
 

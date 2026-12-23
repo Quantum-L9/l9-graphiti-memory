@@ -10,10 +10,11 @@
 
 """What the hosted Memory profile must say, beyond what the l9-deploy schema allows.
 
-The l9-deploy v2 schema admits any target. The C1 Memory campaign admits one:
-the existing C1 host, the Memory hostname on external ingress, loopback 8200,
-authenticated HTTP over one required external PostgreSQL. ``violations`` names
-every departure from that, so a negative test can prove each one is caught.
+The l9-deploy v2 schema admits any target. Memory's profile admits one: the C1
+host rebuilt on 2026-12-23, the Memory hostname through a Caddy site l9-deploy
+manages, loopback 8200, authenticated HTTP over one required PostgreSQL.
+``violations`` names every departure from that, so a negative test can prove
+each one is caught.
 
 ADR-100: the hosted door is Auth0 OAuth only; signed-agent HMAC and static
 bearer are not hosted doors and not fallbacks. The profile pins the package's
@@ -21,19 +22,22 @@ OAuth mode (ADR-102) and the issuer where a stored value cannot override them;
 the subject grants and actor bindings (ADR-103) are operator data that arrive
 only in the rendered runtime.env (issue #108).
 
-The secret-store project is resolved by exact slug, and the deploy user is the
-non-root ``actions`` (operator decision 2026-11-13).
+The secret-store project is resolved by exact slug, and the deploy user is
+l9-deploy's non-root ``l9deploy``.
 
 The database is a dedicated PostgreSQL 16 container on C1's ``l9-runtime``
 Docker network with no published host port (operator decision 2026-11-13), so
-its name resolves only on that network. ``_data_plane_violations`` pins what
+its name resolves only on that network. It and Neo4j are declared as host
+prerequisites, because the host starts with an empty disk and nobody logs in to
+it: ``_prerequisite_violations`` pins what the release and the data load expect
+to find there. ``_data_plane_violations`` pins what
 follows from that: the probe and the dump run where the name resolves, the DSN
 is read only from the running release container and never reaches the profile
 or a command line, the dump comes from one pinned PostgreSQL 16 image rather
 than the host's unpinned client, it lands where ``l9-backup-verify`` expects
 it, and the restore test never touches the live database.
 
-The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@8e77f99
+The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@b7b6c7e
 (``tests/fixtures/l9_deploy_v2``); l9-deploy remains its owner.
 """
 
@@ -52,10 +56,10 @@ from l9_graphite_memory.version import PACKAGE_VERSION
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / ".l9" / "deployment.yaml"
 SCHEMAS = ROOT / "tests" / "fixtures" / "l9_deploy_v2"
-SCHEMA_SOURCE = "Quantum-L9/l9-deploy@8e77f999d1e97cbb3f62ea693b9692c362604d5f"
+SCHEMA_SOURCE = "Quantum-L9/l9-deploy@b7b6c7e36a3aa0e250c7b20df328d29b162c562a"
 SCHEMA_DIGESTS = {
     "deployment-profile.schema.json": (
-        "81be321b81797888f405d6c941ee599f6956efc9f698eba3b690dc4105348ffa"
+        "d13df3d7686c4b4ba67325478395fa961680b118bb35fb0c06bbc95fa56daa5b"
     ),
     "health-probe.schema.json": (
         "29fa30016c31e43e4901b979e7d4ea4e5e3f237412afe2381a08fa264eb3d5b1"
@@ -66,6 +70,10 @@ SCHEMA_DIGESTS = {
 READYZ_VERSION_FIELD = "package_version"
 
 C1_ADDRESS = "46.62.243.82"
+# The host's SSH key since the rebuild of 2026-12-23. With any other key l9-deploy
+# refuses to connect.
+C1_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnH8nkPwtKzBmtyQaw0/KyG3cbi5KF43H1Av/x58ql8"
+C1_HOST_KEY_FINGERPRINT = "SHA256:5sS3uc2n+JGw8dTecHLjuxXfx10xGXb3lulw8tntOMo"
 L9_MEMORY_VM_ADDRESS = "89.167.34.78"  # a different server; never this profile's target
 HOSTNAME = "memory.quantumaipartners.com"
 HOST_PORT = 8200
@@ -86,7 +94,7 @@ REQUIRED_ENVIRONMENT = {
     "L9_MEMORY_PROJECTION_RUNTIME": "manifest",
     "L9_MEMORY_PROJECTION_MANIFEST": "/etc/l9-memory/projections/facts-v9.yaml",
     "L9_MEMORY_GRAPH_BACKEND": "neo4j",
-    "L9_MEMORY_GRAPH_NEO4J_URI": "bolt://l9-memory-graph-neo4j:7687",
+    "L9_MEMORY_GRAPH_NEO4J_URI": "bolt://l9-graphiti-memory-neo4j:7687",
     "L9_MEMORY_GRAPH_NEO4J_DATABASE": "neo4j",
     "L9_MEMORY_GRAPH_NEO4J_USER": "neo4j",
     "GRAPHITI_MCP_URL": "http://l9-graphiti-mcp:8000",
@@ -103,8 +111,8 @@ OPERATOR_DATA_SETTINGS = ("L9_MEMORY_OAUTH_GRANTS_JSON", "L9_MEMORY_OAUTH_ACTORS
 # The Infisical project is named l9-graphite-memory; l9-deploy resolves it by
 # exact slug, and no project has the slug l9-graphiti-memory.
 SECRETS_PROJECT_SLUG = "l9-graphite-memory-4b-bv"
-# Operator decision 2026-11-13: a non-root deploy user.
-DEPLOY_USER = "actions"
+# The one account l9-deploy's hosts admit over SSH, and never root.
+DEPLOY_USER = "l9deploy"
 
 # The data plane: one database container on the runtime network, no host port.
 RELEASE_CONTAINER = "l9-graphiti-memory-app-1"  # l9-deploy names it <project.id>-app-1
@@ -115,6 +123,13 @@ DSN_SETTING = "L9_MEMORY_POSTGRES_DSN"
 POSTGRES_IMAGE = (
     "postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97"
 )
+# As a declared container names it: l9-deploy's image pattern has no tag.
+POSTGRES_CONTAINER_IMAGE = POSTGRES_IMAGE.replace(":16@", "@")
+POSTGRES_CONTAINER = "l9-graphiti-memory-postgres"
+NEO4J_CONTAINER = "l9-graphiti-memory-neo4j"
+# recovery/memory.toml in l9-deploy loads the old records into this database.
+DATABASE = "l9_memory"
+NEO4J_PASSWORD_SETTING = "L9_MEMORY_GRAPH_NEO4J_PASSWORD"
 BACKUP_DIRECTORY = "/srv/l9/backups/{project}/{environment}"
 BACKUP_FILE = "{request_id}.sql.gz"
 BACKUP_VERIFY_TOOL = "/usr/local/sbin/l9-backup-verify"
@@ -268,6 +283,64 @@ def _data_plane_violations(profile: dict[str, Any]) -> list[str]:
     return found
 
 
+def _prerequisite_violations(target: dict[str, Any]) -> list[str]:
+    """Departures from: PostgreSQL and Neo4j come up by themselves on an empty host."""
+
+    found: list[str] = []
+    prerequisites = target.get("host", {}).get("prerequisites", {})
+    containers = {item["name"]: item for item in prerequisites.get("containers", [])}
+    volumes = {item["name"] for item in prerequisites.get("volumes", [])}
+
+    def require(condition: bool, message: str) -> None:
+        if not condition:
+            found.append(message)
+
+    require(
+        [item.get("name") for item in prerequisites.get("networks", [])] == [RUNTIME_NETWORK],
+        f"the host must provide the {RUNTIME_NETWORK} network",
+    )
+    require(
+        set(containers) == {POSTGRES_CONTAINER, NEO4J_CONTAINER},
+        "the host must run exactly the PostgreSQL and Neo4j containers",
+    )
+    for name, data_path in (
+        (POSTGRES_CONTAINER, "/var/lib/postgresql/data"),
+        (NEO4J_CONTAINER, "/data"),
+    ):
+        container = containers.get(name, {})
+        require(container.get("network") == RUNTIME_NETWORK, f"{name} must join {RUNTIME_NETWORK}")
+        durable = [
+            mount["source"]
+            for mount in container.get("mounts", [])
+            if mount["type"] == "volume" and mount["target"] == data_path
+        ]
+        require(
+            len(durable) == 1 and set(durable) <= volumes,
+            f"{name} must keep its data in a declared volume",
+        )
+    postgres = containers.get(POSTGRES_CONTAINER, {})
+    require(
+        postgres.get("image") == POSTGRES_CONTAINER_IMAGE,
+        "the database must run the image its backup and restore test run",
+    )
+    require(
+        postgres.get("bootstrap")
+        == {
+            "kind": "postgresql-database",
+            "role": DATABASE,
+            "database": DATABASE,
+            "dsn_env": DSN_SETTING,
+        },
+        f"the database must be created from {DSN_SETTING}",
+    )
+    require(
+        containers.get(NEO4J_CONTAINER, {}).get("bootstrap", {}).get("password_env")
+        == NEO4J_PASSWORD_SETTING,
+        f"Neo4j must take its password from {NEO4J_PASSWORD_SETTING}",
+    )
+    return found
+
+
 def violations(profile: dict[str, Any]) -> list[str]:
     """Every way ``profile`` departs from the hosted Memory carrier contract."""
 
@@ -341,6 +414,7 @@ def violations(profile: dict[str, Any]) -> list[str]:
     server = target.get("server", {})
     require(server.get("address") == C1_ADDRESS, f"target must be C1 {C1_ADDRESS}")
     require(server.get("address") != L9_MEMORY_VM_ADDRESS, "target must not be the L9-Memory VM")
+    require(server.get("host_key") == C1_HOST_KEY, "the host key must be the rebuilt host's")
     ssh_user = server.get("ssh", {}).get("user")
     require(ssh_user != "root", "the deploy user must not be root")
     require(ssh_user == DEPLOY_USER, f"the deploy user must be {DEPLOY_USER}")
@@ -351,8 +425,9 @@ def violations(profile: dict[str, Any]) -> list[str]:
         target.get("host", {}).get("backup_tools") == "postgres",
         f"host.backup_tools must stay postgres: it installs {BACKUP_VERIFY_TOOL}",
     )
+    found.extend(_prerequisite_violations(target))
     ingress = target.get("ingress", {})
-    require(ingress.get("mode") == "external", "ingress must be the existing external proxy")
+    require(ingress.get("mode") == "caddy", "the host has no web server but the one l9-deploy adds")
     require(ingress.get("hostnames") == [HOSTNAME], f"hostname must be {HOSTNAME}")
     port = ingress.get("host_port")
     require(port == HOST_PORT, "host port must be 8200")

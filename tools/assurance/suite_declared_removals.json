@@ -130,6 +130,10 @@
 		{
 			"node_id": "tests/regression/test_suite_base_event_fallback.py::test_repo_validate_hands_the_event_base_to_the_release_script",
 			"reason": "Renamed to tests/regression/test_suite_base_event_fallback.py::test_release_validation_hands_the_event_base_to_the_release_script, same assertions plus the suite-base prerequisite: the recipe moved from repo-validate to its own target repo-release-validation, which ci.yml's nightly lane runs (issue #404, ADR-101 amendment 2026-12-22)."
+		},
+		{
+			"node_id": "tests/unit/test_nightly_maintenance_schedule.py::test_workflow_is_scheduled_on_both_candidate_utc_instants",
+			"reason": "Behaviour removed: the workflow has no schedule, because no runner of this public repository reaches the rebuilt server (ADR-075 amendment 2026-12-23). Replaced by tests/unit/test_nightly_maintenance_schedule.py::test_no_run_waits_for_a_runner_that_does_not_exist. The gate that admits one of the two UTC instants keeps its own tests."
 		}
 	]
 }

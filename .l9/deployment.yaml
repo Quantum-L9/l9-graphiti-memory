@@ -6,7 +6,7 @@
 # owner: memory-control-plane
 # status: candidate
 # version: 3.4.10
-# updated: 2026-11-13
+# updated: 2026-12-23
 # --- /L9_META ---
 #
 # The hosted Memory 3.0 service's deployment contract (l9.deployment-profile/v2,
@@ -61,7 +61,7 @@ runtime:
     L9_MEMORY_PROJECTION_RUNTIME: manifest
     L9_MEMORY_PROJECTION_MANIFEST: /etc/l9-memory/projections/facts-v9.yaml
     L9_MEMORY_GRAPH_BACKEND: neo4j
-    L9_MEMORY_GRAPH_NEO4J_URI: bolt://l9-memory-graph-neo4j:7687
+    L9_MEMORY_GRAPH_NEO4J_URI: bolt://l9-graphiti-memory-neo4j:7687
     L9_MEMORY_GRAPH_NEO4J_DATABASE: neo4j
     L9_MEMORY_GRAPH_NEO4J_USER: neo4j
     GRAPHITI_MCP_URL: http://l9-graphiti-mcp:8000
@@ -97,20 +97,19 @@ migrations:
   enabled: false
   backup_required: false
 storage:
-  # The release itself holds no durable state. The database's data lives in a
-  # named Docker volume the operator provisions once with the database
-  # container (RUNBOOK.md, "Hosted Memory on C1"); l9-deploy neither creates nor
-  # mounts it, so it is not declared here. Consequence: no volume carries
-  # backup_policy before_deploy and migrations are off, so a deployment plan has
-  # no pre-deploy backup step. Backups run from l9-deploy's backup-verify
-  # workflow, on the operator's schedule.
+  # The release itself holds no durable state. The databases' data lives in the
+  # named Docker volumes declared with their containers (targets.production.host
+  # .prerequisites). Consequence: no volume here carries backup_policy
+  # before_deploy and migrations are off, so a deployment plan has no pre-deploy
+  # backup step. A backup is taken only when somebody dispatches l9-deploy's
+  # Backup workflow (RUNBOOK.md, section D).
   persistent_volumes: []
 services:
   # The one canonical store: a dedicated PostgreSQL 16 container on C1, attached
-  # to the external Docker network l9-runtime with a named volume and no
-  # published host port. The operator provisions it once from the runbook;
-  # mode external means l9-deploy never does. It is not C1's loopback database
-  # (127.0.0.1:5432), which a container cannot reach.
+  # to the Docker network l9-runtime with a named volume and no published host
+  # port. "external" says that the release does not contain it: its container is
+  # declared under targets.production.host.prerequisites, and l9-deploy creates
+  # it there.
   #
   # Its DSN arrives only in the rendered runtime.env (L9_MEMORY_POSTGRES_DSN)
   # and names the database by container name, which resolves only on
@@ -219,40 +218,101 @@ secrets:
   # this exact slug (environments dev, staging, prod).
   project_slug: l9-graphite-memory-4b-bv
 targets:
-  # C1 (Hetzner server 114194366) is a shared, protected host
-  # (Cursor-Governance rules/93-c1-server-protection). Not the separate L9-Memory
-  # VM 119722208.
-  # - docker: verify checks the existing Docker runtime without changing it.
-  # - ingress: external publishes only 127.0.0.1:8200 for the host's existing
-  #   Caddy, and l9-deploy never installs or edits a Caddy site in this mode. The
-  #   /graphiti route (127.0.0.1:8100) and Cognitive Runtime (18080) are not touched.
-  # - Port 8200 is held by the legacy 2.2.0 systemd service until the separately
-  #   authorized cutover; this release must not be deployed while it still binds it.
+  # C1 (Hetzner server 114194366, rebuilt 2026-12-23) starts with an empty disk.
+  # What Memory needs there is declared below and created by the deployment;
+  # nothing is set up by hand, and nobody logs in (Quantum-L9/l9-deploy ADR 0020).
   production:
     server:
+      # l9-deploy's runner is on this same host, so the connection stays on it.
+      # Port 22 is closed to the internet.
       address: 46.62.243.82
       ssh:
-        # A non-root deploy user (operator decision 2026-11-13). actions is in
-        # the docker and l9deploy groups and escalates with sudo; the host steps
-        # this needs are in RUNBOOK.md, "Deploy user".
-        user: actions
+        user: l9deploy
         port: 22
-      # Evidence lead only: the key Quantum-L9/l9-cognitive-runtime@94348537
-      # .l9/deployment.yaml pins for this same address. It must be re-verified
-      # against the host over a trusted channel before any release is requested.
-      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICMwpLXB2J962/OrrUqXNGwiHb39e7f9jSKixo97xJxU
+      # Read on the host by a job of its own runner (l9-deploy host-ops-read.yml,
+      # probe runner-host-key), 2026-12-23. Another rebuild changes it.
+      # SHA256:5sS3uc2n+JGw8dTecHLjuxXfx10xGXb3lulw8tntOMo
+      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnH8nkPwtKzBmtyQaw0/KyG3cbi5KF43H1Av/x58ql8
     host:
-      # verify: l9-deploy checks the existing Docker runtime and refuses the host
-      # if it does not meet its floor (docker compose 2.30.0 or newer); it never
-      # installs or upgrades Docker here.
+      # verify: the host's Docker belongs to l9-deploy's own playbooks for this
+      # server; this contract checks it and never reinstalls it.
       docker: verify
-      # Stays postgres for /usr/local/sbin/l9-backup-verify, which the verify and
-      # restore-test commands call. The same setting also installs
-      # l9-postgres-backup and the distribution's postgresql-client; this
-      # profile calls neither (see backup above).
+      # Installs /usr/local/sbin/l9-backup-verify, which the verify and
+      # restore-test commands call, and the directory the dumps go to.
       backup_tools: postgres
+      # Created when absent and kept across releases (l9-deploy ADR 0014, 0022).
+      # The names carry the project id because l9-deploy accepts no other owner.
+      prerequisites:
+        networks:
+          - name: l9-runtime
+        secret_files:
+          # Neo4j's password until the bootstrap below replaces it. Made on the
+          # host and never leaving it (the image runs Neo4j as uid 7474).
+          - path: /srv/l9/secrets/l9-graphiti-memory-neo4j/initial-password
+            owner: 7474
+            group: 7474
+            mode: "0400"
+            bytes: 32
+        volumes:
+          - name: l9-graphiti-memory-postgres-data
+          - name: l9-graphiti-memory-neo4j-data
+        containers:
+          # The image the backup and the restore test use, by the same digest.
+          - name: l9-graphiti-memory-postgres
+            image: postgres@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+            network: l9-runtime
+            # The image wants a superuser password for its first start. This one is
+            # random and recorded nowhere: administration uses the server's own
+            # socket, inside the container.
+            command:
+              - sh
+              - -c
+              - POSTGRES_PASSWORD="$(head -c 32 /dev/urandom | base64)" exec docker-entrypoint.sh postgres
+            mounts:
+              - type: volume
+                source: l9-graphiti-memory-postgres-data
+                target: /var/lib/postgresql/data
+            # Creates the role and the empty database that L9_MEMORY_POSTGRES_DSN
+            # names, with its password. The service makes its own tables.
+            bootstrap:
+              kind: postgresql-database
+              role: l9_memory
+              database: l9_memory
+              dsn_env: L9_MEMORY_POSTGRES_DSN
+          # Neo4j Community 5.26.31, the qualified graph substrate. Its image
+          # downloads Graph Data Science for that version at each start; without
+          # the download it still starts, and the graph family reports unhealthy.
+          - name: l9-graphiti-memory-neo4j
+            image: neo4j@sha256:c7d25c0eeebfe125718d58b72ed5d663c85d0479047733845eb2237c67ce8069
+            network: l9-runtime
+            command:
+              - env
+              - NEO4J_PLUGINS=["graph-data-science"]
+              - NEO4J_dbms_security_procedures_unrestricted=gds.*
+              - NEO4J_dbms_security_procedures_allowlist=gds.*
+              # Without a limit Neo4j takes most of the memory of a shared host.
+              - NEO4J_server_memory_heap_max__size=1g
+              - NEO4J_server_memory_pagecache_size=512m
+              - sh
+              - -c
+              - NEO4J_AUTH="neo4j/$(tr / _ < /run/l9/initial-password)" exec /startup/docker-entrypoint.sh neo4j
+            mounts:
+              - type: volume
+                source: l9-graphiti-memory-neo4j-data
+                target: /data
+              - type: bind
+                source: /srv/l9/secrets/l9-graphiti-memory-neo4j/initial-password
+                target: /run/l9/initial-password
+                read_only: true
+            bootstrap:
+              kind: neo4j-password
+              user: neo4j
+              initial_password_file: /run/l9/initial-password
+              password_env: L9_MEMORY_GRAPH_NEO4J_PASSWORD
     ingress:
-      mode: external
+      # l9-deploy installs Caddy, routes this name to 127.0.0.1:8200, and Caddy
+      # obtains the certificate. Ports 80 and 443 must reach the host for that.
+      mode: caddy
       hostnames:
         - memory.quantumaipartners.com
       host_port: 8200
