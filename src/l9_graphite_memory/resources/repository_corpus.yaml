@@ -8,11 +8,11 @@ authority:
 projection:
   view_ref: l9.repository-view/memory-namespace-l9@1
   source_repository: Quantum-L9/.github
-  source_revision: 56e0bb2570e32f45c9df3828348212e1e48f4dcd
+  source_revision: 5d5f78c99e06dbf3521c5a0e4ba58a36b42be4ab
   sources:
     repository_registry:
       artifact_ref: l9.repository-registry/global@1
-      digest: sha256:ee2d03e6d4fc80184e5d428888db026fc4b12a013c44950e8752a129cf595afd
+      digest: sha256:03940d0a5a8ee23d1e4e0351f7bcf11a52528c39ff8b46aba9357f5e3d873eaa
     repository_classes:
       artifact_ref: l9.repository-classes/global@1
       digest: sha256:1ba62a3e03423a35a55fd08dcc53bd8ce377d5c2406da32cc741ee7a385b7cdd
@@ -223,6 +223,14 @@ repositories:
     repository: l9-cognitive-runtime
   lifecycle: current
   class_ref: l9.repository-class/l9@1
+- id: l9-command-center
+  namespace: l9-command-center
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: l9-command-center
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
 - id: l9-conformance
   namespace: l9-conformance
   coordinate:
@@ -277,6 +285,14 @@ repositories:
     provider: github
     organization: Quantum-L9
     repository: l9-devpack-compiler
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: l9-feedback-gateway
+  namespace: l9-feedback-gateway
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: l9-feedback-gateway
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: l9-goose
