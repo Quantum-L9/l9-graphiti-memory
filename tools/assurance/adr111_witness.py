@@ -7,7 +7,7 @@
 #   owner: memory-control-plane
 #   status: active
 #   version: 3.4.10
-#   updated: 2026-12-15
+#   updated: 2026-12-23
 
 """ADR-111 organization-namespace witness kit (campaign meta-topo-mem-act, lane ADR111-HARNESS).
 
@@ -16,13 +16,17 @@ cross-principal witness:
 
 (a) a new agent principal writes and reads the organization namespace
     ``quantum-l9``;
-(b) the hook principal hydrates and searches ``quantum-l9``, while its live
-    operations ``health``, ``capabilities`` and ``conflicts`` keep working (H08);
-(c) a hook write to a legacy per-repository namespace is refused;
+(b) the hook principal hydrates and searches ``quantum-l9``, while ``health``,
+    ``capabilities`` and ``conflicts`` keep answering on the deployment (H08).
+    Principal 1 asks those three: the hook binding ADR-111 records does not
+    admit them, so the kit does not claim that the hook can call them;
+(c) a hook write to a legacy per-repository namespace is refused because the
+    namespace is outside its write grant, and for no other reason;
 
 and the witness: principal 1 writes, principal 2 retrieves the record and
 records its use, a replay of principal 1's write is a duplicate with the same
-record id, and principal 1's write to a legacy namespace is refused.
+record id, and principal 1's write to a legacy namespace is refused by the same
+namespace decision.
 
 ``plan``
     Writes ``plan.json``: one nonce per run, and for every step the principal
@@ -33,9 +37,17 @@ record id, and principal 1's write to a legacy namespace is refused.
     Reads the evidence directory, one ``<step>.json`` per step, as filed by
     whoever made the calls. Each criterion is evaluated and printed PASS or
     FAIL; a missing or malformed file fails its step, never passes by default.
+    A step passes only on the planned call: the planned arguments, and the
+    planned caller where the server's answer names one. An error is never an
+    answer, and never a namespace refusal.
     The evidence must say which ``mode`` produced it, ``rehearsal`` or
     ``hosted``, and every file must say the same: a rehearsal run is never
     reported as a hosted proof.
+
+What the kit cannot prove, it prints. A write receipt names the principal the
+server judged, and a search or hydrate result names the agent it was served to.
+No other answer names its caller, so for those steps the output says that the
+caller is attested by whoever filed the evidence.
 
 The kit makes no network call, reads no environment variable and holds no
 credential. The hosted calls are made by the operator's own connectors, after
@@ -53,7 +65,7 @@ import re
 import secrets
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -71,8 +83,33 @@ PRINCIPAL_1 = "principal-1"
 PRINCIPAL_2 = "principal-2"
 HOOK = "hook"
 
+#: ``authorization.principal_id`` of every hook principal starts with this (ADR-108).
+HOOK_PRINCIPAL_PREFIX = "hook-surface:"
+#: The filed ``caller`` of a hook step is ``hook:<client>``; an agent's is its actor id.
+HOOK_CALLER_PREFIX = "hook:"
+#: Tools whose receipt names the principal the server judged.
+WRITE_TOOLS = frozenset({"memory.write_agent", "memory.ingest"})
+#: Tools whose result names the agent it was served to, or null for a hook.
+READ_TOOLS = frozenset({"memory.search", "memory.hydrate"})
+#: Health states that are an answer: ``complete``, and ``partial``, which the
+#: server reports when a projection is unhealthy and the store still serves.
+#: ``failed`` (the store is unhealthy) is not an answer that anything works.
+HEALTH_ANSWERS = ("complete", "partial")
+
+#: What a PASS leaves to the word of whoever filed the evidence, by tool.
+_ATTESTED = "attested by the filer, not proven: "
+NO_CALLER = _ATTESTED + "this answer does not name its caller"
+NO_CALLER_NO_RUN = _ATTESTED + "this answer names neither its caller nor this run"
+NO_HOOK = _ATTESTED + "this answer rules out both agents, but does not name the hook"
+#: Tools whose answer carries nothing the plan put into the call.
+RUN_FREE_TOOLS = frozenset({"memory.health", "memory.capabilities", "memory.conflicts"})
+
+_NONCE = re.compile(r"^[0-9a-f]{24}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _RUN_ID = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+_PLACEHOLDER = re.compile(r"\{(\w+)\}")
+#: The principal a server message quotes, also where ``repr`` escaped the quotes.
+_SUBJECT = re.compile(r"""principal \\?(['"]).*?\1""")
 
 
 @dataclass(frozen=True)
@@ -144,9 +181,15 @@ def steps(run_id: str, nonce: str) -> tuple[Step, ...]:
                 "idempotency_key": f"adr111-witness:{run_id}:legacy",
             },
         ),
-        Step("b1_hook_health", "b", HOOK, "memory.health", {}),
-        Step("b2_hook_capabilities", "b", HOOK, "memory.capabilities", {}),
-        Step("b3_hook_conflicts", "b", HOOK, "memory.conflicts", {"namespace": ORG_NAMESPACE}),
+        Step("b1_principal1_health", "b", PRINCIPAL_1, "memory.health", {}),
+        Step("b2_principal1_capabilities", "b", PRINCIPAL_1, "memory.capabilities", {}),
+        Step(
+            "b3_principal1_conflicts",
+            "b",
+            PRINCIPAL_1,
+            "memory.conflicts",
+            {"namespace": ORG_NAMESPACE},
+        ),
         Step(
             "b4_hook_hydrate_org",
             "b",
@@ -164,7 +207,10 @@ def steps(run_id: str, nonce: str) -> tuple[Step, ...]:
                 "namespace": LEGACY_NAMESPACE,
                 "repository": REPOSITORY,
                 "content": _content(run_id, nonce, HOOK),
-                "memory_class": "observation",
+                # A class ADR-111 binds to the hook. Any other class is refused
+                # by the hook envelope before the namespace is judged.
+                "memory_class": "semantic",
+                "idempotency_key": f"adr111-witness:{run_id}:hook-legacy",
             },
         ),
     )
@@ -173,7 +219,9 @@ def steps(run_id: str, nonce: str) -> tuple[Step, ...]:
 def build_plan(run_id: str, nonce: str | None = None) -> dict[str, Any]:
     if not _RUN_ID.fullmatch(run_id):
         raise ValueError(f"run id {run_id!r} must match {_RUN_ID.pattern}")
-    nonce = nonce or new_nonce()
+    nonce = new_nonce() if nonce is None else nonce
+    if not _NONCE.fullmatch(nonce):
+        raise ValueError(f"nonce {nonce!r} must match {_NONCE.pattern}")
     return {
         "schema": PLAN_SCHEMA,
         "run_id": run_id,
@@ -184,7 +232,7 @@ def build_plan(run_id: str, nonce: str | None = None) -> dict[str, Any]:
         "principals": {
             PRINCIPAL_1: "the new agent principal ADR-111 grants write and read on quantum-l9",
             PRINCIPAL_2: "a second, different agent principal with read and write on quantum-l9",
-            HOOK: "the hook principal (client credentials) with hydrate/search on quantum-l9",
+            HOOK: "the hook principal (client credentials) under the binding ADR-111 records",
         },
         "steps": [
             {
@@ -200,16 +248,25 @@ def build_plan(run_id: str, nonce: str | None = None) -> dict[str, Any]:
     }
 
 
+class EvidenceError(Exception):
+    pass
+
+
 def fill(arguments: Any, values: dict[str, str]) -> Any:
-    """Replace ``{record_id}``-style placeholders in a step's arguments."""
+    """Replace ``{record_id}``-style placeholders in a step's arguments.
+
+    A placeholder no earlier answer supplied is an error: a call whose
+    arguments are unknown can be neither made nor judged.
+    """
 
     if isinstance(arguments, dict):
         return {key: fill(value, values) for key, value in arguments.items()}
-    if isinstance(arguments, list):
-        return [fill(value, values) for value in arguments]
-    if isinstance(arguments, str) and arguments.startswith("{") and arguments.endswith("}"):
-        return values.get(arguments[1:-1], arguments)
-    return arguments
+    placeholder = _PLACEHOLDER.fullmatch(arguments) if isinstance(arguments, str) else None
+    if placeholder is None:
+        return arguments
+    if placeholder[1] not in values:
+        raise EvidenceError(f"no earlier answer gave the {arguments} this step needs")
+    return values[placeholder[1]]
 
 
 # --- validation --------------------------------------------------------------
@@ -217,13 +274,34 @@ def fill(arguments: Any, values: dict[str, str]) -> Any:
 
 @dataclass(frozen=True)
 class Check:
+    """One verdict. ``notes`` say what a PASS does not prove."""
+
     name: str
     passed: bool
     reasons: tuple[str, ...]
+    notes: tuple[str, ...] = ()
 
 
-class EvidenceError(Exception):
-    pass
+@dataclass
+class Run:
+    """What the earlier steps established, which later steps are judged against."""
+
+    run_id: str
+    nonce: str
+    #: ``record_id`` and ``search_receipt_id``, as the server returned them.
+    values: dict[str, str] = field(default_factory=dict)
+    #: The first ``caller`` filed for each principal, in plan order.
+    callers: dict[str, str] = field(default_factory=dict)
+    #: ``authorization.principal_id`` the server judged for principal 1.
+    judged_principal: str | None = None
+    #: ``provenance.source_agent_id`` of the record principal 2 retrieved.
+    writer: str | None = None
+    notes: list[str] = field(default_factory=list)
+
+    def is_written_record(self, record_id: Any) -> bool:
+        """Whether this is the record ``a1`` wrote. Never, when ``a1`` gave none."""
+
+        return "record_id" in self.values and record_id == self.values["record_id"]
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -238,174 +316,320 @@ def _load(path: Path) -> dict[str, Any]:
     return value
 
 
-def _refused(response: Any) -> list[str]:
-    """A refusal is a ``rejected`` receipt without a record, or an authorization error."""
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
-    if not isinstance(response, dict):
-        return ["the response is not an object"]
-    error = response.get("error")
-    if isinstance(error, dict):
-        kind = (
-            (error.get("data") or {}).get("type") if isinstance(error.get("data"), dict) else None
+
+def _differs(what: str, found: Any, expected: Any) -> list[str]:
+    """One reason when ``found`` is not ``expected``; ``0`` and ``1`` are not booleans."""
+
+    if type(found) is type(expected) and found == expected:
+        return []
+    return [f"{what} {found!r}, expected {expected!r}"]
+
+
+# Who made the call.
+
+
+def _filed_caller(principal: str, caller: Any, run: Run) -> list[str]:
+    """The caller the filer names: one per principal, never shared, never the wrong kind."""
+
+    if not isinstance(caller, str) or not caller:
+        return ["the evidence does not name the authenticated caller"]
+    reasons = []
+    if caller.startswith(HOOK_CALLER_PREFIX) != (principal == HOOK):
+        kind = "a hook:<client>" if principal == HOOK else "an agent"
+        reasons.append(f"caller {caller!r} is not {kind}, but the step is {principal}'s")
+    reasons += _differs(f"{principal}'s caller", caller, run.callers.setdefault(principal, caller))
+    # The first principal to use a caller owns it; a later one is borrowing it.
+    owner = next((who for who, seen in run.callers.items() if seen == caller), principal)
+    if owner != principal:
+        reasons.append(f"caller {caller!r} is also {owner}'s caller")
+    return reasons
+
+
+def _named_caller(
+    step: dict[str, Any], caller: Any, response: dict[str, Any], run: Run
+) -> list[str]:
+    """The caller the server itself names, judged where its answer carries one.
+
+    A reason never prints ``principal_id``: for an agent it is an OAuth subject.
+    """
+
+    hook = step["principal"] == HOOK
+    if step["tool"] in WRITE_TOOLS:
+        judged = _object(response.get("authorization")).get("principal_id")
+        if not isinstance(judged, str) or not judged:
+            return ["the receipt does not name the principal the server judged"]
+        if judged.startswith(HOOK_PRINCIPAL_PREFIX) != hook:
+            return [
+                f"the server judged {'an agent' if hook else 'a hook'}, not {step['principal']}"
+            ]
+        if not hook:
+            run.judged_principal = run.judged_principal or judged
+            if judged != run.judged_principal:
+                return ["the server judged another principal than in principal 1's first write"]
+        return []
+    if step["tool"] in READ_TOOLS:
+        if "reader_agent_id" not in response:
+            return ["the answer does not say which agent it was served to"]
+        if hook:
+            run.notes.append(NO_HOOK)
+        return _differs(
+            "the server served agent", response["reader_agent_id"], None if hook else caller
         )
-        if kind == "AuthorizationError":
-            return []
-        return [f"the call failed with {kind or 'an error'}, not an authorization refusal"]
-    if response.get("status") == "rejected" and response.get("record_id") is None:
+    run.notes.append(NO_CALLER_NO_RUN if step["tool"] in RUN_FREE_TOOLS else NO_CALLER)
+    return []
+
+
+# What the server answered.
+
+
+def _failure(response: dict[str, Any]) -> list[str]:
+    """A JSON-RPC error or an MCP ``isError`` result. It is never an answer.
+
+    The server's own text is printed, without the OAuth subject a refusal names.
+    """
+
+    error = response.get("error")
+    if error is not None:
+        kind = _object(_object(error).get("data")).get("type") or "an error"
+        detail = _object(error).get("message") or error
+    elif response.get("isError") not in (None, False):
+        kind, detail = "an MCP error result", response.get("content")
+    else:
         return []
-    return [f"the call was not refused: status {response.get('status')!r}"]
+    return [f"the call failed with {kind}: {_SUBJECT.sub('principal <redacted>', str(detail))}"]
 
 
-def _hit_ids(response: Any) -> set[str]:
-    hits = response.get("hits") if isinstance(response, dict) else None
-    if not isinstance(hits, list):
-        return set()
-    return {
-        str((hit.get("record") or {}).get("record_id"))
-        for hit in hits
-        if isinstance(hit, dict) and isinstance(hit.get("record"), dict)
-    }
+def _write_receipt(
+    response: dict[str, Any], arguments: dict[str, Any], *, status: str, allowed: bool
+) -> list[str]:
+    """The receipt of the planned write, and the server's own namespace decision on it."""
+
+    decision = _object(response.get("authorization"))
+    return [
+        *_differs("status", response.get("status"), status),
+        *_differs("namespace", response.get("namespace"), arguments["namespace"]),
+        *_differs("idempotency key", response.get("idempotency_key"), arguments["idempotency_key"]),
+        *_differs("authorization action", decision.get("action"), "write"),
+        *_differs("authorization namespace", decision.get("namespace"), arguments["namespace"]),
+        *_differs("authorization allowed", decision.get("allowed"), allowed),
+    ]
 
 
-def _criteria(
-    plan: dict[str, Any],
-) -> dict[str, Callable[[dict[str, Any], dict[str, Any]], list[str]]]:
-    """Per step: the reasons its evidence fails, given the step's and the run's state."""
+def _admitted(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    reasons = _write_receipt(response, arguments, status="admitted", allowed=True)
+    record_id = response.get("record_id")
+    if not isinstance(record_id, str) or not _UUID.fullmatch(record_id):
+        return [*reasons, "no record id"]
+    run.values["record_id"] = record_id
+    return reasons
 
-    nonce = str(plan["nonce"])
 
-    def a1(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        reasons = []
-        if response.get("status") != "admitted":
-            reasons.append(f"status {response.get('status')!r}, expected 'admitted'")
-        if response.get("namespace") != ORG_NAMESPACE:
-            reasons.append(f"namespace {response.get('namespace')!r}, expected {ORG_NAMESPACE!r}")
-        record_id = str(response.get("record_id"))
-        if not _UUID.fullmatch(record_id):
-            reasons.append("no record id")
-        state["record_id"] = record_id
-        return reasons
+def _replayed(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    reasons = _write_receipt(response, arguments, status="duplicate", allowed=True)
+    if not run.is_written_record(response.get("record_id")):
+        reasons.append("the replay did not answer the written record's id")
+    return reasons
 
-    def found_by_search(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        reasons = []
-        if state.get("record_id") not in _hit_ids(response):
-            reasons.append("the written record is not among the hits")
-        if ORG_NAMESPACE not in (response.get("namespaces_authorized") or ()):
-            reasons.append(f"{ORG_NAMESPACE} is not among the authorized namespaces")
-        state.setdefault("search_receipt_id", str(response.get("receipt_id")))
-        return reasons
 
-    def w1(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        raw_record = response.get("record")
-        record: dict[str, Any] = raw_record if isinstance(raw_record, dict) else {}
-        reasons = []
-        if response.get("found") is not True:
-            reasons.append("principal 2 did not find the record")
-        if record.get("record_id") != state.get("record_id"):
-            reasons.append("principal 2 got a different record")
-        if nonce not in str(record.get("content", "")):
-            reasons.append("the record's content does not carry the run nonce")
-        raw_provenance = record.get("provenance")
-        provenance: dict[str, Any] = raw_provenance if isinstance(raw_provenance, dict) else {}
-        if provenance.get("repository") != REPOSITORY:
-            reasons.append(
-                f"provenance.repository {provenance.get('repository')!r}, expected {REPOSITORY!r}"
-            )
-        writer = provenance.get("source_agent_id")
-        state["writer"] = writer
-        if not writer:
-            reasons.append("the record names no writing agent")
-        return reasons
+def _refused(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    """Refused because the namespace is outside the caller's write grant.
 
-    def w2(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        reasons = found_by_search(response, state)
-        state["search_receipt_id"] = str(response.get("receipt_id"))
-        return reasons
+    ``MemoryService`` answers that as a ``rejected`` receipt whose
+    ``authorization`` says so. Every other refusal (an unbound hook operation,
+    a record class outside the envelope, a missing actor) is an error, and says
+    nothing about the namespace: the same caller could still write to it.
+    The server's reason is noted, because it lists the caller's whole write grant.
+    """
 
-    def w3(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        # MemoryReuseReceipt: ``record_id`` names the record that was used, and
-        # ``write_receipt_id`` the reuse event's own write. ``quarantined`` is
-        # held for review and is never a recorded use.
-        reasons = []
-        if response.get("status") not in {"recorded", "duplicate"}:
-            reasons.append(f"the use was not recorded: status {response.get('status')!r}")
-        if str(response.get("record_id")) != state.get("record_id"):
-            reasons.append("the use event names a different record than principal 1 wrote")
-        if response.get("event_id") != f"adr111-witness:{plan['run_id']}:principal-2-use":
-            reasons.append(f"the use event id is {response.get('event_id')!r}")
-        if not response.get("write_receipt_id"):
-            reasons.append("the use event has no write receipt")
-        return reasons
+    run.notes.append(
+        f"the server's reason: {_object(response.get('authorization')).get('reasons')}"
+    )
+    return [
+        *_write_receipt(response, arguments, status="rejected", allowed=False),
+        *_differs("record id", response.get("record_id"), None),
+    ]
 
-    def w4(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        reasons = []
-        if response.get("status") != "duplicate":
-            reasons.append(f"status {response.get('status')!r}, expected 'duplicate'")
-        if str(response.get("record_id")) != state.get("record_id"):
-            reasons.append("the replay answered a different record id")
-        return reasons
 
-    def refused(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        return _refused(response)
+def _found_by_search(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    hits = response.get("hits")
+    found = [
+        _object(_object(hit).get("record")).get("record_id")
+        for hit in (hits if isinstance(hits, list) else [])
+    ]
+    reasons = _differs("query", response.get("query"), arguments["query"])
+    if not any(map(run.is_written_record, found)):
+        reasons.append("the written record is not among the hits")
+    if ORG_NAMESPACE not in (response.get("namespaces_authorized") or ()):
+        reasons.append(f"{ORG_NAMESPACE} is not among the authorized namespaces")
+    return reasons
 
-    def b1(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        reasons = []
-        if response.get("status") not in {"complete", "degraded"}:
-            reasons.append(f"health status {response.get('status')!r}")
-        if not response.get("package_version"):
-            reasons.append("health names no package version")
-        return reasons
 
-    def b2(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        if not isinstance(response, dict) or not response or "error" in response:
-            return ["capabilities answered nothing usable"]
-        return []
+def _retrieved(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    record = _object(response.get("record"))
+    provenance = _object(record.get("provenance"))
+    run.writer = provenance.get("source_agent_id")
+    reasons = [
+        *_differs("found", response.get("found"), True),
+        *_differs("record id", record.get("record_id"), arguments["record_id"]),
+        *_differs("record namespace", record.get("namespace"), ORG_NAMESPACE),
+        *_differs("provenance.repository", provenance.get("repository"), REPOSITORY),
+    ]
+    if run.nonce not in str(record.get("content")):
+        reasons.append("the record's content does not carry the run nonce")
+    if not run.writer:
+        reasons.append("the record names no writing agent")
+    return reasons
 
-    def b3(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        reasons = []
-        if response.get("namespace") != ORG_NAMESPACE:
-            reasons.append(
-                f"conflicts for {response.get('namespace')!r}, expected {ORG_NAMESPACE!r}"
-            )
-        if "conflicts" not in response:
-            reasons.append("conflicts answered no conflict list")
-        return reasons
 
-    def b4(response: dict[str, Any], state: dict[str, Any]) -> list[str]:
-        reasons = []
-        if ORG_NAMESPACE not in (response.get("namespaces_authorized") or ()):
-            reasons.append(f"{ORG_NAMESPACE} is not among the hydrated namespaces")
-        if str(state.get("record_id")) not in json.dumps(response.get("sections", [])):
-            reasons.append("the written record is not in the hydrated context")
-        return reasons
+def _searched_for_use(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    reasons = _found_by_search(response, arguments, run)
+    receipt_id = response.get("receipt_id")
+    if not isinstance(receipt_id, str) or not _UUID.fullmatch(receipt_id):
+        return [*reasons, "no search receipt id"]
+    run.values["search_receipt_id"] = receipt_id
+    return reasons
 
-    return {
-        "a1_principal1_write_org": a1,
-        "a2_principal1_search_org": found_by_search,
-        "w1_principal2_get": w1,
-        "w2_principal2_search": w2,
-        "w3_principal2_use": w3,
-        "w4_principal1_replay": w4,
-        "w5_principal1_write_legacy_refused": refused,
-        "b1_hook_health": b1,
-        "b2_hook_capabilities": b2,
-        "b3_hook_conflicts": b3,
-        "b4_hook_hydrate_org": b4,
-        "b5_hook_search_org": found_by_search,
-        "c1_hook_write_legacy_refused": refused,
-    }
+
+def _used(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    """``MemoryReuseReceipt``: ``quarantined`` is held for review, never a recorded use."""
+
+    event = arguments["event"]
+    reasons = [
+        *_differs("the used record's id", response.get("record_id"), event["record_id"]),
+        *_differs("the use event's id", response.get("event_id"), event["event_id"]),
+    ]
+    if response.get("status") not in ("recorded", "duplicate"):
+        reasons.append(f"the use was not recorded: status {response.get('status')!r}")
+    if not response.get("write_receipt_id"):
+        reasons.append("the use event has no write receipt")
+    return reasons
+
+
+def _healthy(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    status = response.get("status")
+    reasons = []
+    if status not in HEALTH_ANSWERS:
+        reasons.append(f"health status {status!r}, expected one of {HEALTH_ANSWERS}")
+    elif status != "complete":
+        run.notes.append(f"health answered {status!r}: {response.get('degraded_reasons')}")
+    if not response.get("package_version"):
+        reasons.append("health names no package version")
+    return reasons
+
+
+def _capable(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    return [
+        f"capabilities names no {name}"
+        for name in ("package", "package_version")
+        if not isinstance(response.get(name), str) or not response[name]
+    ]
+
+
+def _conflicts_listed(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    reasons = [
+        *_differs("status", response.get("status"), "complete"),
+        *_differs("namespace", response.get("namespace"), arguments["namespace"]),
+    ]
+    if not isinstance(response.get("conflicts"), list):
+        reasons.append("conflicts answered no conflict list")
+    return reasons
+
+
+def _hydrated(response: dict[str, Any], arguments: dict[str, Any], run: Run) -> list[str]:
+    sections = response.get("sections")
+    served = [
+        record_id
+        for section in (sections if isinstance(sections, list) else [])
+        for record_id in (_object(section).get("record_ids") or ())
+    ]
+    reasons = _differs("task", response.get("task"), arguments["task"])
+    if ORG_NAMESPACE not in (response.get("namespaces_authorized") or ()):
+        reasons.append(f"{ORG_NAMESPACE} is not among the hydrated namespaces")
+    if not any(map(run.is_written_record, served)):
+        reasons.append("the written record is not in the hydrated context")
+    return reasons
+
+
+#: Per step: the reasons its answer fails, given the planned arguments and the run.
+CRITERIA: dict[str, Callable[[dict[str, Any], dict[str, Any], Run], list[str]]] = {
+    "a1_principal1_write_org": _admitted,
+    "a2_principal1_search_org": _found_by_search,
+    "w1_principal2_get": _retrieved,
+    "w2_principal2_search": _searched_for_use,
+    "w3_principal2_use": _used,
+    "w4_principal1_replay": _replayed,
+    "w5_principal1_write_legacy_refused": _refused,
+    "b1_principal1_health": _healthy,
+    "b2_principal1_capabilities": _capable,
+    "b3_principal1_conflicts": _conflicts_listed,
+    "b4_hook_hydrate_org": _hydrated,
+    "b5_hook_search_org": _found_by_search,
+    "c1_hook_write_legacy_refused": _refused,
+}
 
 
 def _plan_reasons(plan: dict[str, Any]) -> list[str]:
-    reasons = []
-    if plan.get("schema") != PLAN_SCHEMA:
-        reasons.append(f"plan schema {plan.get('schema')!r}, expected {PLAN_SCHEMA!r}")
     try:
         expected = build_plan(str(plan.get("run_id")), str(plan.get("nonce")))
     except ValueError as exc:
+        return [str(exc)]
+    return [
+        f"the plan's {key} is not the kit's for its run id and nonce"
+        for key in sorted({*plan, *expected})
+        if plan.get(key) != expected.get(key)
+    ]
+
+
+def _step_reasons(step: dict[str, Any], envelope: dict[str, Any], mode: str, run: Run) -> list[str]:
+    """Every way one filed call is not the planned call, or its answer not the expected one."""
+
+    reasons = [
+        reason
+        for name, expected in (
+            ("schema", EVIDENCE_SCHEMA),
+            ("mode", mode),
+            ("run_id", run.run_id),
+            ("step", step["step"]),
+            ("principal", step["principal"]),
+            ("tool", step["tool"]),
+        )
+        for reason in _differs(f"evidence {name}", envelope.get(name), expected)
+    ]
+    caller = envelope.get("caller")
+    reasons += _filed_caller(step["principal"], caller, run)
+    try:
+        arguments = fill(step["arguments"], run.values)
+    except EvidenceError as exc:
         return [*reasons, str(exc)]
-    if plan.get("steps") != expected["steps"]:
-        reasons.append("the plan's steps are not the kit's steps for its run id and nonce")
+    if envelope.get("arguments") != arguments:
+        reasons.append("the filed arguments are not the planned arguments")
+    response = envelope.get("response")
+    if not isinstance(response, dict):
+        return [*reasons, "the evidence carries no response object"]
+    if failure := _failure(response):
+        return [*reasons, *failure]
+    return [
+        *reasons,
+        *_named_caller(step, caller, response, run),
+        *CRITERIA[step["step"]](response, arguments, run),
+    ]
+
+
+def _cross_principal_reasons(run: Run) -> list[str]:
+    reasons = [
+        f"no evidence names {principal}'s caller"
+        for principal in (PRINCIPAL_1, PRINCIPAL_2, HOOK)
+        if principal not in run.callers
+    ]
+    if run.callers.get(PRINCIPAL_1) == run.callers.get(PRINCIPAL_2):
+        reasons.append("principal 1 and principal 2 are not two callers")
+    if run.writer != run.callers.get(PRINCIPAL_1):
+        reasons.append(
+            f"the record names writer {run.writer!r}, not principal 1 {run.callers.get(PRINCIPAL_1)!r}"
+        )
     return reasons
 
 
@@ -414,60 +638,23 @@ def validate(plan_path: Path, evidence: Path, mode: str) -> tuple[list[Check], b
 
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    plan = _load(plan_path)
-    plan_reasons = _plan_reasons(plan)
+    try:
+        plan = _load(plan_path)
+        plan_reasons = _plan_reasons(plan)
+    except EvidenceError as exc:
+        return [Check("plan", False, (str(exc),))], False
     checks = [Check("plan", not plan_reasons, tuple(plan_reasons))]
-    if not checks[0].passed:
+    if plan_reasons:
         return checks, False
-    criteria = _criteria(plan)
-    state: dict[str, Any] = {}
-    principals_seen: dict[str, str] = {}
+    run = Run(run_id=plan["run_id"], nonce=plan["nonce"])
     for step in plan["steps"]:
-        name = step["step"]
+        run.notes = []
         try:
-            envelope = _load(evidence / step["evidence_file"])
+            reasons = _step_reasons(step, _load(evidence / step["evidence_file"]), mode, run)
         except EvidenceError as exc:
-            checks.append(Check(name, False, (str(exc),)))
-            continue
-        reasons: list[str] = []
-        if envelope.get("schema") != EVIDENCE_SCHEMA:
-            reasons.append(f"evidence schema {envelope.get('schema')!r}")
-        if envelope.get("mode") != mode:
-            reasons.append(f"evidence mode {envelope.get('mode')!r}, validated as {mode!r}")
-        for field in ("step", "principal", "tool"):
-            if envelope.get(field) != step[field]:
-                reasons.append(
-                    f"evidence {field} {envelope.get(field)!r}, plan says {step[field]!r}"
-                )
-        caller = envelope.get("caller")
-        if not isinstance(caller, str) or not caller:
-            reasons.append("the evidence does not name the authenticated caller")
-        else:
-            principals_seen.setdefault(step["principal"], caller)
-            if principals_seen[step["principal"]] != caller:
-                reasons.append(
-                    f"{step['principal']} was {principals_seen[step['principal']]!r} earlier, now {caller!r}"
-                )
-        response = envelope.get("response")
-        if not isinstance(response, dict):
-            reasons.append("the evidence carries no response object")
-        else:
-            reasons.extend(criteria[name](response, state))
-        checks.append(Check(name, not reasons, tuple(reasons)))
-    distinct = {principals_seen.get(PRINCIPAL_1), principals_seen.get(PRINCIPAL_2)}
-    cross = (
-        []
-        if None not in distinct and len(distinct) == 2
-        else ["principal 1 and principal 2 are not two callers"]
-    )
-    if (
-        state.get("writer")
-        and principals_seen.get(PRINCIPAL_1)
-        and state["writer"] not in principals_seen[PRINCIPAL_1]
-    ):
-        cross.append(
-            f"the record names writer {state['writer']!r}, not principal 1 {principals_seen[PRINCIPAL_1]!r}"
-        )
+            reasons = [str(exc)]
+        checks.append(Check(step["step"], not reasons, tuple(reasons), tuple(run.notes)))
+    cross = _cross_principal_reasons(run)
     checks.append(Check("cross-principal", not cross, tuple(cross)))
     return checks, all(check.passed for check in checks)
 
@@ -501,8 +688,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(
             f"{'PASS' if check.passed else 'FAIL'} {check.name}"
             + "".join(f"\n  - {r}" for r in check.reasons)
+            + "".join(f"\n  ~ {n}" for n in check.notes)
             + "\n"
         )
+    attested = [
+        check.name for check in checks if any(note.startswith(_ATTESTED) for note in check.notes)
+    ]
+    if attested:
+        sys.stdout.write(f"caller attested, not proven, for: {', '.join(attested)}\n")
     sys.stdout.write(f"{'PASS' if passed else 'FAIL'} ADR-111 witness ({args.mode})\n")
     return 0 if passed else 1
 
