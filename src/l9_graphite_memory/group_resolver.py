@@ -48,8 +48,9 @@ class GroupResolution(BaseModel):
     warning: str | None = None
     matches: tuple[str, ...] = ()
     #: Namespaces the resolved repository wrote under before its namespace
-    #: changed. Read-only: they keep stored history reachable and are never a
-    #: write target.
+    #: changed: the registry entry's declared ones, and the one its origin
+    #: remote derived to before it was registered. Read-only: they keep stored
+    #: history reachable and are never a write target.
     legacy_group_ids: tuple[str, ...] = ()
 
 
@@ -98,6 +99,28 @@ def _reserved_namespaces(
         if isinstance(config, dict):
             reserved.update(str(value) for value in config.get("legacy_namespaces") or [])
     return reserved
+
+
+def _former_namespaces(
+    slug: str,
+    remote: str,
+    repositories: dict[str, Any],
+    forbidden: set[str],
+    workspace: str,
+) -> tuple[str, ...]:
+    """Namespaces this checkout wrote under before it resolved to ``slug``.
+
+    The entry's declared legacy namespaces, then the namespace its origin remote
+    derived to while the repository was unregistered (ADR-107 amendment
+    2026-12-23). A derivation the registry gives another meaning was never
+    written to, so it is not reported.
+    """
+
+    declared = _legacy_group_ids(repositories.get(slug), forbidden)
+    derived = derive_namespace(remote_identity(remote))
+    if derived is None or derived in _reserved_namespaces(repositories, forbidden, workspace):
+        return declared
+    return (*declared, derived)
 
 
 def registry_path(settings: MemorySettings | None = None) -> Path:
@@ -189,7 +212,9 @@ def resolve_group(
             method="registry",
             readonly=False,
             matches=unique,
-            legacy_group_ids=_legacy_group_ids(repositories.get(unique[0]), forbidden),
+            legacy_group_ids=_former_namespaces(
+                unique[0], remote, repositories, forbidden, workspace
+            ),
         )
     if len(unique) > 1:
         return GroupResolution(
