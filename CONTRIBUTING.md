@@ -22,6 +22,9 @@ updated: 2026-12-01
    Core's generated `make-v2` facade (never edit it); recipes live in `Repo.mk`.
    `scripts/validate_release.sh` is the release gate: CI runs it nightly on main
    and for each release. Run it yourself when you change the release path.
+   A pull request runs only the tests your change can affect (ADR-104). If you
+   rename or delete a test, declare it in
+   `tools/assurance/suite_declared_removals.json`, or the next nightly fails.
 6. Include migration and rollback notes in the pull request.
 7. Test fixtures carry no secret shapes: no `user:password@` URLs, fake secrets
    use `l9-test-placeholder-<purpose>`, and a redaction test builds any real

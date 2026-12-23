@@ -291,6 +291,9 @@ def test_the_nightly_lane_runs_the_strict_release_proof(ci) -> None:
     assert env["L9_SUITE_BASE_REF"] == "${{ needs.nightly-gate.outputs.suite_base }}"
     assert env["L9_SEMANTIC_AUTHORITY_ROOT"] == "build/semantic-authority"
     assert "suite_base" in ci["jobs"]["nightly-gate"]["outputs"]
+    # The coverage floor needs the whole suite, so it is held here and nowhere else.
+    floors = [name for name, other in ci["jobs"].items() if "fail-under" in str(other)]
+    assert floors == ["release-validation"]
 
 
 @pytest.mark.parametrize("base", ["", None])
@@ -326,7 +329,7 @@ def test_where_the_whole_suite_runs(ci) -> None:
             elif "pytest" in run:
                 assert "tests/" in run, (name, step.get("name"))
                 assert not re.search(r"(^|\s)tests(\s|$)", run), (name, step.get("name"))
-    assert whole == ["validate", "release-validation"]
+    assert whole == ["release-validation"]
 
 
 def test_constellation_contract_also_runs_nightly(ci) -> None:
