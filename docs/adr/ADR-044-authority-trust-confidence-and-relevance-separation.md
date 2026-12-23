@@ -143,3 +143,13 @@ every MCP door:
 
 A later release refuses caller `surface:` and `hook-surface:` tags outright,
 once Cursor-Governance pins a release that no longer sends them.
+
+## Amendment 2026-12-23 — Agent principals (ADR-112)
+
+ADR-112 (proposed 2026-12-15) binds when the decision owner merges it. For
+agent principals only, it adds a 0.8 row to the door cap table above and
+refuses three caller tags this record stores or rewrites: an `agent:` tag that
+names another actor, a `surface:` tag that is not the server stamp, and every
+`hook-surface:` tag. The refusal of caller `actor:` and `claimed-` tags, and
+every rule for the other doors, is unchanged. See
+[ADR-112](ADR-112-per-actor-agent-principals.md).
