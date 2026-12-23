@@ -6,25 +6,23 @@
 # setup / validate / check / test-fast / test to the repo-* leaves below and
 # runs every recipe under `bash -eu -o pipefail -c`.
 #
-# The leaves reproduce what .github/workflows/ci.yml's `validate` job runs, in
-# its order, so `make <phase>` and CI cannot drift apart silently:
+# Each phase does one thing, once (issue #404, ADR-104 amendment 2026-12-22):
 #
-#   setup    -> the job's "Sync locked environment" step
-#   check    -> ruff check, ruff format --check, mypy, the active-memory public API gate, and the
-#               scripts/validate_release.sh assurance validators that need no
-#               external service
-#   test-fast -> the bounded selection the organization's required check runs
-#               on pull requests, merge groups and pushes (see repo-test-fast)
-#   test     -> the full pytest suite (the run scripts/validate_release.sh and
-#               the coverage step make)
-#   validate -> check, then the active-memory subsystem tests, then
-#               scripts/validate_release.sh, exactly as the CI job sequences them
+#   setup     -> the locked environment
+#   validate  -> structure: the lock, the packs and manifests, the wiring, the
+#                imports. No test, benchmark or build
+#   check     -> ruff check, ruff format --check, mypy and the code validators
+#   test-fast -> a bounded selection for a local run; no CI event runs it
+#   test      -> the full pytest suite, active-memory tests included
+#
+# Release validation is not a phase. `make repo-release-validation` runs
+# scripts/validate_release.sh; ci.yml's nightly lane runs it on main and
+# publish.yml runs the script for the exact released revision.
 #
 # Core runs each phase as its own `make` process, so nothing here relies on
 # state a previous phase exported: every phase puts the locked environment on
 # PATH itself. Without PostgreSQL, Redis, Neo4j or model keys the suite's
-# existing environment-gated cases skip, as they do in CI's `validate` job for
-# the backends it does not provide.
+# environment-gated cases skip; ci.yml's nightly lane runs them.
 #
 # This file implements no organization governance and no publication.
 
@@ -53,18 +51,15 @@ VENV := $(CURDIR)/.venv
 export PATH := $(VENV)/bin:$(PATH):$(UV_BOOTSTRAP)/bin
 export PYTHONPATH := $(CURDIR)/src
 
-# The extras CI's `validate` job syncs. Changing one here and not in ci.yml (or
-# the reverse) is drift.
+# The extras every job that runs the suite needs; publish.yml must sync them too
+# (tests/regression/test_validation_evidence_v001.py).
 UV_SYNC_EXTRAS := --extra dev --extra server --extra postgres --extra active --extra zep
 
 # V-001 (ADR-101, tools/assurance/generate_validation_evidence.py) admits only
 # the skip reasons declared in tools/assurance/suite_skip_allowlist.json for the
-# selected profile. CI's validate job provides PostgreSQL, Redis and the pinned
-# semantic authority and runs the strict default `ci` profile; Core runs these
-# phases on a runner with none of them, which is what the repository's declared
-# `local` profile (SKIP-101..104) exists for. No skip is added by this choice.
-# A caller that provides CI's services sets L9_SUITE_PROFILE=ci to get the
-# strict verdict through `make validate`.
+# selected profile. `local` (SKIP-101..104) is for a machine without PostgreSQL,
+# Redis and the pinned semantic authority. A caller that provides them sets
+# L9_SUITE_PROFILE=ci for the strict verdict, as ci.yml's nightly lane does.
 L9_SUITE_PROFILE ?= local
 export L9_SUITE_PROFILE
 
@@ -72,15 +67,15 @@ export L9_SUITE_PROFILE
 	repo-setup \
 	repo-validate \
 	repo-suite-base \
+	repo-release-validation \
 	repo-check \
 	repo-test-fast \
-	repo-test \
-	repo-test-active
+	repo-test
 
 # ---------------------------------------------------------------------------
 # Portable make-v2 ABI.
 # ---------------------------------------------------------------------------
-repo-setup: ## Sync the locked environment CI's validate job uses
+repo-setup: ## Sync the locked environment CI uses
 	@uv_bin="$$(command -v uv || true)"; \
 	if [ -z "$$uv_bin" ]; then \
 		echo "uv not found; installing $(UV_REQUIREMENT) into $(UV_BOOTSTRAP)"; \
@@ -91,40 +86,33 @@ repo-setup: ## Sync the locked environment CI's validate job uses
 	"$$uv_bin" --version; \
 	"$$uv_bin" sync --frozen --no-install-project --no-build $(UV_SYNC_EXTRAS)
 
-# The static steps of CI's validate job, then the assurance validators that
-# scripts/validate_release.sh runs and that need no external service, in that
-# script's order. The product-topology and ProductManifest checks are not here:
-# they need the pinned semantic authority checkout (L9_SEMANTIC_AUTHORITY_ROOT),
-# and scripts/validate_release.sh, run by repo-validate, owns that decision.
-repo-check: ## ruff check, ruff format --check, mypy, active-memory public API, assurance validators
+# Structure only. Each static validator is in exactly one of repo-validate and
+# repo-check; scripts/validate_release.sh runs them all again for a release. The
+# product-topology and ProductManifest checks are in neither: they need the
+# pinned semantic authority checkout, which that script requires to publish.
+repo-validate: ## Lock, packs, manifests, wiring and imports; runs no test
+	uv lock --check
+	python3 tools/assurance/validate_adrs.py
+	python3 tools/assurance/validate_projection_manifests.py config/projections/facts-v8.yaml
+	python3 tools/assurance/validate_harvest_coverage.py
+	python3 tools/assurance/check_config_drift.py
+	python3 tools/assurance/audit_package_wiring.py
+	python3 -c "import l9_graphite_memory.cli, l9_graphite_memory.runtime, l9_graphite_memory.server"
+
+repo-check: ## ruff check, ruff format --check, mypy and the code validators
 	ruff check .
 	ruff format --check .
 	mypy src/l9_graphite_memory
 	python tools/assurance/check_active_memory_public_api.py
-	python3 tools/assurance/validate_adrs.py
-	python3 tools/assurance/validate_projection_manifests.py config/projections/facts-v8.yaml
-	python3 tools/assurance/validate_harvest_coverage.py
 	python3 tools/assurance/check_layer_boundaries.py
 	python3 tools/assurance/check_recursive_alignment.py
 	python3 tools/assurance/check_memory_write_bypass.py
-	python3 tools/assurance/check_config_drift.py
-	python3 tools/assurance/audit_package_wiring.py
 	python3 tools/assurance/check_source_quality.py
 	python3 tools/assurance/check_secrets.py
 
-# CI's "Test active-memory subsystem" step.
-repo-test-active: ## The active-memory subsystem tests CI runs as their own step
-	pytest tests/unit/active tests/conformance/active tests/external_runtime -v
-
-# make-v2's bounded pull-request selection. Core's required check runs this,
-# not repo-test, on a runner that provides no PostgreSQL, Redis, Neo4j or model
-# keys, so it names the plain-runner layers whole and literally: unit,
-# regression and security tests, which need no external service (about 1,800
-# tests, under two minutes). Integration, conformance, deployment, external
-# runtime and qualification tests need those services or the built wheel, and
-# stay in the full suite. This adds no skip and replaces nothing: repo-test,
-# repo-validate, CI's validate job and scripts/validate_release.sh still run
-# the whole suite exactly as before.
+# make-v2's bounded selection: the layers that need no PostgreSQL, Redis, Neo4j,
+# model key or built wheel. Core's check runs no test phase on a pull request
+# (TEST-NIGHTLY, founder decision 2026-12-21); ci.yml's PR lane does.
 repo-test-fast: ## Run the bounded pull-request test selection
 	pytest -q -p no:cacheprovider tests/unit tests/regression tests/security
 
@@ -132,14 +120,10 @@ repo-test-fast: ## Run the bounded pull-request test selection
 repo-test: ## Run the full pytest suite
 	pytest -q -p no:cacheprovider
 
-# CI's validate job in its order: static gates, the active-memory subsystem
-# tests, then release validation, which runs the full suite again together
-# with the validators, the wheel build, the installed-wheel smoke and the
-# evidence generation. The full suite therefore runs once here and once more in
-# repo-test. That is deliberate: Core runs the phases as separate processes and
-# a stamp that skipped a phase because another had passed would be the kind of
-# coverage claim l9.contract/validation-and-correctness@1 forbids.
-repo-validate: repo-suite-base repo-check repo-test-active ## base, check, active-memory tests, scripts/validate_release.sh
+# scripts/validate_release.sh with its suite base made resolvable first. ci.yml's
+# nightly `release-validation` job runs this target, with PostgreSQL, Redis,
+# L9_SUITE_PROFILE=ci and the last green nightly's commit as L9_SUITE_BASE_REF.
+repo-release-validation: repo-suite-base ## Run scripts/validate_release.sh against a resolved suite base
 	ref="$${L9_SUITE_BASE_REF:-}"; \
 	if [ -z "$$ref" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
 		ref="$$(git rev-parse --verify --quiet $(SUITE_BASE_EVENT_REF) || true)"; \
@@ -148,10 +132,9 @@ repo-validate: repo-suite-base repo-check repo-test-active ## base, check, activ
 
 # V-001 (ADR-101) compares the suite collected here with the suite collected at
 # the merge-base of HEAD and L9_SUITE_BASE_REF (default origin/main), and an
-# unresolvable base is UNRESOLVED, which fails the evidence check closed. CI's
-# validate job has that base because it checks out with fetch-depth: 0. Core's
-# repository execution checks out only the candidate revision, depth 1, with
-# no origin/main ref, so this makes the same base resolvable first:
+# unresolvable base is UNRESOLVED, which fails the evidence check closed. A
+# shallow checkout with no origin/main ref lacks that base, so this makes it
+# resolvable first:
 #
 #   - a caller-set L9_SUITE_BASE_REF is honoured as given: it must already
 #     resolve with a merge-base, or this fails (nothing here knows what to
@@ -168,7 +151,7 @@ repo-validate: repo-suite-base repo-check repo-test-active ## base, check, activ
 #     names the base without a network call. That commit must already be in
 #     the checkout (Core fetches the candidate at depth 2, which includes the
 #     merge commit's base parent) and have a merge-base with HEAD. It is
-#     recorded under refs/l9/suite-base, which repo-validate hands to
+#     recorded under refs/l9/suite-base, which repo-release-validation hands to
 #     scripts/validate_release.sh as L9_SUITE_BASE_REF. It is the pull
 #     request's own base, which for a stacked pull request is its parent
 #     branch rather than main;

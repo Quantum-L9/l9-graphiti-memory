@@ -264,13 +264,14 @@ remain separate decisions. A consumer owns its own binding to an exact release. 
 ## Validation
 
 ```bash
-pytest -q
-python tools/assurance/validate_harvest_coverage.py
-python tools/assurance/validate_adrs.py
-bash scripts/preflight.sh
-bash scripts/validate_release.sh
+make setup      # the locked environment
+make validate   # structure: lock, packs, manifests, wiring, imports; no tests
+make check      # ruff, mypy and the code validators
+make test       # the whole suite
+bash scripts/validate_release.sh   # the release gate
 ```
 
+CI runs the release gate nightly on main and for each release (ADR-104).
 `validate_release.sh` builds and installs the wheel, runs installed-package smoke checks, and writes evidence to the untracked `build/release-validation/` workspace (override with `L9_RELEASE_EVIDENCE_DIR`); it never writes the tracked `validation/` tree. Live provider, Gate staging, production migration, branch-protection and release-environment, and credential-rotation proofs are not proven by local validation. For 3.0.0 each remaining-proof item (RP-001 to RP-009) is classified in `docs/REMAINING_PRODUCTION_PROOF.md` ("3.0.0 classification"), separately for the package and the hosted carrier. That classification is proposed for the decision owner's acceptance, and none of its open items is represented as a local pass.
 
 ## Documentation

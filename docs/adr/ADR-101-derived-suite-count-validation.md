@@ -207,6 +207,35 @@ cannot be collected), the rollback is a new ADR, not a silent return to a
 count. Reverting this change restores the pin at whatever count main then
 collects, re-measured from a CI run; it never restores `1959` by assumption.
 
+## Amendment — the proof also runs nightly on main (2026-12-22)
+
+Founder rule, 2026-12-22: "nightly = full scans on whole repo (deep and
+thorough) pr's = scoped scans on new code (Fast)". `ci.yml`'s nightly lane gains
+`release-validation`, which runs `scripts/validate_release.sh` in the `ci`
+profile with PostgreSQL, Redis and the bound semantic authority. It replaces
+`coverage-full`, so a night has one whole-suite run. The four rules, the inputs
+and `publish.yml` are unchanged.
+
+**The base on main.** Rule 4 compares with the merge-base of `HEAD` and
+`origin/main`. On main that is `HEAD`, so a nightly run would compare the suite
+with itself and miss every lost test. The nightly job therefore sets
+`L9_SUITE_BASE_REF` to the newest other commit whose scheduled `ci.yml` run
+succeeded (`tools/ci/nightly_head_gate.py`, output `suite_base`). A lost test
+keeps failing each night until it is restored or declared, because a failed
+night never becomes the base. When no such commit can be named, the job fails.
+It never falls back to `origin/main`.
+
+**Coverage.** `L9_RELEASE_COVERAGE=1` adds `--cov` options to the suite run.
+They change what is measured, not which tests run or how they are judged. A
+release leaves it unset.
+
+**Skips.** SKIP-002, SKIP-003 and SKIP-009 stay declared for this run. The
+nightly `carrier-live` job runs those tests and fails if one skips. In run
+51195118380 the nightly jobs together ran 5083 of the 5092 collected tests. The
+other nine: SKIP-010 (seven, under `tests/qualification`) runs on C1, SKIP-007
+(one) needs a live Graphiti endpoint, and SKIP-004 (one parameter) has nothing
+to assert.
+
 ## Supersedes / Superseded By
 
 Supersedes the exact pass-count pin for V-001 recorded in the

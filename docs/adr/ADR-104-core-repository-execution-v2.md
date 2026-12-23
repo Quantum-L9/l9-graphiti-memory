@@ -222,6 +222,76 @@ for the pytest step under `working-directory: memory` in
 **Rollback.** Revert `.l9/repo-workflow.json`, `Makefile` and `Repo.mk` to
 their `make-v1` form. That restores `REPO_TEST_FULL` on every pull request.
 
+## Amendment — each phase does one thing, once (2026-12-22)
+
+**Context.** Core treats `validate` as a fast phase without tests and runs it on
+every pull request. Here it ran `check`, the active-memory tests and
+`scripts/validate_release.sh`, which runs the whole suite. Core's nightly run
+51031810112 spent 327 s in `make validate`, 241 s of it on 4481 tests that
+`make test` then ran again. Founder rule, 2026-12-22: "nightly = full scans on
+whole repo (deep and thorough) pr's = scoped scans on new code (Fast)".
+
+**Decision.**
+
+- `validate` checks structure: the lock, the ADR pack, the projection manifests,
+  the harvest coverage map, configuration drift, package wiring and imports. It
+  runs no test, benchmark, build or other phase.
+- `check` runs ruff, mypy, the public API gate and the code validators. Each
+  static validator is in exactly one of the two phases.
+- `test` is unchanged. It already collects the active-memory tests, so
+  `repo-test-active` is removed.
+- `repo-release-validation` runs `scripts/validate_release.sh` behind
+  `repo-suite-base`. It is not a phase. `ci.yml` runs it nightly on main
+  (ADR-101 amendment 2026-12-22), and `publish.yml` runs the script per release.
+
+`tests/regression/test_make_phases.py` holds these rules.
+
+**Supersedes.** In "The V2 contract", that the leaves reproduce CI's `validate`
+job and that `repo-validate` runs the suite base, the active-memory tests and the
+release script. Invariant 2, for the same reason. In "Consequences", that Core
+runs the whole suite twice per run. Invariant 3 stands: no phase skips because
+another passed.
+
+**Given up.** A Core run no longer proves the release path. The nightly does, so
+a break shows the next morning instead of on the pull request.
+
+**Rollback.** Restore the previous `repo-validate` prerequisites and recipe.
+
+## Amendment — a pull request tests what it changes (2026-12-22)
+
+**Context.** For any change, `ci.yml`'s PR lane ran the release script and then a
+bounded coverage run: 4995 and 4637 tests, mostly the same (run 51135646781).
+
+**Decision.** `validate` runs `make validate check`, then the tests the change
+can affect, with PostgreSQL and Redis. Core's selector
+(`tools/pr_test_scope.py`, at the Core revision `release-container.yml` pins)
+decides which, and `tools/ci/pr_tests.py` maps its answer:
+
+| Change | Tests |
+|---|---|
+| Core names the affected files | those files |
+| only `.github/` | the literal list of tests that read those files |
+| Core cannot tell, or a data file under `src/` or `config/` | the bounded list, plus changed tests outside it |
+| Core finds no test | none |
+
+- `constellation-contract` runs when the change touches the Gate SDK binding, and
+  every night. `validate` then leaves those test files out.
+- The corpus workflow no longer repeats four test files this lane runs.
+- `make validate check` here is a temporary copy of Core's check, which did not
+  run on this repository's pull requests on 2026-12-22. It goes when that does.
+- The coverage floor moves from the bounded list to the nightly whole-suite run.
+  It stays 44, set from the 44.24% measured in run 51195118380.
+
+**Given up.** A pull request no longer proves the release path or the whole
+suite. The nightly does (ADR-101 amendment 2026-12-22). That includes V-001's
+lost-test rule: a test renamed or deleted without a declared removal passes its
+pull request and fails the next nightly.
+
+**Limit.** `tests/conftest.py` imports most of the product, so a change to a core
+service still selects nearly every test file.
+
+**Rollback.** Restore the `validate` job's release-script and coverage steps.
+
 ## Supersedes / Superseded By
 
 Supersedes: nothing. Amends the top-level allowlist ADR-099 retained by two

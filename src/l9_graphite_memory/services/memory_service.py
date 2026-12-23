@@ -1900,6 +1900,43 @@ class MemoryService:
             raise AuthorizationError("record is outside the authorized tenant or namespace")
         return self.lineage_replayer.replay(principal.tenant_id, namespace, record_id)
 
+    def _independent_support(
+        self, principal: MemoryPrincipal, record: MemoryRecord, request: PromotionRequest
+    ) -> PromotionRequest:
+        """The request as evidence the policy may count (ADR-009 amendment).
+
+        A supporter counts once, only while ACTIVE, never when it is the
+        promoted record itself, and never when its normalized content repeats
+        the claim or another supporter: three copies of one proof are one proof,
+        and a superseded original and the record that consolidated it are one
+        observation. A caller's ``test_success_count`` counts only as far as
+        that many counted supporters carry TEST evidence.
+        """
+
+        seen_digests = {record.normalized_digest}
+        counted: list[MemoryRecord] = []
+        for supporting_id in dict.fromkeys(request.supporting_record_ids):
+            if supporting_id == record.record_id:
+                continue
+            supporting = self.store.get_record_for_tenant(principal.tenant_id, supporting_id)
+            if supporting is None or supporting.state is not MemoryState.ACTIVE:
+                continue
+            if supporting.normalized_digest in seen_digests:
+                continue
+            seen_digests.add(supporting.normalized_digest)
+            counted.append(supporting)
+        test_backed = sum(
+            1
+            for supporting in counted
+            if any(item.kind is EvidenceKind.TEST for item in supporting.evidence)
+        )
+        return request.model_copy(
+            update={
+                "supporting_record_ids": tuple(item.record_id for item in counted),
+                "test_success_count": min(request.test_success_count, test_backed),
+            }
+        )
+
     def promote(self, principal: MemoryPrincipal, request: PromotionRequest) -> WriteReceipt:
         record = self._get(principal, request.record_id)
         if record is None:
@@ -1917,7 +1954,9 @@ class MemoryService:
         conflict_report = self.conflicts(principal, record.namespace)
         if conflict_report.has_conflicts and not request.governance_approval:
             raise AuthorizationError("promotion denied while unresolved conflicts exist")
-        decision = self.promotion_policy.evaluate(record, request)
+        decision = self.promotion_policy.evaluate(
+            record, self._independent_support(principal, record, request)
+        )
         if not decision.approved:
             raise AuthorizationError("promotion denied: " + "; ".join(decision.reasons))
         evidence = list(record.evidence)
