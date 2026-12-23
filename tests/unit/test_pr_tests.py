@@ -90,7 +90,8 @@ def _main(monkeypatch, path: Path, event: str, payload: dict, selector: str) -> 
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(path / "event.json"))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    assert pr_tests.main(["--selector", str(path / "selector.py")]) == 0
+    status = pr_tests.main(["--selector", str(path / "selector.py")])
+    assert status == 0
     return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
 
@@ -137,7 +138,8 @@ def test_the_selection_does_not_reach_a_pytest_that_a_test_starts() -> None:
     probe = "import os; from tests import conftest; print('PYTEST_ADDOPTS' in os.environ)"
     env = {**os.environ, "PYTEST_ADDOPTS": "--deselect=x"}
     command = [sys.executable, "-c", probe]
-    assert subprocess.check_output(command, cwd=ROOT, env=env, text=True).strip() == "False"
+    printed = subprocess.check_output(command, cwd=ROOT, env=env, text=True)
+    assert printed.strip() == "False"
 
 
 # -- agreement with ci.yml ------------------------------------------------------
