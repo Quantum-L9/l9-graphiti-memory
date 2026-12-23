@@ -53,14 +53,19 @@ The T2 digest run is open item O-1. To carry it out in a follow-up docs PR:
    record the plan id, version and `semantic_hash`, apply the offline gate, and
    take the plan's exact namespaces.
 3. Run `p35/offline_qualify.sh` on the two bundles. It exits 0 only when the
-   admission, identity and store checks all pass.
-4. Fill the "P3-5 plan" receipt table and the plan artifact digest in
-   Step 3, then publish through `PR_REMEDIATE=1 make pr`.
+   version, eligible-intent, provenance, admission, identity and store checks
+   all pass.
+4. Fill the "P3-5 plan" receipt table and the digests of both bundles in Step 3
+   item 5, then publish through `PR_REMEDIATE=1 make pr`.
 
 ## Acceptance
 
-- The plan is validated against Memory 3.4.10, and two dry runs produce
-  identical results with no hosted write.
+- The procedure and `p35/offline_qualify.sh` are in place. The rehearsal passes a
+  conforming synthetic plan and refuses plans that break the procedure, with no
+  hosted write.
+- **Deferred to O-1, not run:** validating the T2 plan against Memory 3.4.10 with
+  two identical dry runs. The T2 plan has not been relayed to this lane, so
+  closing the lane does not claim that validation.
 - The governed-runner requirements are listed with file:line.
 - All checks are green at the live head, and `mergeable_state` is neither
   behind nor blocked.
@@ -70,8 +75,8 @@ The T2 digest run is open item O-1. To carry it out in a follow-up docs PR:
 | Path | What |
 |---|---|
 | `docs/campaigns/meta-topo-mem-act/P35-OFFLINE.md` | Procedure, receipts and runner requirements |
-| `docs/campaigns/meta-topo-mem-act/p35/offline_qualify.sh` | The offline qualification: two preflights on a scratch store, then normalized compare and store check |
-| `docs/campaigns/meta-topo-mem-act/p35/rehearsal-fixture-summary.txt` | The tooling rehearsal on Memory's own fixture. The second block is a negative control in which every eligible intent is refused and the gate fails. |
+| `docs/campaigns/meta-topo-mem-act/p35/offline_qualify.sh` | The offline qualification: version, eligible-intent and provenance checks, two preflights on a scratch store, then normalized compare, store check and admission gate. It fails closed. |
+| `docs/campaigns/meta-topo-mem-act/p35/rehearsal-fixture-summary.txt` | The tooling rehearsal: one conforming synthetic plan that passes, and five cases that are refused, two of them Memory's own Topology fixtures |
 | `docs/campaigns/meta-topo-mem-act/lanes/P35-OFFLINE.md` | This spec |
 
 Docs and one campaign script. There is no change to source, workflow,
@@ -81,16 +86,22 @@ configuration or tests.
 
 - **Validation against 3.4.10 is Memory's own preflight.** No second validator
   is written: preflight is the ingest contract
-  (`docs/TOPOLOGY_PUBLICATION_ADMISSION.md:82-90`).
+  (`docs/TOPOLOGY_PUBLICATION_ADMISSION.md:82-90`). The Step 1.4 rule is stricter
+  than that contract, so the script checks it separately, with Memory's own
+  `require_repository`.
 - **"Identical result" excludes two fields:** `memory_receipt_id` (a UUID per
   call) and `created_at` (wall clock). Both vary by design and carry no
   admission outcome. The unnormalized digests are reported too.
 - **"No hosted write" is shown three ways:**
   - `env -i` with no remote URL or credential;
   - no `--apply`;
-  - `l9-memory stats` identical before and after.
+  - `l9-memory stats` shows an empty store before and after.
 - **The runner gap is reported, not worked around.** l9-deploy has no job for
-  this command at `5735362b`. It is a CTO-QUESTION.
+  this command at `5735362b`, and this repository's `nightly-maintenance.yml` runs
+  `l9-memory maintain` only. It is a CTO-QUESTION (O-2).
+- **A runner must prove which store it used.** The batch receipt names no store, so
+  Step 3 requires a `health` check before the run and a read-back from inside the
+  release container after it.
 
 ## Evidence
 
