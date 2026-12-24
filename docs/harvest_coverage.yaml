@@ -182,7 +182,7 @@ entries:
     test_paths: [tests/integration/test_maintenance_engine.py, tests/unit/test_maintenance_authority.py, tests/conformance/test_maintenance_ledger.py]
     adr_paths: [docs/adr/ADR-075-scheduled-canonical-memory-maintenance.md]
   - id: H-019d
-    concept: GitHub-hosted nightly maintenance scheduling at 02:00 America/New_York
+    concept: Nightly maintenance scheduling at 02:00 America/New_York (no schedule since 2026-12-23, ADR-075)
     sources: [l9_ops_commit_pack]
     status: implemented
     implementation_paths: [.github/workflows/nightly-maintenance.yml, tools/ci/nightly_maintenance_gate.py]

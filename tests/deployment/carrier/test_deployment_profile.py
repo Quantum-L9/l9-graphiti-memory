@@ -31,11 +31,14 @@ import yaml
 from tests.deployment.carrier.profile_contract import (
     BACKUP_COMMANDS,
     C1_ADDRESS,
+    C1_HOST_KEY_FINGERPRINT,
     DSN_SETTING,
     HOST_PORT,
     HOSTNAME,
     L9_MEMORY_VM_ADDRESS,
+    NEO4J_CONTAINER,
     OAUTH_ISSUER,
+    POSTGRES_CONTAINER,
     POSTGRES_IMAGE,
     PROFILE,
     SCHEMA_DIGESTS,
@@ -81,7 +84,7 @@ def test_the_committed_profile_targets_only_the_c1_memory_endpoint() -> None:
     target = _target(profile)
     assert target["server"]["address"] == C1_ADDRESS
     assert target["ingress"] == {
-        "mode": "external",
+        "mode": "caddy",
         "hostnames": [HOSTNAME],
         "host_port": HOST_PORT,
     }
@@ -103,8 +106,6 @@ def test_the_committed_profile_pins_the_oauth_door_and_no_retired_one() -> None:
 
 
 def test_the_host_key_is_a_well_formed_public_key_line_not_a_placeholder() -> None:
-    # Its value is an evidence lead that must be re-verified against the host
-    # before release; here it must at least be a real ed25519 key encoding.
     import base64
 
     kind, blob = _target(_profile())["server"]["host_key"].split(" ")
@@ -112,6 +113,15 @@ def test_the_host_key_is_a_well_formed_public_key_line_not_a_placeholder() -> No
     raw = base64.b64decode(blob, validate=True)
     assert raw[4:15] == b"ssh-ed25519"
     assert len(raw) == 51
+    # The fingerprint the host's own runner reported.
+    digest = base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii").rstrip("=")
+    assert f"SHA256:{digest}" == C1_HOST_KEY_FINGERPRINT
+
+
+def _container(profile: dict[str, Any], name: str) -> dict[str, Any]:
+    declared = _target(profile)["host"]["prerequisites"]["containers"]
+    container: dict[str, Any] = next(item for item in declared if item["name"] == name)
+    return container
 
 
 SCHEMA_INVALID: dict[str, Mutation] = {
@@ -140,7 +150,27 @@ MISTARGETED: dict[str, Mutation] = {
     "the separate L9-Memory VM": lambda p: _target(p)["server"].update(
         address=L9_MEMORY_VM_ADDRESS
     ),
-    "a managed Caddy site": lambda p: _target(p)["ingress"].update(mode="caddy"),
+    "a proxy nobody installs": lambda p: _target(p)["ingress"].update(mode="external"),
+    "a login the host does not have": lambda p: _target(p)["server"]["ssh"].update(user="actions"),
+    "the key of another host": lambda p: _target(p)["server"].update(
+        host_key="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5" + "A" * 48
+    ),
+    "no database on the host": lambda p: _target(p)["host"].pop("prerequisites"),
+    "a database nobody gives a password": lambda p: _container(p, POSTGRES_CONTAINER).pop(
+        "bootstrap"
+    ),
+    "a database another secret names": lambda p: _container(p, POSTGRES_CONTAINER)[
+        "bootstrap"
+    ].update(dsn_env="DATABASE_URL"),
+    "a database of another major version": lambda p: _container(p, POSTGRES_CONTAINER).update(
+        image="postgres@sha256:" + "0" * 64
+    ),
+    "a database whose rows die with its container": lambda p: _container(
+        p, POSTGRES_CONTAINER
+    ).update(mounts=[]),
+    "a graph another network holds": lambda p: _container(p, NEO4J_CONTAINER).update(
+        network="elsewhere"
+    ),
     "another hostname": lambda p: _target(p)["ingress"].update(hostnames=["mcp.example.com"]),
     "a managed Docker runtime on C1": lambda p: _target(p)["host"].update(docker="managed"),
     "a branch instead of the release tag": lambda p: _target(p).update(
@@ -475,7 +505,7 @@ def test_the_release_tag_ref_moves_with_the_package_version(monkeypatch) -> None
 
 
 def test_the_profile_does_not_declare_a_second_maintenance_schedule() -> None:
-    """Nightly maintenance stays on nightly-maintenance.yml, not a new deploy contract."""
+    """No maintenance schedule hides in the deployment contract (ADR-075)."""
 
     import json
 
@@ -486,6 +516,3 @@ def test_the_profile_does_not_declare_a_second_maintenance_schedule() -> None:
         (profile_contract.SCHEMAS / "deployment-profile.schema.json").read_text(encoding="utf-8")
     )
     assert "maintenance" not in schema.get("properties", {})
-    assert profile_contract.SCHEMA_SOURCE == (
-        "Quantum-L9/l9-deploy@8e77f999d1e97cbb3f62ea693b9692c362604d5f"
-    )

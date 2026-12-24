@@ -7,8 +7,8 @@ path: docs/adr/ADR-075-scheduled-canonical-memory-maintenance.md
 layer: adr
 owner: memory-control-plane
 status: active
-version: 2.4.0
-updated: 2026-12-02
+version: 2.5.0
+updated: 2026-12-23
 /L9_META -->
 
 
@@ -391,3 +391,30 @@ campaigns (State–Memory Integration M5). Dedupe now skips records whose
 observation, not a duplicate fact. Exact retries are unaffected; they already
 resolve through the event's idempotency key. Validation:
 `tests/regression/test_l2_smi_curation_integrity.py`. Rollback: remove the skip.
+
+## Amendment 2026-12-23 — No schedule until l9-deploy can run the command
+
+**Status:** Supersedes decisions 1 and 2 of the 2026-12-02 amendment for as long as it holds.
+
+**Context.** The server was rebuilt. Its one runner takes jobs from `Quantum-L9/l9-deploy` only, and
+`secondary-runner.yml`, which registered a runner for this repository, is removed (l9-deploy ADR
+0020). This repository is public and gets no runner on that server. A scheduled run would wait a day
+for a runner and be cancelled, every night. A GitHub-hosted runner still cannot reach the store.
+
+**Decision.**
+
+1. `nightly-maintenance.yml` has no schedule. A manual run fails in its first job, on a GitHub-hosted
+   runner, and says why. `c1-graph-ops.yml` does the same.
+2. Nothing takes the place of the schedule. The unattended run was a dry run, so records are neither
+   consolidated nor archived less than before: that has always needed a manual run with a verified
+   backup.
+3. The `maintain` job and `tools/ci/nightly_maintenance_gate.py` stay as they are. They are the work
+   l9-deploy has to take over: one job that runs a declared command in the running release container.
+   Rebuilding the graph needs the same job (RUNBOOK.md, "The graph after the rebuild").
+4. The rest of this ADR stands: the grants and the override, the dry run, and no database port.
+
+**Validation.** `tests/unit/test_nightly_maintenance_schedule.py` refuses a schedule in either
+workflow and any job that could wait for the missing runner.
+
+**Rollback.** When l9-deploy has that job, the schedule belongs there and both workflows here are
+removed.

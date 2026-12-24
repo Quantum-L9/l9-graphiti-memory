@@ -4,31 +4,27 @@
 #   path: .github/workflows/nightly-maintenance.yml
 #   layer: ci
 #   owner: memory-control-plane
-#   status: active
-#   version: 2.4.0
-#   updated: 2026-12-02
+#   status: disabled
+#   version: 2.5.0
+#   updated: 2026-12-23
 
 name: Nightly Memory Maintenance
 
-# Canonical-memory maintenance runs at 02:00 America/New_York (ADR-075).
+# Out of service since 2026-12-23: there is no schedule, and a manual run stops
+# in its first job (ADR-075, amendment 2026-12-23).
 #
-# GitHub evaluates cron in UTC only, so no single expression is 02:00 in a
-# daylight-saving zone. This fires at both candidate instants -- 06:00 UTC
-# (02:00 EDT) and 07:00 UTC (02:00 EST) -- and tools/ci/nightly_maintenance_gate.py
-# admits exactly one of them, including on the spring-forward date when 02:00
-# local does not exist.
+# This repository has no runner that reaches the server, and gets none: it is
+# public, and the server, rebuilt on 2026-12-23, takes jobs from l9-deploy only.
+# The store's name resolves only on the server's l9-runtime network, so a
+# GitHub-hosted runner cannot do this work either. The unattended run was a dry
+# run, so nothing that anybody relied on stops.
 #
-# The canonical store publishes no host port and its name resolves only on
-# C1's l9-runtime network (ADR-075, amendment 2026-12-01 decision 3;
-# RUNBOOK "Hosted Memory on C1"), so a GitHub-hosted runner can never reach
-# it. This workflow therefore runs on the repository's own C1 runner
-# (labels: self-hosted, l9-memory) and executes `l9-memory maintain` inside
-# the running release container, which already carries the store DSN. The
-# runner is provisioned by Quantum-L9/l9-deploy's secondary-runner.yml; no
-# database credential is held in this repository.
+# The `maintain` job stays as the exact work that l9-deploy has to take over:
+# `l9-memory maintain` inside the running release container, which carries the
+# store's DSN. When it runs at 02:00 America/New_York again, it needs both UTC
+# instants ('0 6,7 * * *') and tools/ci/nightly_maintenance_gate.py, which
+# admits exactly one of them.
 on:
-  schedule:
-    - cron: '0 6,7 * * *'
   workflow_dispatch:
     inputs:
       project:
@@ -67,7 +63,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Without this, a manual run would wait a day for a runner that does not exist.
+  no-runner:
+    name: Stop, because no runner here reaches the server
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Say why
+        run: |
+          echo "::error::Memory maintenance has no runner. It has to run in Quantum-L9/l9-deploy; see ADR-075, amendment 2026-12-23." >&2
+          exit 1
+
   maintain:
+    needs: no-runner
     runs-on: [self-hosted, l9-memory]
     environment: memory-maintenance
     timeout-minutes: 30

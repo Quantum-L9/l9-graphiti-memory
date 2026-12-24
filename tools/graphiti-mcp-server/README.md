@@ -66,5 +66,7 @@ sessions. It does not stop a holder of the password from writing.
 - Build: `c1-graph-ops.yml` `build-graphiti-mcp`. A GitHub-hosted job prepares and
   verifies the patched build context; C1 builds it with docker. Nothing is pushed
   to a registry: Core's container-release is the only OCI publisher here.
-- Run on C1: `.github/workflows/c1-graph-ops.yml` (`provision-graphiti-mcp`,
+- Not on C1 since the server was rebuilt on 2026-12-23: this repository has no
+  runner there any more (RUNBOOK.md, "The graph after the rebuild"). It was run by
+  `.github/workflows/c1-graph-ops.yml` (`provision-graphiti-mcp`,
   `verify-graphiti-mcp`, `g34d-live`, restart controls).

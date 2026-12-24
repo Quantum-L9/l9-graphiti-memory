@@ -473,6 +473,362 @@
                   "none",
                   "postgres"
                 ]
+              },
+              "prerequisites": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "kernel": {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [],
+                    "properties": {
+                      "transparent_hugepages": {
+                        "enum": [
+                          "never",
+                          "madvise",
+                          "always"
+                        ]
+                      }
+                    }
+                  },
+                  "networks": {
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "name"
+                      ],
+                      "properties": {
+                        "name": {
+                          "pattern": "^[a-z][a-z0-9-]{1,63}$",
+                          "type": "string"
+                        },
+                        "internal": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "type": "array"
+                  },
+                  "directories": {
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "path",
+                        "owner",
+                        "group",
+                        "mode"
+                      ],
+                      "properties": {
+                        "path": {
+                          "pattern": "^/srv/l9/(config|secrets|data)/[a-z][a-z0-9-]{1,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,127})*$",
+                          "type": "string"
+                        },
+                        "owner": {
+                          "minimum": 0,
+                          "maximum": 65534,
+                          "type": "integer"
+                        },
+                        "group": {
+                          "minimum": 0,
+                          "maximum": 65534,
+                          "type": "integer"
+                        },
+                        "mode": {
+                          "pattern": "^0[0-7]{3}$",
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "type": "array"
+                  },
+                  "secret_files": {
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "path",
+                        "owner",
+                        "group",
+                        "mode",
+                        "bytes"
+                      ],
+                      "properties": {
+                        "path": {
+                          "pattern": "^/srv/l9/secrets/[a-z][a-z0-9-]{1,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,127})+$",
+                          "type": "string"
+                        },
+                        "owner": {
+                          "minimum": 0,
+                          "maximum": 65534,
+                          "type": "integer"
+                        },
+                        "group": {
+                          "minimum": 0,
+                          "maximum": 65534,
+                          "type": "integer"
+                        },
+                        "mode": {
+                          "enum": [
+                            "0400",
+                            "0440",
+                            "0600"
+                          ]
+                        },
+                        "bytes": {
+                          "minimum": 16,
+                          "maximum": 1024,
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "type": "array"
+                  },
+                  "files": {
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "path",
+                        "owner",
+                        "group",
+                        "mode",
+                        "sha256",
+                        "content_base64"
+                      ],
+                      "properties": {
+                        "path": {
+                          "pattern": "^/srv/l9/(config|data)/[a-z][a-z0-9-]{1,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,127})+$",
+                          "type": "string"
+                        },
+                        "owner": {
+                          "minimum": 0,
+                          "maximum": 65534,
+                          "type": "integer"
+                        },
+                        "group": {
+                          "minimum": 0,
+                          "maximum": 65534,
+                          "type": "integer"
+                        },
+                        "mode": {
+                          "pattern": "^0[0-7]{2}[0145]$",
+                          "type": "string"
+                        },
+                        "sha256": {
+                          "pattern": "^[a-f0-9]{64}$",
+                          "type": "string"
+                        },
+                        "content_base64": {
+                          "pattern": "^[A-Za-z0-9+/]*={0,2}$",
+                          "maxLength": 349528,
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "type": "array"
+                  },
+                  "volumes": {
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "name"
+                      ],
+                      "properties": {
+                        "name": {
+                          "pattern": "^[a-z][a-z0-9-]{1,63}$",
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "type": "array"
+                  },
+                  "containers": {
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "name",
+                        "image",
+                        "network"
+                      ],
+                      "properties": {
+                        "name": {
+                          "pattern": "^[a-z][a-z0-9-]{1,63}$",
+                          "type": "string"
+                        },
+                        "image": {
+                          "pattern": "^[a-z0-9][a-z0-9._/-]{0,254}@sha256:[a-f0-9]{64}$",
+                          "type": "string"
+                        },
+                        "network": {
+                          "pattern": "^[a-z][a-z0-9-]{1,63}$",
+                          "type": "string"
+                        },
+                        "command": {
+                          "items": {
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "bootstrap": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "replica_set",
+                                "database",
+                                "root_user",
+                                "root_password_file",
+                                "uri_env"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "mongodb-replica-set"
+                                  ]
+                                },
+                                "replica_set": {
+                                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                                  "type": "string"
+                                },
+                                "database": {
+                                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                  "type": "string"
+                                },
+                                "root_user": {
+                                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                                  "type": "string"
+                                },
+                                "root_password_file": {
+                                  "pattern": "^/[A-Za-z0-9._/-]+$",
+                                  "type": "string"
+                                },
+                                "uri_env": {
+                                  "pattern": "^[A-Z][A-Z0-9_]{1,127}$",
+                                  "type": "string"
+                                },
+                                "timeout_seconds": {
+                                  "minimum": 10,
+                                  "maximum": 600,
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "role",
+                                "database",
+                                "dsn_env"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "postgresql-database"
+                                  ]
+                                },
+                                "role": {
+                                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                  "type": "string"
+                                },
+                                "database": {
+                                  "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                  "type": "string"
+                                },
+                                "dsn_env": {
+                                  "pattern": "^[A-Z][A-Z0-9_]{1,127}$",
+                                  "type": "string"
+                                },
+                                "timeout_seconds": {
+                                  "minimum": 10,
+                                  "maximum": 600,
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "user",
+                                "initial_password_file",
+                                "password_env"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "neo4j-password"
+                                  ]
+                                },
+                                "user": {
+                                  "pattern": "^[a-z][a-z0-9]{0,62}$",
+                                  "type": "string"
+                                },
+                                "initial_password_file": {
+                                  "pattern": "^/[A-Za-z0-9._/-]+$",
+                                  "type": "string"
+                                },
+                                "password_env": {
+                                  "pattern": "^[A-Z][A-Z0-9_]{1,127}$",
+                                  "type": "string"
+                                },
+                                "timeout_seconds": {
+                                  "minimum": 10,
+                                  "maximum": 600,
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "mounts": {
+                          "items": {
+                            "additionalProperties": false,
+                            "type": "object",
+                            "required": [
+                              "type",
+                              "source",
+                              "target"
+                            ],
+                            "properties": {
+                              "type": {
+                                "enum": [
+                                  "volume",
+                                  "bind"
+                                ]
+                              },
+                              "source": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "target": {
+                                "pattern": "^/[A-Za-z0-9._/-]+$",
+                                "type": "string"
+                              },
+                              "read_only": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "type": "array"
+                        }
+                      }
+                    },
+                    "type": "array"
+                  }
+                }
               }
             }
           },

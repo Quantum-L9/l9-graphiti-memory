@@ -296,6 +296,11 @@ def test_the_emitted_deployment_request_becomes_a_release_asset() -> None:
     assert names.index("Publish and request deployment") < names.index(
         "Keep the emitted deployment request"
     )
+    # A refused dispatch fails the publisher after the image is out. The request it
+    # wrote must survive that, or the published image could never be deployed.
+    assert keep["if"] == (
+        "${{ !cancelled() && hashFiles('.l9/release/deployment-request.json') != '' }}"
+    )
     # The job holding packages and id-token never writes the Release.
     assert _jobs()["release"]["permissions"]["contents"] == "read"
 

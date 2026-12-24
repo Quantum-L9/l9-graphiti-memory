@@ -10,9 +10,14 @@
 #   updated: 2026-12-03
 #
 # C1 operations for the GRAPH-ON production closure, run only by
-# .github/workflows/c1-graph-ops.yml on the repository's C1 runner
-# (self-hosted, l9-memory). It configures and tests the host; it never copies
+# .github/workflows/c1-graph-ops.yml, which is out of service since 2026-12-23
+# because this repository has no runner on the rebuilt server (RUNBOOK.md, "The
+# graph after the rebuild"). It configures and tests the host; it never copies
 # repository code onto the host and never patches a running release.
+#
+# Whatever runs it next has to change one thing: neo4j_auth_env reads the Neo4j
+# password from the container's environment, and the container l9-deploy creates
+# does not have it there. The password is L9_MEMORY_GRAPH_NEO4J_PASSWORD.
 #
 # Operations (first argument):
 #   inventory           read-only facts: identity, containers, network, Neo4j/GDS,
@@ -40,7 +45,7 @@
 # Secrets are never printed. Environment variable NAMES may be printed; values never.
 set -euo pipefail
 
-NEO4J_CONTAINER="${NEO4J_CONTAINER:-l9-memory-graph-neo4j}"
+NEO4J_CONTAINER="${NEO4J_CONTAINER:-l9-graphiti-memory-neo4j}"
 APP_CONTAINER="${APP_CONTAINER:-l9-graphiti-memory-app-1}"
 GRAPHITI_CONTAINER="${GRAPHITI_CONTAINER:-l9-graphiti-mcp}"
 GRAPHITI_MCP_IMAGE="${GRAPHITI_MCP_IMAGE:-l9-graphiti-mcp:0.30.2-l9.1}"
