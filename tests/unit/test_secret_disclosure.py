@@ -347,7 +347,10 @@ def test_settings_repr_prints_no_configured_secret() -> None:
     assert "ReprExtra" not in printed
     # Values stay available to the code that needs them.
     assert settings.model_dump()["zep_api_key"] == sentinels["zep_api_key"]
-    assert json.loads(settings.model_dump_json())["graphiti_mcp_token"] == sentinels["graphiti_mcp_token"]
+    assert (
+        json.loads(settings.model_dump_json())["graphiti_mcp_token"]
+        == sentinels["graphiti_mcp_token"]
+    )
 
 
 # -- a database that goes away answers 503, not 500 ---------------------------
