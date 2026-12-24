@@ -5,8 +5,8 @@ path: RUNBOOK.md
 layer: repository
 owner: memory-control-plane
 status: active
-version: 2.5.0
-updated: 2026-12-23
+version: 2.6.0
+updated: 2026-12-24
 /L9_META -->
 
 # Runbook
@@ -552,17 +552,42 @@ uses PostgreSQL alone, and each delivery gives up after eight attempts. That los
 `rebuild-projection` queues every active record that has no copy in the graph, whatever became of its
 earlier delivery.
 
-Once the server is there, per namespace, in the release container:
+Once the server is there, l9-deploy rebuilds the graph with two operations of the contract, per
+namespace. Dispatch them as "Operations of the hosted service" says:
 
-```bash
-l9-memory rebuild-projection --group-id <namespace>            # says how many; writes nothing
-l9-memory rebuild-projection --group-id <namespace> --apply    # queues up to 1000 records at a time
-```
+| Operation | Parameters | Effect |
+|---|---|---|
+| `rebuild-projection-plan` | `{"namespace": "<namespace>"}` | Says which records the graph does not hold, at most `limit` of them (default and maximum 5000). Writes nothing. |
+| `rebuild-projection` | `{"namespace": "<namespace>", "limit": 1000}` | Queues them, the oldest first, at most `limit` (default 1000, maximum 5000). |
 
-The release's own worker delivers them. The receipt's `actor` is `<tenant>:<principal>`, so the dry run
-also shows which tenant the service is configured with. l9-deploy has no job that runs a command in the
-release container, and nobody has a shell on the server: that job is the other thing the rebuild
-needs. Scheduled maintenance waits for the same job (ADR-075, amendment 2026-12-23).
+The release's own worker delivers what is queued. Let it finish before the next `rebuild-projection`:
+a record counts as missing until it is delivered, so a second run too early queues the same records
+again. The plan shows what is left. The receipt's `actor` is `<tenant>:<principal>`, so the plan also
+shows which tenant the service is configured with.
+
+#### Operations of the hosted service
+
+Nobody has a shell on the server. The commands that may run inside the release container are declared
+under `operations` in `.l9/deployment.yaml`, and there are no others: `maintenance-plan`,
+`maintenance-apply`, `rebuild-projection-plan` and `rebuild-projection`. They exist from the first
+deployed release whose contract has them, 3.4.11.
+
+To run one, dispatch l9-deploy's workflow Release Operation (its runbook `release-operations.md`):
+
+| Input | Value |
+|---|---|
+| `environment` | `production` |
+| `deployment-run-id` | the Deploy Dispatch run that deployed the running release |
+| `expected-plan-digest` | from that run's summary |
+| `operation` | the name |
+| `parameters` | a JSON object, for example `{"namespace": "quantum-l9"}` |
+
+- **The namespace is the grant.** The run may read, and where it plans or applies maintenance or
+  queues records maintain, exactly the namespace it names. A wildcard or a list is refused.
+- **Which namespace.** Agents and hooks write to `quantum-l9` (ADR-111). Older records are in one
+  namespace per repository, and Topology's in `l9.constellation/<...>`. Name those one at a time.
+- **Output.** The command's receipt is in the run's artifact `operation-output-<run>-<n>`, kept for 30
+  days. It can hold record ids and reasons, never a credential.
 
 ### Client adoption
 
@@ -675,13 +700,26 @@ Consolidation is additive: it writes a derived record citing its sources and mar
 
 ### Nightly scheduled run
 
-Out of service since 2026-12-23 (ADR-075, amendment of that date). The store is reachable only on the
-server, this public repository has no runner there, and the unattended run was a dry run. A manual run
-of `.github/workflows/nightly-maintenance.yml` stops in its first job and says so. The file keeps the
-exact work: `l9-memory maintain --all-granted` inside the release container `l9-graphiti-memory-app-1`,
-which carries the store DSN. This repository holds no database credential.
+l9-deploy runs `maintenance-plan` in the release container every night at 02:07 America/New_York, for
+the organization namespace `quantum-l9`. It is a dry run and writes nothing. This starts with the first
+deployed release whose contract declares it, 3.4.11 (ADR-075, amendment 2026-12-24). This repository
+schedules nothing and holds no database credential.
 
-These settings apply to whatever runs that command:
+To change something, by hand and per namespace ("Operations of the hosted service" says how):
+
+1. Take a backup with l9-deploy's Backup workflow. Its artifact `backup-results-<run>` holds the
+   request id in `backup-create.json`; the dump has the same name.
+2. Run `maintenance-plan` with `{"namespace": "<namespace>"}` and read the plan.
+3. Run `maintenance-apply` with `{"namespace": "<namespace>", "backup": "backup <request id>"}`.
+
+Without a backup id the apply is refused. That the backup exists is not checked: the id is recorded as
+the run's reason. One run looks at the newest 5000 active records of the namespace and plans at most
+500 actions.
+
+`.github/workflows/nightly-maintenance.yml` did this before. It stops in its first job, because this
+public repository has no runner on the server, and it is removed once a nightly run of the operation has
+been seen. Its settings, which nothing else reads except `L9_MEMORY_MAINTENANCE_NAMESPACES`
+(`l9-memory maintain --all-granted`):
 
 | Setting | Purpose |
 |---|---|
@@ -873,6 +911,12 @@ from that commit, the digests are not admissible.
 
 Merge receipt → automatic release (ADR-022 amendment 2026-12-11). The merged receipt decides the release, and merging it is the only human action. Nobody dispatches a workflow, runs git, `gh release` or a PyPI upload by hand. **Publish** (`publish.yml`) stays the only PyPI publisher, bound to its trusted publisher and the `release` environment by name; with no required reviewers on that environment, no approval is waited for.
 
+**Before the first release after 3.4.10.** Since 2026-12-15 only a GitHub App may write a release tag
+(ADR-022, amendment of that date), and no release has gone out that way yet. The repository owner sets
+it up once: `docs/campaigns/meta-topo-mem-act/lanes/REL-SAFE.md`, "Founder-reserved setup". Without
+it the run stops at "Mint the single-repository tag token", and nothing has been written. After the
+setup, run **Release** on `main` by hand ("Manual recovery" below).
+
 1. **Admit.** The operator merges `docs/receipts/l9-memory-release-<version>.md` to `main` (ADR-094).
 2. **Release (automatic).** The push that adds the receipt starts **Release**. Its `resolve` job takes `<version>` from the receipt's file name and `admitted_commit` from its `Admitted source` row, and `scripts/release_receipt_check.py receipt` must accept both. A push that adds no receipt releases nothing. One that adds more than one, or a receipt that does not parse, refuses: admit one release per merge.
    - **3.2.0 and later:** the run creates the tag and dispatches Publish on it. The Release follows when Publish succeeds.
@@ -900,7 +944,7 @@ The plan also refuses when PyPI or a Release holds the version but the tag is ab
 | Job | Permissions |
 |---|---|
 | `resolve` | `contents: read` (receipt, compare API) |
-| `tag` | `contents: write` (tag), `actions: write` (dispatch Publish) |
+| `tag` | `contents: read`, `actions: write` (dispatch Publish); the tag is written with the release-tag App's token |
 | `github-release` | `contents: write`, `actions: read` (wait for Publish) |
 | `verify` | `contents: read` |
 | `container` (calls `release-dispatch.yml`) | `actions: write` (dispatch Release container), `contents: read` |

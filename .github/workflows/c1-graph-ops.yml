@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: disabled
-#   version: 3.5.0
-#   updated: 2026-12-23
+#   version: 3.6.0
+#   updated: 2026-12-24
 
 name: C1 graph operations
 
@@ -18,9 +18,12 @@ name: C1 graph operations
 # public, and the server, rebuilt on 2026-12-23, takes jobs from l9-deploy only.
 #
 # The deployment contract now provides Neo4j and the backup directory, and
-# l9-deploy's own playbooks the firewall rule for outgoing traffic. What is left
-# without a home is the Graphiti MCP server: its image, its provider keys and its
-# container (RUNBOOK.md, "The graph after the rebuild").
+# l9-deploy's own playbooks the firewall rule for outgoing traffic. Rebuilding the
+# graph from the records is an operation of that contract, rebuild-projection,
+# which l9-deploy runs. What is left without a home is the Graphiti MCP server:
+# its image, its provider keys and its container. An operation cannot take that
+# over: it runs a command inside the release container, and starts no other one
+# (RUNBOOK.md, "The graph after the rebuild").
 #
 # It never copies repository code onto the host and never patches a running
 # release: the Memory release reaches C1 only through release-container.yml and
@@ -62,7 +65,7 @@ jobs:
     steps:
       - name: Say why
         run: |
-          echo "::error::These operations have no runner. They have to run in Quantum-L9/l9-deploy; see RUNBOOK.md, The graph after the rebuild." >&2
+          echo "::error::These operations have no runner. Quantum-L9/l9-deploy rebuilds the graph (operation rebuild-projection); the Graphiti MCP server has no job yet. See RUNBOOK.md, The graph after the rebuild." >&2
           exit 1
 
   # The Graphiti MCP build context is prepared on a GitHub-hosted runner (it

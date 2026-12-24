@@ -5,8 +5,8 @@
 # layer: deployment
 # owner: memory-control-plane
 # status: candidate
-# version: 3.4.10
-# updated: 2026-12-23
+# version: 3.4.11
+# updated: 2026-12-24
 # --- /L9_META ---
 #
 # The hosted Memory 3.0 service's deployment contract (l9.deployment-profile/v2,
@@ -211,6 +211,127 @@ backup:
       docker exec "$c" psql -U postgres -d postgres -tAc
       "select count(*) from information_schema.tables where table_name = 'memory_records'" | grep -qx '[1-9][0-9]*'
   timeout_seconds: 1800
+operations:
+  # The only commands anybody can run inside the running release container. l9-deploy
+  # runs one by name, from the contract sealed with the running release: every night
+  # when it says so, otherwise when somebody dispatches Release Operation
+  # (Quantum-L9/l9-deploy ADR 0023; RUNBOOK.md, "Scheduled maintenance" and
+  # "Rebuilding a projection"). The container already has the store's DSN, the graph
+  # and the tenant, so none of them is named here.
+  #
+  # The namespace a caller names is the whole grant of that one run (ADR-006,
+  # ADR-075). The pattern admits every real namespace, the path-like ones of
+  # Topology included, and no wildcard and no comma, which would widen the grant.
+  # The default is the organization namespace (ADR-111).
+  maintenance-plan:
+    description: What maintenance would change in one namespace. A dry run that writes nothing.
+    changes_data: false
+    schedule: nightly
+    command:
+      - l9-memory
+      - maintain
+      - --group-id
+      - parameter: namespace
+      - --reason
+      - parameter: request_id
+    environment:
+      L9_MEMORY_LOCAL_PRINCIPAL_ID: nightly-maintenance
+      L9_MEMORY_LOCAL_READ_NAMESPACES:
+        parameter: namespace
+      L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES:
+        parameter: namespace
+    parameters:
+      namespace:
+        type: string
+        pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+        max_length: 256
+        default: quantum-l9
+    timeout_seconds: 1500
+  # The backup is named, not checked: whoever dispatches this took one first with
+  # l9-deploy's Backup workflow and names its request id, "backup <uuid>".
+  maintenance-apply:
+    description: Apply maintenance to one namespace, after a backup that the caller names.
+    changes_data: true
+    command:
+      - l9-memory
+      - maintain
+      - --group-id
+      - parameter: namespace
+      - --reason
+      - parameter: backup
+      - --apply
+    environment:
+      L9_MEMORY_LOCAL_PRINCIPAL_ID: nightly-maintenance
+      L9_MEMORY_LOCAL_READ_NAMESPACES:
+        parameter: namespace
+      L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES:
+        parameter: namespace
+    parameters:
+      namespace:
+        type: string
+        pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+        max_length: 256
+      backup:
+        type: string
+        pattern: "^backup [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+    timeout_seconds: 1500
+  rebuild-projection-plan:
+    description: Which records of one namespace the graph does not hold, up to a limit. Writes nothing.
+    changes_data: false
+    command:
+      - l9-memory
+      - rebuild-projection
+      - --group-id
+      - parameter: namespace
+      - --limit
+      - parameter: limit
+      - --reason
+      - parameter: request_id
+    environment:
+      L9_MEMORY_LOCAL_PRINCIPAL_ID: projection-rebuild
+      L9_MEMORY_LOCAL_READ_NAMESPACES:
+        parameter: namespace
+    parameters:
+      namespace:
+        type: string
+        pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+        max_length: 256
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 5000
+        default: 5000
+    timeout_seconds: 600
+  rebuild-projection:
+    description: Queue the records of one namespace that the graph does not hold, up to a limit.
+    changes_data: true
+    command:
+      - l9-memory
+      - rebuild-projection
+      - --group-id
+      - parameter: namespace
+      - --limit
+      - parameter: limit
+      - --reason
+      - parameter: request_id
+      - --apply
+    environment:
+      L9_MEMORY_LOCAL_PRINCIPAL_ID: projection-rebuild
+      L9_MEMORY_LOCAL_READ_NAMESPACES:
+        parameter: namespace
+      L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES:
+        parameter: namespace
+    parameters:
+      namespace:
+        type: string
+        pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+        max_length: 256
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 5000
+        default: 1000
+    timeout_seconds: 900
 secrets:
   authority: infisical
   runtime_mode: deploy_render
@@ -319,5 +440,5 @@ targets:
     # Only the admitted release tag. A version bump moves this with
     # PACKAGE_VERSION (tests/deployment/carrier/test_deployment_profile.py).
     allowed_source_refs:
-      - refs/tags/v3.4.10
+      - refs/tags/v3.4.11
     secrets_environment: prod

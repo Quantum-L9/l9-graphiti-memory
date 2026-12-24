@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.0
-#   updated: 2026-11-13
+#   version: 3.1.0
+#   updated: 2026-12-24
 
 """The built carrier image, run as the profile runs it, against a disposable PostgreSQL 16.
 
@@ -42,6 +42,8 @@ Proven here (issue #108 section 2):
 - the trailing-slash resource path is not an endpoint, and the protected
   resource metadata names the configured issuer;
 - the record survives the container being replaced;
+- the operations of the contract that change no data run inside the container and
+  write nothing to the store, not even on their first run;
 - no token, key, grant or database password reaches the container log;
 - the container refuses to start on every mode but oauth (unset, signed-agent,
   bearer, another value), without the issuer or with a non-https one, without
@@ -74,7 +76,7 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.deployment.carrier.profile_contract import OAUTH_ISSUER, PROFILE
+from tests.deployment.carrier.profile_contract import OAUTH_ISSUER, OPERATIONS, PROFILE, filled
 from tests.integration.remote_mcp_harness import (
     AGENT_KEYS,
     FOREIGN_NAMESPACE,
@@ -781,6 +783,46 @@ def test_records_survive_the_container_being_replaced(tmp_path, database, issuer
         got = _call(second, token, "memory.get", {"record_id": record_id})
         assert got["found"] is True
         assert got["record"]["content"] == content
+
+
+def _row_counts(database: Database) -> dict[str, int]:
+    """Rows per table of the store."""
+
+    def query(sql: str) -> list[str]:
+        ran = _docker("exec", database.container, "psql", "-U", "postgres", "-tAc", sql)
+        return ran.stdout.split()
+
+    tables = query("select tablename from pg_tables where schemaname = 'public'")
+    assert "memory_records" in tables
+    return {table: int(query(f'select count(*) from "{table}"')[0]) for table in tables}
+
+
+@pytest.mark.parametrize("name", [name for name, changes in OPERATIONS.items() if not changes])
+def test_a_read_only_operation_runs_in_the_container_and_writes_nothing(
+    name: str, tmp_path, database, issuer
+) -> None:
+    """As l9-deploy runs it: ``docker exec`` with the contract's settings, under ``timeout``."""
+
+    operation = yaml.safe_load(PROFILE.read_text(encoding="utf-8"))["operations"][name]
+    request_id = str(uuid.uuid4())
+    defaults = {key: str(item.get("default")) for key, item in operation["parameters"].items()}
+    command, settings = filled(
+        operation, {**defaults, "namespace": "quantum-l9", "request_id": request_id}
+    )
+    exports = [part for key, value in settings.items() for part in ("--env", f"{key}={value}")]
+    with carrier(tmp_path, database, issuer) as c:
+        before = _row_counts(database)
+        ran = _docker(
+            "exec", *exports, c.container, "timeout", "-k", "10", "60", *command, check=False
+        )
+        assert ran.returncode == 0, ran.stderr[-2000:]
+        assert _row_counts(database) == before
+    receipt = json.loads(ran.stdout)
+    assert receipt["applied"] is False
+    assert receipt["namespace"] == "quantum-l9"
+    assert receipt["reason"] == request_id
+    # The tenant is the release's own, from its runtime.env.
+    assert receipt["actor"] == f"l9:{settings['L9_MEMORY_LOCAL_PRINCIPAL_ID']}"
 
 
 def test_no_secret_reaches_the_container_log(tmp_path, database, issuer) -> None:

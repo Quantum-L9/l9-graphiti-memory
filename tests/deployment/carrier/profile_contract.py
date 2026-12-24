@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.0
-#   updated: 2026-11-13
+#   version: 3.1.0
+#   updated: 2026-12-24
 
 """What the hosted Memory profile must say, beyond what the l9-deploy schema allows.
 
@@ -37,7 +37,12 @@ or a command line, the dump comes from one pinned PostgreSQL 16 image rather
 than the host's unpinned client, it lands where ``l9-backup-verify`` expects
 it, and the restore test never touches the live database.
 
-The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@b7b6c7e
+``operations`` are the only commands anybody can run inside the release
+container (l9-deploy ADR 0023, ADR-075): ``_operation_violations`` keeps them the
+package's own command line, with the namespace a caller names as the whole
+grant, no schedule but the one dry run, and no apply without a named backup.
+
+The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@c62bbf1
 (``tests/fixtures/l9_deploy_v2``); l9-deploy remains its owner.
 """
 
@@ -51,15 +56,16 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
+from l9_graphite_memory.authz.org_namespace import ORG_NAMESPACE
 from l9_graphite_memory.version import PACKAGE_VERSION
 
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / ".l9" / "deployment.yaml"
 SCHEMAS = ROOT / "tests" / "fixtures" / "l9_deploy_v2"
-SCHEMA_SOURCE = "Quantum-L9/l9-deploy@b7b6c7e36a3aa0e250c7b20df328d29b162c562a"
+SCHEMA_SOURCE = "Quantum-L9/l9-deploy@c62bbf1c5de46a274f3bc76fecff8a427874b72d"
 SCHEMA_DIGESTS = {
     "deployment-profile.schema.json": (
-        "d13df3d7686c4b4ba67325478395fa961680b118bb35fb0c06bbc95fa56daa5b"
+        "69d9f727d9e56babd303c0464f85f17533b0352613d4a07b04925d24c7d0185a"
     ),
     "health-probe.schema.json": (
         "29fa30016c31e43e4901b979e7d4ea4e5e3f237412afe2381a08fa264eb3d5b1"
@@ -141,6 +147,29 @@ COMMAND_FIELDS = {
     "request_id": "request-0001",
 }
 BACKUP_COMMANDS = ("command", "verify_command", "restore_test_command")
+
+# The commands l9-deploy may run inside the release container, and which change data.
+OPERATIONS = {
+    "maintenance-plan": False,
+    "maintenance-apply": True,
+    "rebuild-projection-plan": False,
+    "rebuild-projection": True,
+}
+NIGHTLY_OPERATION = "maintenance-plan"
+READ_GRANT = "L9_MEMORY_LOCAL_READ_NAMESPACES"
+MAINTAIN_GRANT = "L9_MEMORY_LOCAL_MAINTAIN_NAMESPACES"
+# A run gets nothing but a name, the read it needs and, where it plans or applies
+# maintenance or queues deliveries, MAINTAIN: no write, promote or administrator grant.
+OPERATION_SETTINGS = {"L9_MEMORY_LOCAL_PRINCIPAL_ID", READ_GRANT, MAINTAIN_GRANT}
+# Namespaces in use: the organization's, a repository's from before ADR-111, Topology's.
+NAMESPACES_IN_USE = (
+    ORG_NAMESPACE,
+    "l9-graphiti-memory",
+    "l9.constellation/unscoped",
+    "l9.constellation/Quantum-L9/l9-constellation-topology",
+)
+# A grant setting is a comma-separated list of patterns, so any of these would widen it.
+NOT_ONE_NAMESPACE = ("*", "l9.*", "l9?", "[a-z]", "quantum-l9,other", "quantum-l9 other", "", "-x")
 
 _POSTGRES_IMAGE_REFERENCE = re.compile(r"(?<![\w./-])postgres:[^\s'\"]+")
 _DSN_LITERAL = re.compile(r"postgres(?:ql)?://|\bpassword\s*=", re.IGNORECASE)
@@ -341,6 +370,79 @@ def _prerequisite_violations(target: dict[str, Any]) -> list[str]:
     return found
 
 
+def filled(operation: dict[str, Any], values: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """``operation`` as l9-deploy runs it: its arguments and its settings, values filled in."""
+
+    def text(item: Any) -> str:
+        return values[item["parameter"]] if isinstance(item, dict) else str(item)
+
+    settings = operation.get("environment", {})
+    return [text(item) for item in operation["command"]], {k: text(v) for k, v in settings.items()}
+
+
+def _operation_violations(profile: dict[str, Any]) -> list[str]:
+    """Departures from: four commands of the package, each bound to one named namespace."""
+
+    found: list[str] = []
+    operations: dict[str, Any] = profile.get("operations") or {}
+
+    def require(condition: bool, message: str) -> None:
+        if not condition:
+            found.append(message)
+
+    require(set(operations) == set(OPERATIONS), f"the operations must be {sorted(OPERATIONS)}")
+    for name, operation in operations.items():
+        changes_data = OPERATIONS.get(name, True)
+        command = operation.get("command", [])
+        settings = operation.get("environment", {})
+        parameters = operation.get("parameters", {})
+        namespace = {"parameter": "namespace"}
+        require(command[:1] == ["l9-memory"], f"{name} must run the package's command line")
+        require(
+            operation.get("changes_data") is changes_data
+            and ("--apply" in command) is changes_data,
+            f"{name} must say whether it changes data, and only then pass --apply",
+        )
+        require(
+            operation.get("schedule") == ("nightly" if name == NIGHTLY_OPERATION else None),
+            f"only {NIGHTLY_OPERATION} runs every night",
+        )
+        require(
+            set(settings) <= OPERATION_SETTINGS,
+            f"{name} may hold only {sorted(OPERATION_SETTINGS)}",
+        )
+        require(
+            command[2:4] == ["--group-id", namespace]
+            and all(
+                settings[key] == namespace
+                for key in (READ_GRANT, MAINTAIN_GRANT)
+                if key in settings
+            ),
+            f"{name} must be granted exactly the namespace it runs in",
+        )
+        pattern = re.compile(parameters.get("namespace", {}).get("pattern", ""))
+        require(
+            all(pattern.fullmatch(item) for item in NAMESPACES_IN_USE),
+            f"{name} must accept every namespace in use",
+        )
+        require(
+            not any(pattern.fullmatch(item) for item in NOT_ONE_NAMESPACE),
+            f"{name} must refuse whatever is not one literal namespace",
+        )
+    nightly = operations.get(NIGHTLY_OPERATION, {}).get("parameters", {})
+    require(
+        nightly.get("namespace", {}).get("default") == ORG_NAMESPACE,
+        f"the nightly run must plan the organization namespace {ORG_NAMESPACE} (ADR-111)",
+    )
+    apply = operations.get("maintenance-apply", {})
+    backup = apply.get("parameters", {}).get("backup", {})
+    require(
+        "default" not in backup and {"parameter": "backup"} in apply.get("command", []),
+        "maintenance-apply must record the backup the caller names (ADR-075)",
+    )
+    return found
+
+
 def violations(profile: dict[str, Any]) -> list[str]:
     """Every way ``profile`` departs from the hosted Memory carrier contract."""
 
@@ -397,6 +499,7 @@ def violations(profile: dict[str, Any]) -> list[str]:
         "postgres needs a probe that runs on the target",
     )
     found.extend(_data_plane_violations(profile))
+    found.extend(_operation_violations(profile))
 
     secrets = profile.get("secrets", {})
     require(
