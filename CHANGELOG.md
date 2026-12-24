@@ -3,6 +3,16 @@
 Releases of the `l9-graphite-memory` package. One dated section per tagged release, newest first.
 Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the long-form entries.
 
+## 3.4.12 - 2026-12-24
+
+Corrective release of 3.4.11. `v3.4.11` is published (tag and PyPI files are immutable) but has no image: its
+container release (run 51636709911) failed the release-class analysis, so 3.4.11 cannot be deployed. 3.4.12 is the
+first release that can be deployed to the rebuilt server. It carries everything in 3.4.11 plus the one change below;
+nothing in the package differs except the version.
+
+- #419: the 18 findings that blocked the analysis are cleared. All were in test code: SQL text formatted inside
+  `execute(...)`, made-up secrets written as literals, and small test keys.
+
 ## 3.4.11 - 2026-12-24
 
 The first release that can be deployed to the rebuilt server. Its deployment contract brings up PostgreSQL and Neo4j

@@ -5,7 +5,7 @@
 # layer: deployment
 # owner: memory-control-plane
 # status: candidate
-# version: 3.4.11
+# version: 3.4.12
 # updated: 2026-12-24
 # --- /L9_META ---
 #
@@ -440,5 +440,5 @@ targets:
     # Only the admitted release tag. A version bump moves this with
     # PACKAGE_VERSION (tests/deployment/carrier/test_deployment_profile.py).
     allowed_source_refs:
-      - refs/tags/v3.4.11
+      - refs/tags/v3.4.12
     secrets_environment: prod
