@@ -42,7 +42,7 @@ container (l9-deploy ADR 0023, ADR-075): ``_operation_violations`` keeps them th
 package's own command line, with the namespace a caller names as the whole
 grant, no schedule but the one dry run, and no apply without a named backup.
 
-The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@c62bbf1
+The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@e840d95
 (``tests/fixtures/l9_deploy_v2``); l9-deploy remains its owner.
 """
 
@@ -50,9 +50,11 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import yaml
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
@@ -416,7 +418,7 @@ def _prerequisite_violations(target: dict[str, Any]) -> list[str]:
         f"{EMBEDDINGS_CONTAINER} must join {RUNTIME_NETWORK} and is given no key",
     )
     arguments = embeddings.get("command", [])
-    served = dict(zip(arguments, arguments[1:], strict=False))
+    served = dict(pairwise(arguments))
     model, _, revision = manifest_embedding()["model"].partition("@")
     require(
         f"/resolve/{revision}/" in served.get("--model-url", "")

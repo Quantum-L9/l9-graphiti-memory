@@ -476,7 +476,7 @@ targets:
           # reads, and asks DeepSeek and the container above. It has no login of its own, so it
           # publishes no port and only this network reaches it.
           - name: l9-graphiti-memory-mcp
-            image: ghcr.io/quantum-l9/l9-graphiti-memory@sha256:b664b063064c14179395509bd7fd60ca9c766380a4c8c70831f95a0e44c9727d
+            image: ghcr.io/quantum-l9/l9-graphiti-memory@sha256:e195ec0c8ba92ed4f81ad11229812a06c82a819cea41af2179d67609f3060f1a
             network: l9-runtime
             command:
               - env
