@@ -201,6 +201,7 @@ jobs:
           tests/regression/test_release_shell.py
           tests/regression/test_reproducible_release_artifacts.py
           tests/regression/test_validation_evidence_v001.py
+          tests/unit/test_corpus_projection_change.py
           tests/unit/test_group_registry_generation.py
           tests/unit/test_mem_state_active_handoff.py
           tests/unit/test_nightly_ci_gate.py
