@@ -62,10 +62,10 @@ from l9_graphite_memory.version import PACKAGE_VERSION
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / ".l9" / "deployment.yaml"
 SCHEMAS = ROOT / "tests" / "fixtures" / "l9_deploy_v2"
-SCHEMA_SOURCE = "Quantum-L9/l9-deploy@c62bbf1c5de46a274f3bc76fecff8a427874b72d"
+SCHEMA_SOURCE = "Quantum-L9/l9-deploy@e840d95d46646d2282fbc38b3734d9a01a478b1f"
 SCHEMA_DIGESTS = {
     "deployment-profile.schema.json": (
-        "69d9f727d9e56babd303c0464f85f17533b0352613d4a07b04925d24c7d0185a"
+        "40018e4505d08013a3343ebb5a48178d805e1ffe46eb27e4d49f6d138d46fdf4"
     ),
     "health-probe.schema.json": (
         "29fa30016c31e43e4901b979e7d4ea4e5e3f237412afe2381a08fa264eb3d5b1"
@@ -103,7 +103,7 @@ REQUIRED_ENVIRONMENT = {
     "L9_MEMORY_GRAPH_NEO4J_URI": "bolt://l9-graphiti-memory-neo4j:7687",
     "L9_MEMORY_GRAPH_NEO4J_DATABASE": "neo4j",
     "L9_MEMORY_GRAPH_NEO4J_USER": "neo4j",
-    "GRAPHITI_MCP_URL": "http://l9-graphiti-mcp:8000",
+    "GRAPHITI_MCP_URL": "http://l9-graphiti-memory-mcp:8000",
     "L9_MEMORY_ACTIVE_BACKEND": "none",
 }
 # ADR-100: neither is a hosted door.
@@ -133,6 +133,9 @@ POSTGRES_IMAGE = (
 POSTGRES_CONTAINER_IMAGE = POSTGRES_IMAGE.replace(":16@", "@")
 POSTGRES_CONTAINER = "l9-graphiti-memory-postgres"
 NEO4J_CONTAINER = "l9-graphiti-memory-neo4j"
+GRAPHITI_CONTAINER = "l9-graphiti-memory-mcp"
+# What the Graphiti server reads from the release's runtime environment, and nothing else of it.
+GRAPHITI_KEYS = ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "L9_MEMORY_GRAPH_NEO4J_PASSWORD"]
 # recovery/memory.toml in l9-deploy loads the old records into this database.
 DATABASE = "l9_memory"
 NEO4J_PASSWORD_SETTING = "L9_MEMORY_GRAPH_NEO4J_PASSWORD"
@@ -329,8 +332,8 @@ def _prerequisite_violations(target: dict[str, Any]) -> list[str]:
         f"the host must provide the {RUNTIME_NETWORK} network",
     )
     require(
-        set(containers) == {POSTGRES_CONTAINER, NEO4J_CONTAINER},
-        "the host must run exactly the PostgreSQL and Neo4j containers",
+        list(containers) == [POSTGRES_CONTAINER, NEO4J_CONTAINER, GRAPHITI_CONTAINER],
+        "the host must run exactly the PostgreSQL, Neo4j and Graphiti containers, in this order",
     )
     for name, data_path in (
         (POSTGRES_CONTAINER, "/var/lib/postgresql/data"),
@@ -366,6 +369,28 @@ def _prerequisite_violations(target: dict[str, Any]) -> list[str]:
         containers.get(NEO4J_CONTAINER, {}).get("bootstrap", {}).get("password_env")
         == NEO4J_PASSWORD_SETTING,
         f"Neo4j must take its password from {NEO4J_PASSWORD_SETTING}",
+    )
+    graphiti = containers.get(GRAPHITI_CONTAINER, {})
+    settings = graphiti.get("bootstrap", {})
+    command = " ".join(graphiti.get("command", []))
+    require(
+        re.fullmatch(re.escape(IMAGE) + "@sha256:(?!0{64})[0-9a-f]{64}", graphiti.get("image", ""))
+        is not None,
+        "the Graphiti server must run an image this repository published, by digest",
+    )
+    require(
+        graphiti.get("network") == RUNTIME_NETWORK,
+        f"{GRAPHITI_CONTAINER} must join {RUNTIME_NETWORK}",
+    )
+    require(
+        settings.get("kind") == "runtime-environment" and settings.get("keys") == GRAPHITI_KEYS,
+        f"the Graphiti server must be given exactly {GRAPHITI_KEYS}",
+    )
+    require(
+        f". {settings.get('file')};" in command
+        and f"MCP_ALLOWED_HOSTS={GRAPHITI_CONTAINER}:*" in command
+        and f"NEO4J_URI=bolt://{NEO4J_CONTAINER}:7687" in command,
+        "the Graphiti server must read its keys, admit its own name and use the graph Memory reads",
     )
     return found
 
