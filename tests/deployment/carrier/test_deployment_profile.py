@@ -33,6 +33,7 @@ from tests.deployment.carrier.profile_contract import (
     C1_ADDRESS,
     C1_HOST_KEY_FINGERPRINT,
     DSN_SETTING,
+    EMBEDDINGS_CONTAINER,
     GRAPHITI_CONTAINER,
     HOST_PORT,
     HOSTNAME,
@@ -190,6 +191,15 @@ MISTARGETED: dict[str, Mutation] = {
     "a Graphiti server without a digest": lambda p: _container(p, GRAPHITI_CONTAINER).update(
         image=IMAGE + "@sha256:" + "0" * 64
     ),
+    "an embedding model at a provider": lambda p: _target(p)["host"]["prerequisites"][
+        "containers"
+    ].remove(_container(p, EMBEDDINGS_CONTAINER)),
+    "an embedding model of another revision": lambda p: _container(p, EMBEDDINGS_CONTAINER)[
+        "command"
+    ].__setitem__(3, "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/m.gguf"),
+    "an embedding model fetched again after every restart": lambda p: _container(
+        p, EMBEDDINGS_CONTAINER
+    ).update(mounts=[]),
     "another hostname": lambda p: _target(p)["ingress"].update(hostnames=["mcp.example.com"]),
     "a managed Docker runtime on C1": lambda p: _target(p)["host"].update(docker="managed"),
     "a branch instead of the release tag": lambda p: _target(p).update(

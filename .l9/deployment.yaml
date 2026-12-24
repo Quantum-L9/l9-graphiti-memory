@@ -379,6 +379,8 @@ targets:
           - name: l9-graphiti-memory-neo4j-data
           # Only the Graphiti server's keys, written by its bootstrap below.
           - name: l9-graphiti-memory-mcp-settings
+          # The embedding model's file, downloaded once at its pinned revision.
+          - name: l9-graphiti-memory-embeddings-model
         containers:
           # The image the backup and the restore test use, by the same digest.
           - name: l9-graphiti-memory-postgres
@@ -432,14 +434,49 @@ targets:
               user: neo4j
               initial_password_file: /run/l9/initial-password
               password_env: L9_MEMORY_GRAPH_NEO4J_PASSWORD
+          # The embedding model, Qwen3-Embedding-0.6B served by llama.cpp (ADR-093,
+          # amendment 2026-12-24): no account, no key, and no text leaves this host.
+          # Two threads and one 8192-token window: about 1.5 GB of memory. It serves
+          # once the model file is there; until then Memory's deliveries wait and retry.
+          - name: l9-graphiti-memory-embeddings
+            image: ghcr.io/ggml-org/llama.cpp@sha256:51eedc876589a6ac3f0d99b62aa37a538250801c3045e9fdf344cd3c3bdd63fe
+            network: l9-runtime
+            command:
+              - --model
+              - /models/qwen3-embedding-0.6b-q8_0.gguf
+              - --model-url
+              - https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf
+              - --embeddings
+              - --pooling
+              - last
+              - --ctx-size
+              - "8192"
+              - --batch-size
+              - "8192"
+              - --ubatch-size
+              - "8192"
+              - --parallel
+              - "4"
+              - --threads
+              - "2"
+              - --no-ui
+              - --no-slots
+              - --host
+              - 0.0.0.0
+              - --port
+              - "8080"
+            mounts:
+              - type: volume
+                source: l9-graphiti-memory-embeddings-model
+                target: /models
           # The Graphiti MCP server: search by meaning (RUNBOOK.md,
           # "The graph after the rebuild").
           # Upstream's server at the qualified version with the reviewed patch, built by
           # .github/workflows/graphiti-mcp-image.yml. It writes the graph that Memory
-          # reads, and asks DeepSeek and OpenAI. It has no login of its own, so it
+          # reads, and asks DeepSeek and the container above. It has no login of its own, so it
           # publishes no port and only this network reaches it.
           - name: l9-graphiti-memory-mcp
-            image: ghcr.io/quantum-l9/l9-graphiti-memory@sha256:b664b063064c14179395509bd7fd60ca9c766380a4c8c70831f95a0e44c9727d
+            image: ghcr.io/quantum-l9/l9-graphiti-memory@sha256:e195ec0c8ba92ed4f81ad11229812a06c82a819cea41af2179d67609f3060f1a
             network: l9-runtime
             command:
               - env
@@ -465,7 +502,6 @@ targets:
               file: /run/l9/environment
               keys:
                 - DEEPSEEK_API_KEY
-                - OPENAI_API_KEY
                 - L9_MEMORY_GRAPH_NEO4J_PASSWORD
     ingress:
       # l9-deploy installs Caddy, routes this name to 127.0.0.1:8200, and Caddy

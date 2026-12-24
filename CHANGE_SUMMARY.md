@@ -13,7 +13,7 @@ updated: 2026-12-02
 
 ## Release
 
-`3.4.13` brings search by meaning back on the rebuilt server: the deployment contract declares the Graphiti MCP server, whose image this repository now publishes (#422), and l9-deploy hands it its keys (l9-deploy ADR 0028). The package is that of 3.4.12 except for its version.
+`3.4.13` brings search by meaning back on the rebuilt server: the deployment contract declares the Graphiti MCP server, whose image this repository now publishes (#422), and l9-deploy hands it its keys (l9-deploy ADR 0028). It also declares the embedding model, Qwen on our own host in place of OpenAI (#424, ADR-093 amendment 2026-12-24). The package is that of 3.4.12 except for its version.
 
 `3.4.12` is the corrective release of `3.4.11`, which is published but has no image: its container release failed the release-class analysis on 18 findings, all in test code. #419 clears them. The package is that of 3.4.11 except for its version, and 3.4.12 is the first release that can be deployed to the rebuilt server.
 

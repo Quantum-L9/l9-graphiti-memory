@@ -539,16 +539,20 @@ store, so nothing written there is in the shared memory.
 
 #### The graph after the rebuild
 
-Search by meaning needs two containers beside Memory, and the contract declares both since 3.4.13:
-Neo4j, and the Graphiti MCP server (`tools/graphiti-mcp-server/`), which writes the graph. Graphiti
-sends the text of each record it stores to DeepSeek and OpenAI.
+Search by meaning needs three containers beside Memory, and the contract declares them all since
+3.4.13: Neo4j, the embedding model (Qwen, run on this host, ADR-093 amendment 2026-12-24), and the
+Graphiti MCP server (`tools/graphiti-mcp-server/`), which writes the graph. Graphiti sends the text
+of each record it stores to DeepSeek, and to nobody else.
 
 - **Its image** is published by `graphiti-mcp-image.yml` and named by digest in the contract. A new
   one reaches the server with the next release that names it.
-- **Its keys** are `DEEPSEEK_API_KEY` and `OPENAI_API_KEY` in this project's Infisical `prod`. After a
-  change there, deploy the same release again: l9-deploy rewrites them and restarts the container. A
-  deployment without one of them stops before it changes the release.
-- **Without it** (stopped, a key refused, a spending limit reached) Memory works on: `/readyz` answers
+- **Its key** is `DEEPSEEK_API_KEY` in this project's Infisical `prod`. After a
+  change there, deploy the same release again: l9-deploy rewrites it and restarts the container. A
+  deployment without it stops before it changes the release.
+- **The embedding model** is downloaded from Hugging Face at first start, at its pinned revision,
+  into its own volume (640 MB); later starts need no internet. Another model or dimension needs a new
+  manifest version and a rebuilt graph.
+- **Without them** (stopped, a key refused, a spending limit reached) Memory works on: `/readyz` answers
   200 with status `partial`, search uses PostgreSQL alone, and each delivery gives up after eight
   attempts. That loses nothing. `rebuild-projection` queues every active record that has no copy in
   the graph, whatever became of its earlier delivery.

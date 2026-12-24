@@ -6,11 +6,14 @@ Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the l
 ## 3.4.13 - 2026-12-24
 
 Search by meaning comes back on the rebuilt server. The deployment contract runs the Graphiti MCP server beside
-Memory. The package differs from 3.4.12 only in its version.
+Memory, and the embedding model it uses. The package differs from 3.4.12 only in its version; the image also carries
+the changed projection manifest.
 
 - The contract declares the container `l9-graphiti-memory-mcp`: the qualified Graphiti server (graphiti-core 0.30.2,
   the reviewed patch), by the digest this repository published (#422, ADR-022 amendment 2026-12-24). l9-deploy hands
-  it the two provider keys and the Neo4j password (its ADR 0028). It publishes no port.
+  it the DeepSeek key and the Neo4j password (its ADR 0028). It publishes no port.
+- The embedding model is Qwen3-Embedding-0.6B (1024 dimensions) in the container `l9-graphiti-memory-embeddings`,
+  not OpenAI's (#424, ADR-093 amendment 2026-12-24).
 - `GRAPHITI_MCP_URL` names the new container.
 - The records already stored reach the graph only through the operation `rebuild-projection`, per namespace.
 

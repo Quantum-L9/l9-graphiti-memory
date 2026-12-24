@@ -42,7 +42,7 @@ container (l9-deploy ADR 0023, ADR-075): ``_operation_violations`` keeps them th
 package's own command line, with the namespace a caller names as the whole
 grant, no schedule but the one dry run, and no apply without a named backup.
 
-The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@c62bbf1
+The schema is a pinned, unmodified copy of Quantum-L9/l9-deploy@e840d95
 (``tests/fixtures/l9_deploy_v2``); l9-deploy remains its owner.
 """
 
@@ -50,9 +50,11 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import yaml
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
@@ -135,7 +137,8 @@ POSTGRES_CONTAINER = "l9-graphiti-memory-postgres"
 NEO4J_CONTAINER = "l9-graphiti-memory-neo4j"
 GRAPHITI_CONTAINER = "l9-graphiti-memory-mcp"
 # What the Graphiti server reads from the release's runtime environment, and nothing else of it.
-GRAPHITI_KEYS = ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "L9_MEMORY_GRAPH_NEO4J_PASSWORD"]
+GRAPHITI_KEYS = ["DEEPSEEK_API_KEY", "L9_MEMORY_GRAPH_NEO4J_PASSWORD"]
+EMBEDDINGS_CONTAINER = "l9-graphiti-memory-embeddings"
 # recovery/memory.toml in l9-deploy loads the old records into this database.
 DATABASE = "l9_memory"
 NEO4J_PASSWORD_SETTING = "L9_MEMORY_GRAPH_NEO4J_PASSWORD"
@@ -209,6 +212,22 @@ def rendered(command: list[str]) -> list[str]:
     """``command`` as l9-deploy runs it: every argument through ``str.format_map``."""
 
     return [argument.format_map(COMMAND_FIELDS) for argument in command]
+
+
+def manifest_embedding() -> dict[str, Any]:
+    manifest = ROOT / "config" / "projections" / "facts-v9.yaml"
+    embedding: dict[str, Any] = yaml.safe_load(manifest.read_text(encoding="utf-8"))["spec"][
+        "embedding"
+    ]
+    return embedding
+
+
+def graphiti_configuration() -> dict[str, Any]:
+    """The configuration the published Graphiti image carries (tools/graphiti-mcp-server)."""
+
+    path = ROOT / "tools" / "graphiti-mcp-server" / "config.yaml"
+    configuration: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return configuration
 
 
 def _data_plane_violations(profile: dict[str, Any]) -> list[str]:
@@ -332,8 +351,9 @@ def _prerequisite_violations(target: dict[str, Any]) -> list[str]:
         f"the host must provide the {RUNTIME_NETWORK} network",
     )
     require(
-        list(containers) == [POSTGRES_CONTAINER, NEO4J_CONTAINER, GRAPHITI_CONTAINER],
-        "the host must run exactly the PostgreSQL, Neo4j and Graphiti containers, in this order",
+        list(containers)
+        == [POSTGRES_CONTAINER, NEO4J_CONTAINER, EMBEDDINGS_CONTAINER, GRAPHITI_CONTAINER],
+        "the host must run PostgreSQL, Neo4j, the embedding model and Graphiti, in this order",
     )
     for name, data_path in (
         (POSTGRES_CONTAINER, "/var/lib/postgresql/data"),
@@ -391,6 +411,35 @@ def _prerequisite_violations(target: dict[str, Any]) -> list[str]:
         and f"MCP_ALLOWED_HOSTS={GRAPHITI_CONTAINER}:*" in command
         and f"NEO4J_URI=bolt://{NEO4J_CONTAINER}:7687" in command,
         "the Graphiti server must read its keys, admit its own name and use the graph Memory reads",
+    )
+    embeddings = containers.get(EMBEDDINGS_CONTAINER, {})
+    require(
+        embeddings.get("network") == RUNTIME_NETWORK and "bootstrap" not in embeddings,
+        f"{EMBEDDINGS_CONTAINER} must join {RUNTIME_NETWORK} and is given no key",
+    )
+    arguments = embeddings.get("command", [])
+    served = dict(pairwise(arguments))
+    model, _, revision = manifest_embedding()["model"].partition("@")
+    require(
+        f"/resolve/{revision}/" in served.get("--model-url", "")
+        and model in served.get("--model-url", "").lower(),
+        "the embedding model must be the one the projection manifest names, at its revision",
+    )
+    require(
+        any(
+            mount["type"] == "volume"
+            and mount["source"] in volumes
+            and served.get("--model", "").startswith(mount["target"] + "/")
+            for mount in embeddings.get("mounts", [])
+        ),
+        "the embedding model's file must be kept in a declared volume",
+    )
+    embedder = graphiti_configuration()["embedder"]
+    require(
+        embedder["providers"]["openai"]["api_url"]
+        == f"http://{EMBEDDINGS_CONTAINER}:{served.get('--port')}/v1"
+        and embedder["dimensions"] == manifest_embedding()["dimensions"],
+        "Graphiti's own configuration must ask this container, at the manifest's dimensions",
     )
     return found
 
