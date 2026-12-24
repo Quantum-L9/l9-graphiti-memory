@@ -80,12 +80,11 @@ def _hold_table_lock(schema: str):
 
     holder = psycopg2.connect(postgres_test_dsn())
     holder.autocommit = False
+    lock_records = psycopg2.sql.SQL("LOCK TABLE {}.memory_records IN ACCESS EXCLUSIVE MODE").format(
+        psycopg2.sql.Identifier(schema)
+    )
     with holder.cursor() as cursor:
-        cursor.execute(
-            psycopg2.sql.SQL("LOCK TABLE {}.memory_records IN ACCESS EXCLUSIVE MODE").format(
-                psycopg2.sql.Identifier(schema)
-            )
-        )
+        cursor.execute(lock_records)
     return holder
 
 

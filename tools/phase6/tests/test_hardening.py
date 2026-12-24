@@ -623,7 +623,7 @@ class Phase6HardeningTests(unittest.TestCase):
     def test_oidc_verifier_checks_real_signature_and_deletes_token(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            rsa_private = generate_private_key(public_exponent=65537, key_size=2048)
+            rsa_private = generate_private_key(public_exponent=65537, key_size=3072)
             jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(rsa_private.public_key()))
             jwk["kid"] = "kid-1"
             jwks = base / "jwks.json"
