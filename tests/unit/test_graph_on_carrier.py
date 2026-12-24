@@ -104,7 +104,7 @@ def test_facts_v9_has_one_active_graphiti_target_and_no_zep() -> None:
     assert target.provider_id == "graphiti-primary"
     assert target.provider_type == ProviderType.GRAPHITI_MCP
     assert target.mode == TargetMode.ACTIVE
-    assert compiled.embedding.dimensions == 3072
+    assert compiled.embedding.dimensions == 1024
     assert compiled.embedding.distance == "cosine"
     assert all(t.provider_type != ProviderType.ZEP for t in compiled.targets)
 

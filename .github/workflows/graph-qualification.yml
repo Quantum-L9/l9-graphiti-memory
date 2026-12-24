@@ -44,6 +44,25 @@ jobs:
           --health-timeout 10s
           --health-retries 30
           --health-start-period 30s
+      # The embedding model, as the container l9-graphiti-memory-embeddings serves it.
+      # It downloads the model file first, so it is healthy only after that.
+      embeddings:
+        image: ghcr.io/ggml-org/llama.cpp@sha256:51eedc876589a6ac3f0d99b62aa37a538250801c3045e9fdf344cd3c3bdd63fe
+        env:
+          LLAMA_ARG_MODEL: /tmp/embeddings.gguf
+          LLAMA_ARG_MODEL_URL: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf
+          LLAMA_ARG_EMBEDDINGS: 'true'
+          LLAMA_ARG_POOLING: last
+          LLAMA_ARG_CTX_SIZE: '8192'
+          LLAMA_ARG_BATCH: '8192'
+          LLAMA_ARG_UBATCH: '8192'
+        ports:
+          - 127.0.0.1:8080:8080
+        options: >-
+          --health-cmd "curl -fsS http://localhost:8080/health"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 60
     env:
       L9_MEMORY_TEST_NEO4J_URI: bolt://localhost:7687
       L9_MEMORY_TEST_NEO4J_USER: neo4j
@@ -68,10 +87,10 @@ jobs:
       # Unset: not sent. graphiti-core 0.30.2 OpenAIClient sends an effort only
       # to model ids starting gpt-5/o1/o3, so DeepSeek runs its default (high).
       L9_QUAL_REASONING_EFFORT: ${{ vars.L9_QUAL_REASONING_EFFORT }}
-      # Embedder: the manifest's text-embedding-3-large / 3072 (DeepSeek
-      # documents no embeddings API).
-      L9_QUAL_EMBEDDER_BASE_URL: ${{ vars.L9_QUAL_EMBEDDER_BASE_URL || 'https://api.openai.com/v1' }}
-      L9_QUAL_EMBEDDER_CREDENTIAL: OPENAI_API_KEY
+      # Embedder: the manifest's model, served by this job itself as on C1 (ADR-093,
+      # amendment 2026-12-24). It has no credential, and no variable names its address.
+      L9_QUAL_EMBEDDER_BASE_URL: http://127.0.0.1:8080/v1
+      L9_QUAL_EMBEDDER_CREDENTIAL: NONE
       # Reranker: one-token log-probability ranking over Chat Completions; kept
       # on the settled endpoint and model (see QUALIFICATION.md, reranker role).
       L9_QUAL_RERANKER_BASE_URL: ${{ vars.L9_QUAL_RERANKER_BASE_URL || 'https://api.openai.com/v1' }}
@@ -85,8 +104,8 @@ jobs:
         with:
           python-version: '3.13'
       - name: Check model endpoints
-        # Fail closed before any credential can be used: every role's endpoint
-        # must be https on an exact host allow-listed for the secret that role
+        # Fail closed before any credential can be used: the endpoint of every role
+        # that carries one must be https on an exact host allow-listed for the secret that role
         # carries, with no userinfo and no port. Exact host match only; a
         # suffix, a subdomain or a look-alike is refused.
         run: |
@@ -96,7 +115,6 @@ jobs:
 
           ALLOWED_HOSTS = {
               "L9_QUAL_LLM_BASE_URL": {"api.deepseek.com"},
-              "L9_QUAL_EMBEDDER_BASE_URL": {"api.openai.com"},
               "L9_QUAL_RERANKER_BASE_URL": {"api.openai.com"},
           }
           problems = []
@@ -120,7 +138,7 @@ jobs:
                   problems.append(f"{name} must not carry a query or fragment")
           if problems:
               raise SystemExit("model endpoint check failed: " + "; ".join(problems))
-          print("model endpoints: every role is on its allow-listed host")
+          print("model endpoints: every role that holds a credential is on its allow-listed host")
           PY
       - name: Sync the locked qualification environment
         # graphiti-core is a test-only dependency group, pinned to the qualified
@@ -162,7 +180,7 @@ jobs:
         # variable. Never echoed, never written to a file.
         env:
           L9_QUAL_LLM_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          L9_QUAL_EMBEDDER_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          L9_QUAL_EMBEDDER_API_KEY: none
           L9_QUAL_RERANKER_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         # test_graphiti_mcp_http_live.py is the G34-D suite. It targets the
         # deployed Graphiti MCP server on C1's private l9-runtime network,

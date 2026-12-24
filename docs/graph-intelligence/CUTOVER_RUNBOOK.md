@@ -123,7 +123,7 @@ Ask the operator for approval, showing the exact change. Then:
    [QUALIFICATION.md](QUALIFICATION.md), "Model port"):
    - LLM endpoint, wire protocol, `MODEL_NAME` (deep role) and
      `SMALL_MODEL_NAME` (small role)
-   - embedder `text-embedding-3-large` at **3072** dimensions (the projection
+   - embedder `qwen3-embedding-0.6b` at **1024** dimensions (the projection
      manifest `config/projections/facts-v8.yaml`) and its endpoint
    - reranker endpoint and model
    - each role's credential from the vault, by the name the receipt records

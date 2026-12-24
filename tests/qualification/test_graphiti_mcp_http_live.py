@@ -424,17 +424,17 @@ def test_unknown_tool_is_an_error_not_silent_success(world) -> None:
 
 
 def test_vector_index_dimensions_match_the_manifest(world) -> None:
-    """The embeddings the actual server stores honour the 3072/cosine contract.
+    """The embeddings the actual server stores honour the 1024/cosine contract.
 
     graphiti-core 0.30.2 on Neo4j creates no VECTOR index: it ranks with
     ``vector.similarity.cosine`` over the ``name_embedding`` / ``fact_embedding``
     properties it stores (``graph_queries.get_vector_cosine_func_query``). An
     earlier form of this test required at least one VECTOR index and so could
     never pass against the pinned server (first live run, C1 2026-12-03). The
-    contract is the manifest's ``text-embedding-3-large`` at 3072 dimensions,
+    contract is the manifest's ``qwen3-embedding-0.6b`` at 1024 dimensions,
     so this test writes and confirms its own episode, then requires that the
-    group's stored embeddings exist and are all 3072-dimensional, and that any
-    VECTOR index present is 3072/cosine.
+    group's stored embeddings exist and are all 1024-dimensional, and that any
+    VECTOR index present is 1024/cosine.
     """
 
     uri = os.environ.get("L9_QUAL_NEO4J_URI", "").strip()
@@ -474,8 +474,8 @@ def test_vector_index_dimensions_match_the_manifest(world) -> None:
         )
     finally:
         driver.close()
-    assert sizes and all(size == 3072 for size in sizes), (
-        f"stored embeddings are not all 3072-dimensional: {sorted(set(sizes))}"
+    assert sizes and all(size == 1024 for size in sizes), (
+        f"stored embeddings are not all 1024-dimensional: {sorted(set(sizes))}"
     )
     mismatched: list[str] = []
     for row in (record.data() for record in indexes):
@@ -483,7 +483,7 @@ def test_vector_index_dimensions_match_the_manifest(world) -> None:
         dimensions = config.get("vector.dimensions")
         similarity = config.get("vector.similarity_function")
         try:
-            dimensions_ok = int(dimensions) == 3072
+            dimensions_ok = int(dimensions) == 1024
         except (TypeError, ValueError):
             dimensions_ok = False
         if not dimensions_ok or str(similarity).lower() != "cosine":
@@ -491,7 +491,7 @@ def test_vector_index_dimensions_match_the_manifest(world) -> None:
                 f"{row.get('name')}: dimensions={dimensions!r} similarity={similarity!r}"
             )
     assert not mismatched, (
-        "vector indexes do not match the manifest's text-embedding-3-large/3072 "
+        "vector indexes do not match the manifest's qwen3-embedding-0.6b/1024 "
         f"cosine contract: {mismatched}"
     )
     _retire_created(world)

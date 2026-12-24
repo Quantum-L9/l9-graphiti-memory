@@ -382,3 +382,35 @@ key to an arbitrary host. Narrowed, fail-closed:
 - Contract impact: none; qualification configuration only.
 - Rollback: revert this amendment's workflow change; no code or data change.
 
+## Amendment 2026-12-24: the embedding model runs on our own host
+
+The founder keeps OpenAI's spending limit where it is after the intrusion, so OpenAI
+refuses every embedding request and search by meaning cannot use it. Asked whether to
+move it to Qwen on C1 before 3.4.13 is released, the founder answered yes on
+2026-12-24, on the condition that it was tried on real records first.
+
+- The embedder is Qwen3-Embedding-0.6B (Apache-2.0, 8-bit GGUF, revision
+  `370f27d7550e0def9b39c1f16d3fbaa13aa67728`) at 1024 dimensions, served by
+  llama.cpp in a container on the memory server's private network. It has no
+  account, no key and no bill, and no record leaves the host to be embedded.
+- `config/projections/facts-v9.yaml` names it. The manifest keeps its version: the
+  graph was lost with the old server and nothing has been projected since, so no
+  stored vector has the former 3072 dimensions. From the first projected record on,
+  another model or dimension needs a new manifest version and a rebuilt graph.
+- The hosted server has no reranker. Its two searches (`search_nodes`,
+  `search_memory_facts`) rank with reciprocal rank fusion or graph distance and never
+  called the one that was configured. The nightly qualification still exercises one, on
+  OpenAI, and is red for as long as OpenAI refuses requests.
+- Extraction stays on DeepSeek, which still receives the text of each record.
+- Trial, 2026-12-24, with graphiti-core's own embedder on 184 distinct facts from the live
+  store and 24 questions that avoid their wording: the right fact came first for 15 and
+  in the first ten for 18. Matching words alone (BM25) gave 4 and 15. It is a small
+  trial with questions written by the agent, and says nothing about OpenAI's model,
+  which could not be run. On two processor threads it embedded 184 facts in 57 seconds
+  and held about 1.5 GB of memory.
+- Rejected: Mistral (another account and bill, and the stored key is refused); a larger
+  Qwen model (the server has about 5.5 GB of memory free).
+- Contract impact: the deployment contract gains a container (3.4.13). No API, record
+  schema or store schema changes.
+- Rollback: restore the former embedder block and manifest values, publish the image,
+  and rebuild the graph.
