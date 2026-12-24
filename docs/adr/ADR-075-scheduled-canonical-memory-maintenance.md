@@ -423,7 +423,7 @@ removed.
 
 **Status:** Ends the wait of the 2026-12-23 amendment. Supersedes decision 1 of the 2026-12-01 amendment
 ("`.l9/deployment.yaml` declares no maintenance command") and decisions 1 and 3 of the 2026-12-23
-amendment, from the first deployed release that carries this contract (3.4.11).
+amendment, from the first deployed release that carries this contract (3.4.12).
 
 **Context.** l9-deploy has the job the 2026-12-23 amendment asked for. Its workflow Release Operation
 runs a command that a product's contract declares, inside the running release container (l9-deploy ADR

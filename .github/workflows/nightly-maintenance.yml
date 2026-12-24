@@ -21,7 +21,7 @@ name: Nightly Memory Maintenance
 #
 # l9-deploy does this work now. .l9/deployment.yaml declares it as the operation
 # maintenance-plan, and l9-deploy runs that inside the release container every
-# night, from the first deployed release whose contract has it: 3.4.11. An apply
+# night, from the first deployed release whose contract has it: 3.4.12. An apply
 # is the operation maintenance-apply (ADR-075, amendment 2026-12-24; RUNBOOK.md,
 # "Nightly scheduled run"). Do not put a schedule back here.
 #

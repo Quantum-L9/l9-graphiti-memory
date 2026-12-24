@@ -570,7 +570,7 @@ shows which tenant the service is configured with.
 Nobody has a shell on the server. The commands that may run inside the release container are declared
 under `operations` in `.l9/deployment.yaml`, and there are no others: `maintenance-plan`,
 `maintenance-apply`, `rebuild-projection-plan` and `rebuild-projection`. They exist from the first
-deployed release whose contract has them, 3.4.11.
+deployed release whose contract has them, 3.4.12.
 
 To run one, dispatch l9-deploy's workflow Release Operation (its runbook `release-operations.md`):
 
@@ -702,7 +702,7 @@ Consolidation is additive: it writes a derived record citing its sources and mar
 
 l9-deploy runs `maintenance-plan` in the release container every night at 02:07 America/New_York, for
 the organization namespace `quantum-l9`. It is a dry run and writes nothing. This starts with the first
-deployed release whose contract declares it, 3.4.11 (ADR-075, amendment 2026-12-24). This repository
+deployed release whose contract declares it, 3.4.12 (ADR-075, amendment 2026-12-24). This repository
 schedules nothing and holds no database credential.
 
 To change something, by hand and per namespace ("Operations of the hosted service" says how):
