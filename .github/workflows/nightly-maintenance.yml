@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: disabled
-#   version: 2.5.0
-#   updated: 2026-12-23
+#   version: 2.6.0
+#   updated: 2026-12-24
 
 name: Nightly Memory Maintenance
 
@@ -19,11 +19,15 @@ name: Nightly Memory Maintenance
 # GitHub-hosted runner cannot do this work either. The unattended run was a dry
 # run, so nothing that anybody relied on stops.
 #
-# The `maintain` job stays as the exact work that l9-deploy has to take over:
-# `l9-memory maintain` inside the running release container, which carries the
-# store's DSN. When it runs at 02:00 America/New_York again, it needs both UTC
-# instants ('0 6,7 * * *') and tools/ci/nightly_maintenance_gate.py, which
-# admits exactly one of them.
+# l9-deploy does this work now. .l9/deployment.yaml declares it as the operation
+# maintenance-plan, and l9-deploy runs that inside the release container every
+# night, from the first deployed release whose contract has it: 3.4.11. An apply
+# is the operation maintenance-apply (ADR-075, amendment 2026-12-24; RUNBOOK.md,
+# "Nightly scheduled run"). Do not put a schedule back here.
+#
+# The `maintain` job is what ran before. This file and
+# tools/ci/nightly_maintenance_gate.py are removed once a nightly run of the
+# operation has been seen.
 on:
   workflow_dispatch:
     inputs:
@@ -71,7 +75,7 @@ jobs:
     steps:
       - name: Say why
         run: |
-          echo "::error::Memory maintenance has no runner. It has to run in Quantum-L9/l9-deploy; see ADR-075, amendment 2026-12-23." >&2
+          echo "::error::Memory maintenance has no runner here. Quantum-L9/l9-deploy runs it: dispatch its Release Operation workflow with maintenance-plan or maintenance-apply. See RUNBOOK.md, Nightly scheduled run." >&2
           exit 1
 
   maintain:

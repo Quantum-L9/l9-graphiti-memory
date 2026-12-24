@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.0
-#   updated: 2026-11-13
+#   version: 3.1.0
+#   updated: 2026-12-24
 
 """The committed .l9/deployment.yaml is a valid v2 profile for exactly the C1 Memory target.
 
@@ -36,13 +36,18 @@ from tests.deployment.carrier.profile_contract import (
     HOST_PORT,
     HOSTNAME,
     L9_MEMORY_VM_ADDRESS,
+    MAINTAIN_GRANT,
     NEO4J_CONTAINER,
+    NIGHTLY_OPERATION,
     OAUTH_ISSUER,
+    OPERATIONS,
     POSTGRES_CONTAINER,
     POSTGRES_IMAGE,
     PROFILE,
+    READ_GRANT,
     SCHEMA_DIGESTS,
     SCHEMAS,
+    filled,
     rendered,
     schema_errors,
     violations,
@@ -504,13 +509,128 @@ def test_the_release_tag_ref_moves_with_the_package_version(monkeypatch) -> None
     assert "only the release tag v3.1.1 may deploy" in violations(_profile())
 
 
+def _operation(profile: dict[str, Any], name: str) -> dict[str, Any]:
+    operation: dict[str, Any] = profile["operations"][name]
+    return operation
+
+
+BEYOND_THE_OPERATIONS: dict[str, tuple[Mutation, str]] = {
+    "a command nobody agreed to": (
+        lambda p: p["operations"].update(delete=copy.deepcopy(_operation(p, "rebuild-projection"))),
+        f"the operations must be {sorted(OPERATIONS)}",
+    ),
+    "code from an argument": (
+        lambda p: _operation(p, "maintenance-plan").update(
+            command=["python", "-c", {"parameter": "namespace"}, {"parameter": "request_id"}]
+        ),
+        "maintenance-plan must run the package's command line",
+    ),
+    "a nightly rebuild": (
+        lambda p: _operation(p, "rebuild-projection-plan").update(schedule="nightly"),
+        "only maintenance-plan runs every night",
+    ),
+    "a dry run that applies": (
+        lambda p: _operation(p, "maintenance-plan")["command"].append("--apply"),
+        "maintenance-plan must say whether it changes data, and only then pass --apply",
+    ),
+    "an apply that calls itself read-only": (
+        lambda p: _operation(p, "maintenance-apply").update(changes_data=False),
+        "maintenance-apply must say whether it changes data, and only then pass --apply",
+    ),
+    "a principal that may write": (
+        lambda p: _operation(p, "maintenance-plan")["environment"].update(
+            L9_MEMORY_LOCAL_WRITE_NAMESPACES="quantum-l9"
+        ),
+        f"maintenance-plan may hold only {sorted(['L9_MEMORY_LOCAL_PRINCIPAL_ID', READ_GRANT, MAINTAIN_GRANT])}",
+    ),
+    "a grant wider than the run": (
+        lambda p: _operation(p, "maintenance-apply")["environment"].update({MAINTAIN_GRANT: "*"}),
+        "maintenance-apply must be granted exactly the namespace it runs in",
+    ),
+    "a namespace that may be a pattern": (
+        lambda p: _operation(p, "maintenance-apply")["parameters"]["namespace"].update(
+            pattern="^[^-].*$"
+        ),
+        "maintenance-apply must refuse whatever is not one literal namespace",
+    ),
+    "a namespace grammar without the Topology namespaces": (
+        lambda p: _operation(p, "rebuild-projection")["parameters"]["namespace"].update(
+            pattern="^[a-z0-9][a-z0-9._-]*$"
+        ),
+        "rebuild-projection must accept every namespace in use",
+    ),
+    "a nightly plan of a namespace nothing is written to": (
+        lambda p: _operation(p, "maintenance-plan")["parameters"]["namespace"].update(
+            default="l9-graphiti-memory"
+        ),
+        "the nightly run must plan the organization namespace quantum-l9 (ADR-111)",
+    ),
+    "an apply that needs no backup": (
+        lambda p: _operation(p, "maintenance-apply")["parameters"]["backup"].update(
+            default="backup 0f0e0d0c-0b0a-4908-8706-050403020100"
+        ),
+        "maintenance-apply must record the backup the caller names (ADR-075)",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("mutate", "violation"), BEYOND_THE_OPERATIONS.values(), ids=BEYOND_THE_OPERATIONS.keys()
+)
+def test_an_operation_beyond_the_agreed_ones_is_caught_by_name(
+    mutate: Mutation, violation: str
+) -> None:
+    profile = _mutated(mutate)
+    # Still a schema-valid profile: only the carrier contract can refuse it.
+    assert schema_errors(profile) == []
+    assert violation in violations(profile)
+
+
+@pytest.mark.parametrize("name", OPERATIONS)
+def test_each_operation_is_a_command_the_package_accepts(name: str, monkeypatch) -> None:
+    """Every argument and every setting is one that this package reads, under that name."""
+
+    from l9_graphite_memory.cli import build_parser
+    from l9_graphite_memory.config import load_settings
+
+    operation = _operation(_profile(), name)
+    values = {
+        "request_id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+        "namespace": "l9.constellation/unscoped",
+        "backup": "backup 0f0e0d0c-0b0a-4908-8706-050403020100",
+        "limit": "7",
+    }
+    (program, *arguments), settings = filled(operation, values)
+    assert program == "l9-memory"
+    parsed = build_parser().parse_args(arguments)
+    assert parsed.group_id == values["namespace"]
+    assert parsed.apply is operation["changes_data"]
+    assert parsed.reason == values["backup" if name == "maintenance-apply" else "request_id"]
+    if "limit" in operation["parameters"]:
+        assert parsed.limit == 7
+        assert operation["parameters"]["limit"]["minimum"] == 1
+
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    loaded = load_settings()
+    assert loaded.local_principal_id == settings["L9_MEMORY_LOCAL_PRINCIPAL_ID"]
+    assert loaded.local_read_namespaces == (values["namespace"],)
+    expected = (values["namespace"],) if MAINTAIN_GRANT in settings else ()
+    assert loaded.local_maintain_namespaces == expected
+    assert loaded.local_write_namespaces == loaded.local_promote_namespaces == ()
+
+
 def test_the_profile_does_not_declare_a_second_maintenance_schedule() -> None:
-    """No maintenance schedule hides in the deployment contract (ADR-075)."""
+    """The one schedule is the nightly dry run that l9-deploy starts (ADR-075, 2026-12-24)."""
 
     import json
 
     from tests.deployment.carrier import profile_contract
 
+    scheduled = [
+        name for name, operation in _profile()["operations"].items() if "schedule" in operation
+    ]
+    assert scheduled == [NIGHTLY_OPERATION]
     assert "maintenance" not in _profile()
     schema = json.loads(
         (profile_contract.SCHEMAS / "deployment-profile.schema.json").read_text(encoding="utf-8")

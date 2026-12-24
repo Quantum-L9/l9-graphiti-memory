@@ -7,8 +7,8 @@ path: docs/adr/ADR-075-scheduled-canonical-memory-maintenance.md
 layer: adr
 owner: memory-control-plane
 status: active
-version: 2.5.0
-updated: 2026-12-23
+version: 2.6.0
+updated: 2026-12-24
 /L9_META -->
 
 
@@ -418,3 +418,63 @@ workflow and any job that could wait for the missing runner.
 
 **Rollback.** When l9-deploy has that job, the schedule belongs there and both workflows here are
 removed.
+
+## Amendment 2026-12-24 — l9-deploy runs maintenance, as operations the contract declares
+
+**Status:** Ends the wait of the 2026-12-23 amendment. Supersedes decision 1 of the 2026-12-01 amendment
+("`.l9/deployment.yaml` declares no maintenance command") and decisions 1 and 3 of the 2026-12-23
+amendment, from the first deployed release that carries this contract (3.4.11).
+
+**Context.** l9-deploy has the job the 2026-12-23 amendment asked for. Its workflow Release Operation
+runs a command that a product's contract declares, inside the running release container (l9-deploy ADR
+0023). The command comes from the contract sealed with the running release. Whoever starts it gives the
+operation's name and values for its declared parameters, and nothing else. A scheduled operation may
+change no data; the contract cannot declare it otherwise, and l9-deploy checks again.
+
+**Decision.**
+
+1. `.l9/deployment.yaml` declares four `operations`, and nobody can run any other command there:
+
+   | Operation | Command | Started |
+   |---|---|---|
+   | `maintenance-plan` | `l9-memory maintain --group-id <namespace> --reason <run id>` | every night, or by hand |
+   | `maintenance-apply` | `l9-memory maintain --group-id <namespace> --reason "backup <id>" --apply` | by hand |
+   | `rebuild-projection-plan` | `l9-memory rebuild-projection --group-id <namespace> --limit <n> --reason <run id>` | by hand |
+   | `rebuild-projection` | the same with `--apply` | by hand |
+
+   The last two are the rebuild of ADR-076 and ADR-084; they need the same way into the container.
+2. There is still one schedule (MAINT-SCHED1), and it is l9-deploy's: 02:07 America/New_York.
+3. One run, one namespace, and that namespace is the whole grant: READ, and MAINTAIN where the command
+   needs it. No operation holds a write, promote or administrator grant. A wildcard or a list is not a
+   namespace and is refused, so a caller cannot widen a grant. `--all-granted` and its override stay in
+   the command line and are not used here: an apply has to follow a plan of the same namespace, and a
+   plan of every granted namespace could not name one.
+4. The nightly run plans the organization namespace `quantum-l9`, where agents and hooks write since
+   ADR-111. The `l9-graphiti-memory` default of the stopped workflow is older than that decision.
+   Records in the namespaces from before ADR-111 are planned by hand, by name.
+5. An apply names a verified backup (decision 3 of the 2026-12-01 amendment). The operation has no
+   default for it, and the id is recorded as the run's reason. Nothing checks that the backup exists.
+6. The tenant is the release's own setting. The stopped workflow passed one of its own.
+7. `nightly-maintenance.yml` and `c1-graph-ops.yml` stay stopped, because this repository still has no
+   runner on that server. The first is removed, with `tools/ci/nightly_maintenance_gate.py`, once a
+   nightly run of `maintenance-plan` on the deployed release has been seen. The second waits for the
+   Graphiti MCP server (RUNBOOK.md, "The graph after the rebuild").
+
+**Consequences.** Another command, or another limit, needs a release: the contract that counts is the
+deployed one. A run that hits its time limit ends the command without a receipt. An interrupted apply is
+safe to repeat, because each consolidation carries its action digest as its idempotency key. A
+deployment waits while an operation runs, for up to 25 minutes.
+
+**Contract, migration and wiring impact.** Additive to the deployment contract, and no part of a
+deployment plan. No package code, record schema or store schema changes. Wiring: l9-deploy
+`release-operation.yml` → the sealed `.l9/deployment.yaml` → `docker exec` in
+`l9-graphiti-memory-app-1` → `l9-memory`.
+
+**Validation.** `tests/deployment/carrier/test_deployment_profile.py` parses each command with the
+package's own parser, loads each setting with its own loader, and refuses eleven ways to go beyond this
+decision. `tests/deployment/carrier/test_container_carrier.py` runs both dry runs in the built image and
+requires that the store's row counts do not change; the release workflow runs it before it publishes an
+image.
+
+**Rollback.** Remove `operations` from the contract and release it. Nothing on the server remembers an
+operation. Do not put a schedule back into this repository.

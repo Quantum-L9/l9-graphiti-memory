@@ -3,6 +3,48 @@
 Releases of the `l9-graphite-memory` package. One dated section per tagged release, newest first.
 Admission receipts are under `docs/receipts/`; `CHANGE_SUMMARY.md` carries the long-form entries.
 
+## 3.4.11 - 2026-12-24
+
+The first release that can be deployed to the rebuilt server. Its deployment contract brings up PostgreSQL and Neo4j
+on an empty disk and declares the commands l9-deploy may run in the running release. The package changes how
+maintenance groups records and what a promotion counts as proof. No API, record schema (2.2.0) or store schema
+(version 9) changes.
+
+Behaviour changes in the package:
+
+- #396 (SMI): maintenance consolidates and supersedes only within one repository (`provenance.repository`), and a
+  consolidated record keeps it. Before, the same words about two repositories in the organization namespace became
+  one record that named neither. A run that recorded failures and applied nothing is `failed`, not `applied`.
+- #396: `memory.promote` counts a supporting record once, only while it is active, and never when it is the promoted
+  record or repeats its words. `test_success_count` counts only as far as that many supporters carry test evidence.
+  A promotion that passed on repeated or missing proof is now refused (ADR-009 amendment).
+- #396: a distilled sentence's idempotency key includes the repository when one is given. Distilling a source again
+  with a repository writes its sentences once more; maintenance then merges the copies of one repository.
+- #397 (SMI-D8): events written by `memory.record_reuse` are never merged by maintenance.
+- #399: on the command line and over stdio, a repository that was registered after its first records still reads the
+  namespace it wrote to before (ADR-107 amendment 2026-12-23).
+- #358, #409: the packaged repository corpus is `Quantum-L9/.github` @ `5d5f78c9`. It adds `l9-command-center` and
+  `l9-feedback-gateway`, which a grant of `@l9-repositories` therefore includes.
+- #378: the optional TransportPacket integration accepts `constellation-node-sdk` `>=1.0.1,<2.0.0` (was `<1.1.0`).
+  The image does not contain it.
+
+The image and its deployment (`.l9/deployment.yaml`):
+
+- #380: the runtime base image is Python 3.13.18, which fixes CVE-2026-115557.
+- #413: the contract targets the server as rebuilt on 2026-12-23. l9-deploy creates the databases, their volumes and
+  the web address. Earlier tags name another host key and cannot be deployed there.
+- #365: the health checks read the deployed version from `package_version`.
+- This release: the contract declares four `operations` that l9-deploy can run in the release container:
+  `maintenance-plan` (a dry run, every night), `maintenance-apply`, `rebuild-projection-plan` and
+  `rebuild-projection` (ADR-075 amendment 2026-12-24; `RUNBOOK.md`, "Operations of the hosted service").
+
+The release path:
+
+- #366, #368: release tags are written only by the release-tag App and published only from `main` (ADR-022 amendment
+  2026-12-15). This is the first release that needs the App and its `release-tag` environment.
+
+Everything else since 3.4.10 is records, tests, CI and Core pins.
+
 ## 3.4.10 - 2026-12-14
 
 Corrective release of 3.4.9. `v3.4.9` is published (tag and PyPI files are immutable) but has no image: its
