@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -329,17 +330,26 @@ def test_no_secret_shaped_settings_field_is_repr_visible() -> None:
 
 
 def test_settings_repr_prints_no_configured_secret() -> None:
+    neo4j_sentinel = f"ReprNeo{uuid.uuid4().hex}"
     settings = MemorySettings(
         postgres_dsn=credentialed_url("postgresql", USER, "ReprPw", f"{HOST}/{DB}"),
         graphiti_mcp_url=credentialed_url("https", "u", "UrlPw", "graphiti.example/mcp"),
         graphiti_mcp_token="ReprToken",
         zep_api_key="ReprZepKey",
-        graph_neo4j_password="ReprNeo",
+        graph_neo4j_password=neo4j_sentinel,
         auth_tokens={"ReprBearer": {"principal_id": "svc", "tenant_id": "t"}},
         extra={"anything": "ReprExtra"},
     )
     printed = repr(settings) + str(settings)
-    for secret in ("ReprPw", HOST, "UrlPw", "ReprToken", "ReprZepKey", "ReprNeo", "ReprBearer"):
+    for secret in (
+        "ReprPw",
+        HOST,
+        "UrlPw",
+        "ReprToken",
+        "ReprZepKey",
+        neo4j_sentinel,
+        "ReprBearer",
+    ):
         assert secret not in printed
     assert "ReprExtra" not in printed
     # Values stay available to the code that needs them.

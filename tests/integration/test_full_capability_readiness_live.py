@@ -97,12 +97,12 @@ def full_capability_env(monkeypatch, tmp_path):
     import psycopg2
     import psycopg2.sql
 
+    create_schema = psycopg2.sql.SQL("CREATE SCHEMA {}").format(psycopg2.sql.Identifier(schema))
+    drop_schema = psycopg2.sql.SQL("DROP SCHEMA {} CASCADE").format(psycopg2.sql.Identifier(schema))
     connection = psycopg2.connect(dsn)
     try:
         with connection.cursor() as cursor:
-            cursor.execute(
-                psycopg2.sql.SQL("CREATE SCHEMA {}").format(psycopg2.sql.Identifier(schema))
-            )
+            cursor.execute(create_schema)
         connection.commit()
     finally:
         connection.close()
@@ -154,11 +154,7 @@ def full_capability_env(monkeypatch, tmp_path):
         connection = psycopg2.connect(dsn)
         try:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    psycopg2.sql.SQL("DROP SCHEMA {} CASCADE").format(
-                        psycopg2.sql.Identifier(schema)
-                    )
-                )
+                cursor.execute(drop_schema)
             connection.commit()
         finally:
             connection.close()

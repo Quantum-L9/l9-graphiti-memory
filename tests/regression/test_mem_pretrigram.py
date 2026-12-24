@@ -74,20 +74,18 @@ def scratch_dsn() -> Iterator[str]:
 
     base = postgres_test_dsn()
     name = f"l9_trgm_{uuid.uuid4().hex[:16]}"
+    create_database = psycopg2.sql.SQL("CREATE DATABASE {}").format(psycopg2.sql.Identifier(name))
+    drop_database = psycopg2.sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+        psycopg2.sql.Identifier(name)
+    )
     admin = _admin(base)
     try:
         with admin.cursor() as cursor:
-            cursor.execute(
-                psycopg2.sql.SQL("CREATE DATABASE {}").format(psycopg2.sql.Identifier(name))
-            )
+            cursor.execute(create_database)
         yield psycopg2.extensions.make_dsn(base, dbname=name)
     finally:
         with admin.cursor() as cursor:
-            cursor.execute(
-                psycopg2.sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
-                    psycopg2.sql.Identifier(name)
-                )
-            )
+            cursor.execute(drop_database)
         admin.close()
 
 

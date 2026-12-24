@@ -135,17 +135,24 @@ def _request(
 
 def _counts(store) -> dict[str, int]:
     counts: dict[str, int] = {}
+    from psycopg2 import sql
+
     with store._cursor() as cursor:
         for table in _WRITE_TABLES:
-            # Table names come from the fixed tuple above, never from input.
-            cursor.execute(f"SELECT count(*) AS n FROM {table}")
+            count_rows = sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(table))
+            cursor.execute(count_rows)
             counts[table] = int(cursor.fetchone()["n"])
     return counts
 
 
 def _ids(store, table: str, column: str) -> set[str]:
+    from psycopg2 import sql
+
+    select_ids = sql.SQL("SELECT {} AS id FROM {}").format(
+        sql.Identifier(column), sql.Identifier(table)
+    )
     with store._cursor() as cursor:
-        cursor.execute(f"SELECT {column} AS id FROM {table}")
+        cursor.execute(select_ids)
         return {str(row["id"]) for row in cursor.fetchall()}
 
 

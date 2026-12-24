@@ -50,6 +50,7 @@ SCHEMA_9_TABLES = (
     "source_invalidation_events",
     "revalidation_requirements",
 )
+DROP_SCHEMA_9_TABLES = tuple(f"DROP TABLE {table}" for table in SCHEMA_9_TABLES)
 SELECTOR_INDEXES = {
     "idx_selector_repository_value",
     "idx_selector_record_active",
@@ -156,8 +157,8 @@ def _invalidate_after_migration(store, principal, record_id: UUID) -> None:
 
 def _sqlite_downgrade_to_schema_8(store: SQLiteRecordStore) -> None:
     with store._transaction() as tx:
-        for table in SCHEMA_9_TABLES:
-            tx.execute(f"DROP TABLE {table}")
+        for drop_table in DROP_SCHEMA_9_TABLES:
+            tx.execute(drop_table)
         tx.execute("DELETE FROM schema_migrations WHERE version >= 9")
         if not tx.execute("SELECT 1 FROM schema_migrations WHERE version = 8").fetchone():
             tx.execute(
@@ -293,8 +294,8 @@ def test_interrupted_sqlite_migration_restarts_cleanly(maintainer, tmp_path, mon
 
 def _pg_downgrade_to_schema_8(store) -> None:
     with store._transaction() as tx:
-        for table in SCHEMA_9_TABLES:
-            tx.execute(f"DROP TABLE {table}")
+        for drop_table in DROP_SCHEMA_9_TABLES:
+            tx.execute(drop_table)
         tx.execute("DELETE FROM schema_migrations WHERE version >= 9")
         tx.execute(
             "INSERT INTO schema_migrations(version, applied_at) VALUES (8, now()) "

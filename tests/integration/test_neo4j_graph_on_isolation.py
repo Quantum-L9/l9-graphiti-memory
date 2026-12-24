@@ -45,6 +45,7 @@ job lists every file that does; keep it that way.)
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +73,7 @@ PROFILE = ROOT / ".l9" / "deployment.yaml"
 MANIFEST = ROOT / "config" / "projections" / "facts-v9.yaml"
 
 # Sentinels, not credentials: each is asserted to stay on its own side.
-GRAPH_PASSWORD = "graph-reader-sentinel-6b1f"
+GRAPH_PASSWORD = f"graph-reader-sentinel-{uuid.uuid4().hex}"
 # Host and database only: a userinfo part would be a credential-shaped literal.
 CANONICAL_DSN = "postgresql://canonical-sentinel-93ad.invalid:5432/canonical_sentinel_db"
 NAMESPACE = "graph-on-isolation"
