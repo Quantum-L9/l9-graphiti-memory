@@ -6,24 +6,24 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.4.1
-#   updated: 2026-12-03
+#   version: 3.4.13
+#   updated: 2026-12-24
 #
 # Build the C1 Graphiti MCP server image: the official getzep/graphiti
 # mcp_server at tag v0.30.2 (commit pinned below), graphiti-core 0.30.2, plus
 # the reviewed l9-graphiti-mcp-v0.30.2.patch (README.md says why).
 #
-# Two stages, so the host that builds the image needs only docker and nothing
-# is published to a registry (Core's container-release is this repository's
-# only OCI publisher, tests/deployment/carrier/test_release_workflow.py):
+# Two stages. .github/workflows/graphiti-mcp-image.yml runs both and publishes the
+# result (ADR-022, amendment 2026-12-24); this script publishes nothing:
 #
 #   build.sh source <out.tar>   fetch the pinned upstream commit, verify it and
-#                               the patch hash, apply the patch, and write the
-#                               mcp_server build context as a tarball
-#                               (GitHub-hosted job).
+#                               the patch hash, apply the patch, put config.yaml
+#                               in place, and write the mcp_server build context
+#                               as a tarball.
 #   build.sh image <context.tar> <tag>
 #                               docker build that context with graphiti-core
-#                               0.30.2 and check the image's versions (C1).
+#                               0.30.2 and check the image's versions and
+#                               configuration.
 set -euo pipefail
 
 UPSTREAM_REPO="https://github.com/getzep/graphiti.git"
@@ -53,6 +53,8 @@ stage_source() {
   fi
   git -C "$work/src" apply --check "$patch"
   git -C "$work/src" apply "$patch"
+  # Upstream's own configuration names other models; the image carries ours.
+  cp "$here/config.yaml" "$work/src/mcp_server/config/config.yaml"
   tar -C "$work/src/mcp_server" --sort=name --owner=0 --group=0 --numeric-owner \
     --mtime='@0' -cf "$out" .
   echo "source: $UPSTREAM_TAG@$UPSTREAM_COMMIT + patch $PATCH_SHA256 -> $out ($(sha256sum "$out" | cut -d' ' -f1))"
@@ -63,10 +65,9 @@ stage_image() {
   local tag="${2:?usage: build.sh image <context.tar> <tag>}"
   mkdir -p "$work/ctx"
   tar -C "$work/ctx" -xf "$context"
-  # --network host: on C1, build containers on Docker's default bridge cannot
-  # resolve external names (apt "Temporary failure resolving deb.debian.org",
-  # run 47153255994) while the daemon and l9-runtime containers can. Only the
-  # build steps use the host network; the running server stays on l9-runtime.
+  # --network host: a build container on Docker's default bridge may be unable to
+  # resolve external names (seen on the old C1, run 47153255994). Only the build
+  # steps use the host network.
   docker build --network host -f "$work/ctx/docker/Dockerfile.standalone" \
     --build-arg "GRAPHITI_CORE_VERSION=$GRAPHITI_CORE_VERSION" \
     --build-arg "MCP_SERVER_VERSION=$MCP_SERVER_VERSION" \
@@ -82,6 +83,8 @@ stage_image() {
     | tee "$work/versions.txt"
   grep -qx "graphiti-core $GRAPHITI_CORE_VERSION" "$work/versions.txt"
   grep -qx "mcp $MCP_VERSION" "$work/versions.txt"
+  docker run --rm --network none --entrypoint cat "$tag" /app/mcp/config/config.yaml \
+    | cmp - "$here/config.yaml" || { echo "the image does not carry config.yaml" >&2; exit 1; }
   echo "built $tag: $(docker image inspect --format '{{.Id}}' "$tag"), graphiti-core $core, patch $PATCH_SHA256"
 }
 

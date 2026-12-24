@@ -1,0 +1,83 @@
+# L9_META
+#   l9_schema: 1
+#   repo: Quantum-L9/l9-graphiti-memory
+#   path: .github/workflows/graphiti-mcp-image.yml
+#   layer: ci
+#   owner: memory-control-plane
+#   status: active
+#   version: 3.4.13
+#   updated: 2026-12-24
+
+# The image of the Graphiti MCP server that runs beside the hosted Memory
+# service (ADR-022, amendment 2026-12-24). It is the pinned upstream server with
+# the reviewed patch and this repository's configuration, built by
+# tools/graphiti-mcp-server/build.sh. It holds no code of this package and no
+# secret.
+#
+# This is the one image that Core's container-release does not publish: that
+# action publishes a release of this product and requests its deployment. This
+# workflow does neither. Its image is deployed only when .l9/deployment.yaml
+# names its digest, which is a reviewed change and a release.
+#
+# It goes into the package of the Memory image, under tags of its own, because
+# l9-deploy pulls a supporting container's image without a login and that package
+# is public.
+name: Graphiti MCP image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - tools/graphiti-mcp-server/**
+      - .github/workflows/graphiti-mcp-image.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: graphiti-mcp-image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build, check and publish the Graphiti MCP server image
+    # A dispatch can name any branch; only reviewed source is published.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ghcr.io/quantum-l9/l9-graphiti-memory:graphiti-mcp-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare the patched upstream build context
+        run: bash tools/graphiti-mcp-server/build.sh source graphiti-mcp-context.tar
+      - name: Build the image and check its versions and configuration
+        run: bash tools/graphiti-mcp-server/build.sh image graphiti-mcp-context.tar "$TAG"
+      - name: Publish it
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/docker
+        run: |
+          set -euo pipefail
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push --quiet "$TAG"
+          docker logout ghcr.io
+      # The server pulls it without a login, so that is what is proven here.
+      - name: Pull it by digest without a login
+        shell: bash
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/anonymous
+        run: |
+          set -euo pipefail
+          reference="$(docker image inspect --format '{{index .RepoDigests 0}}' "$TAG")"
+          [[ "$reference" =~ ^ghcr\.io/quantum-l9/l9-graphiti-memory@sha256:[0-9a-f]{64}$ ]]
+          docker image rm --force "$TAG" "$reference" > /dev/null
+          docker pull --quiet "$reference"
+          echo "Graphiti MCP server image: \`$reference\`" | tee -a "$GITHUB_STEP_SUMMARY"
