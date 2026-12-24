@@ -11,7 +11,7 @@ updated: 2026-12-24
 
 # l9-graphite-memory 3.4.11 release admission
 
-Admits package `3.4.11` for publication. The release coordinator prepared this record. It is not a decision until it is merged on the default branch (ADR-094). The decision owner ordered this release in chat on 2026-12-24: "Release Memory 3.4.11 and deploy it to C1." (recorded on #415). It does not move or recreate any earlier tag.
+Admits package `3.4.11` for publication. The release coordinator prepared this record. It is not a decision until the decision owner merges it on the default branch (ADR-094). The decision owner ordered this release in chat on 2026-12-24: "Release Memory 3.4.11 and deploy it to C1." (recorded on #415). It does not move or recreate any earlier tag.
 
 | Coordinate | Value |
 |---|---|
