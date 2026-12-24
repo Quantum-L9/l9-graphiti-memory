@@ -483,8 +483,8 @@ def test_the_qualified_model_stack_is_the_configured_one(world) -> None:
     """Receipt of what ran: the configured roles, with the manifest's embedder."""
 
     config = model_config()
-    assert world.stack["embedder"].endswith("text-embedding-3-large")
-    assert world.stack["embedding_dim"] == 3072
+    assert world.stack["embedder"].endswith("qwen3-embedding-0.6b")
+    assert world.stack["embedding_dim"] == 1024
     assert world.stack["llm"] == config.model
     assert world.stack["small_llm"] == config.small_model
     assert world.stack["reranker"] == config.reranker_model

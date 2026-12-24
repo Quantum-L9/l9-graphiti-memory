@@ -47,10 +47,10 @@ spec:
     chunk_policy: atomic-record-v1
   embedding:
     ownership: provider
-    model: text-embedding-3-large@provider-pinned-revision
-    dimensions: 3072
+    model: qwen3-embedding-0.6b@370f27d7550e0def9b39c1f16d3fbaa13aa67728
+    dimensions: 1024
     distance: cosine
-    similarity_space: facts-v9-3072-cosine
+    similarity_space: facts-v9-1024-cosine
     cache_policy: content-addressed-v1
   scope:
     required:

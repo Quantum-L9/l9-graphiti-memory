@@ -86,8 +86,8 @@ def test_a_responses_provider_is_configuration_only() -> None:
     embedder = clients["embedder"]
     assert isinstance(embedder, OpenAIEmbedder)
     assert _base(embedder) == "https://embed.example/v1"
-    assert embedder.config.embedding_model == "text-embedding-3-large"
-    assert embedder.config.embedding_dim == 3072
+    assert embedder.config.embedding_model == "qwen3-embedding-0.6b"
+    assert embedder.config.embedding_dim == 1024
 
     reranker = clients["cross_encoder"]
     assert isinstance(reranker, OpenAIRerankerClient)

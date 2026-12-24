@@ -37,20 +37,15 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "graph-qualification.yml"
+MANIFEST = ROOT / "config" / "projections" / "facts-v9.yaml"
 
-#: Role -> (endpoint variable, credential-name variable, key carrier, secret).
+#: Role that holds a credential -> (endpoint variable, credential-name variable, key carrier, secret).
 ROLES = {
     "llm": (
         "L9_QUAL_LLM_BASE_URL",
         "L9_QUAL_LLM_CREDENTIAL",
         "L9_QUAL_LLM_API_KEY",
         "DEEPSEEK_API_KEY",
-    ),
-    "embedder": (
-        "L9_QUAL_EMBEDDER_BASE_URL",
-        "L9_QUAL_EMBEDDER_CREDENTIAL",
-        "L9_QUAL_EMBEDDER_API_KEY",
-        "OPENAI_API_KEY",
     ),
     "reranker": (
         "L9_QUAL_RERANKER_BASE_URL",
@@ -133,6 +128,22 @@ def test_each_role_carries_its_static_secret_only_in_the_qualification_step(
     assert "secrets." not in yaml.safe_dump(job["env"])
 
 
+def test_the_embedder_runs_in_the_job_and_holds_no_credential(job: dict[str, Any]) -> None:
+    """ADR-093 amendment 2026-12-24: the model of the manifest, served by the job itself."""
+
+    assert job["env"]["L9_QUAL_EMBEDDER_BASE_URL"] == "http://127.0.0.1:8080/v1"
+    assert job["env"]["L9_QUAL_EMBEDDER_CREDENTIAL"] == "NONE"
+    assert _step(job, "Run real-model qualification")["env"]["L9_QUAL_EMBEDDER_API_KEY"] == "none"
+    service = job["services"]["embeddings"]
+    assert re.fullmatch(r"ghcr\.io/ggml-org/llama\.cpp@sha256:[0-9a-f]{64}", service["image"])
+    assert service["ports"] == ["127.0.0.1:8080:8080"]
+    served = service["env"]["LLAMA_ARG_MODEL_URL"]
+    manifest = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))["spec"]["embedding"]
+    model, revision = manifest["model"].split("@")
+    assert f"/resolve/{revision}/" in served
+    assert model in served.lower()
+
+
 def test_the_endpoint_check_runs_before_any_credential(job: dict[str, Any]) -> None:
     names = [step.get("name") for step in job["steps"]]
     assert names.index("Check model endpoints") < names.index("Run real-model qualification")
@@ -158,8 +169,7 @@ def test_the_default_endpoints_pass(job: dict[str, Any]) -> None:
         ("L9_QUAL_LLM_BASE_URL", "https://user@api.deepseek.com"),
         ("L9_QUAL_LLM_BASE_URL", "https://api.deepseek.com/?next=elsewhere"),
         ("L9_QUAL_LLM_BASE_URL", ""),
-        ("L9_QUAL_EMBEDDER_BASE_URL", "https://api.deepseek.com"),
-        ("L9_QUAL_EMBEDDER_BASE_URL", "https://openai.attacker.invalid/v1"),
+        ("L9_QUAL_RERANKER_BASE_URL", "https://openai.attacker.invalid/v1"),
         ("L9_QUAL_RERANKER_BASE_URL", "https://api.deepseek.com"),
         ("L9_QUAL_RERANKER_BASE_URL", "not a url"),
     ],
