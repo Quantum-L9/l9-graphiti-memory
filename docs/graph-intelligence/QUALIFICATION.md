@@ -22,7 +22,7 @@ Decision: ADR-091. Suite: `tests/qualification/test_graphiti_live_qualification.
 | Neo4j GDS | 2.13.13 | real |
 | `neo4j` Python driver | 6.3.1 | real |
 | LLM | configured; default DeepSeek `deepseek-v4-pro` (`MODEL_NAME`), small `deepseek-flash` (`SMALL_MODEL_NAME`) | real |
-| Embedder | `text-embedding-3-large`, 3072 dims, read from the active projection manifest (`config/projections/facts-v9.yaml` since 3.4.0); endpoint configured (default OpenAI) | real |
+| Embedder | `qwen3-embedding-0.6b`, 1024 dims, run by the job itself (ADR-093, amendment 2026-12-24), read from the active projection manifest (`config/projections/facts-v9.yaml` since 3.4.0); endpoint configured (default OpenAI) | real |
 | Cross-encoder | `OpenAIRerankerClient`; endpoint and model configured (default OpenAI `gpt-5.6-luna`) | real |
 | MCP transport | `GraphitiCoreTransport` (test only) | substituted: calls `graphiti_core` in process using the official tool names, replies and swallowed-failure semantics |
 
@@ -48,7 +48,7 @@ used. Moving a role to another provider is a reviewed workflow edit.
 | Role | Repository variables → env | Fixed in the workflow | Default |
 |---|---|---|---|
 | LLM | `L9_QUAL_LLM_BASE_URL` (host must be `api.deepseek.com`), `L9_QUAL_LLM_PROTOCOL`, `L9_QUAL_MODEL_NAME` → `MODEL_NAME` (deep), `L9_QUAL_SMALL_MODEL_NAME` → `SMALL_MODEL_NAME` (small), optional `L9_QUAL_REASONING_EFFORT`, `L9_QUAL_STRUCTURED_OUTPUT` | secret `DEEPSEEK_API_KEY` | `https://api.deepseek.com`, `responses`, `deepseek-v4-pro`, `deepseek-flash`, effort unset |
-| Embedder | `L9_QUAL_EMBEDDER_BASE_URL` (host must be `api.openai.com`); model and dimension from the manifest | secret `OPENAI_API_KEY` | `https://api.openai.com/v1` |
+| Embedder | none; model and dimension from the manifest | address `http://127.0.0.1:8080/v1`, no credential | the container the job starts |
 | Reranker | `L9_QUAL_RERANKER_BASE_URL` (host must be `api.openai.com`), `L9_QUAL_RERANKER_MODEL` | secret `OPENAI_API_KEY` | `https://api.openai.com/v1`, `gpt-5.6-luna` |
 
 `L9_QUAL_LLM_PROTOCOL` picks the graphiti-core 0.30.2 client class. The
@@ -180,8 +180,8 @@ not deterministic, this one fails rather than skips. The reusable
 `tests/unit/test_g34d_fact_assertions.py`. The suite also proves tool errors
 surfacing as errors; and, when `L9_QUAL_NEO4J_*` is set, that the embeddings
 the server stores for a freshly confirmed episode (`name_embedding`,
-`fact_embedding`) are all 3072-dimensional and any VECTOR index present is
-3072/cosine, matching the manifest's `text-embedding-3-large` contract.
+`fact_embedding`) are all 1024-dimensional and any VECTOR index present is
+1024/cosine, matching the manifest's `qwen3-embedding-0.6b` contract.
 graphiti-core 0.30.2 on Neo4j creates no VECTOR index; it ranks with
 `vector.similarity.cosine` over those stored properties.
 

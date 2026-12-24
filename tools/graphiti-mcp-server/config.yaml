@@ -8,9 +8,11 @@
 #   version: 3.4.1
 #   updated: 2026-12-03
 #
-# Graphiti MCP server configuration for C1 (l9-graphiti-mcp on l9-runtime).
-# Values are the qualified model stack of the graph-qualification receipt
-# (docs/graph-intelligence/QUALIFICATION.md). No secret is written here: every
+# Graphiti MCP server configuration for C1 (l9-graphiti-memory-mcp on l9-runtime).
+# The language models are those of the graph-qualification receipt
+# (docs/graph-intelligence/QUALIFICATION.md). The embedding model runs on the host,
+# in the container l9-graphiti-memory-embeddings, and is the one the projection
+# manifest names (ADR-093, amendment 2026-12-24). No secret is written here: every
 # ${VAR} is expanded by the server's settings loader from the container
 # environment. Keys marked "L9 patch" exist only with l9-graphiti-mcp-v0.30.2.patch.
 server:
@@ -31,18 +33,16 @@ llm:
 
 embedder:
   provider: "openai"
-  model: "text-embedding-3-large"
-  dimensions: 3072
+  model: "qwen3-embedding-0.6b"
+  dimensions: 1024
   providers:
-    openai:
-      api_key: ${OPENAI_API_KEY}
-      api_url: "https://api.openai.com/v1"
+    openai:                          # the protocol, not the company: our own container
+      api_key: "none"                # it asks for no key; the client needs a value
+      api_url: "http://l9-graphiti-memory-embeddings:8080/v1"
 
-reranker:                            # L9 patch (B2)
-  provider: "openai"
-  model: "gpt-5.6-luna"
-  api_key: ${OPENAI_API_KEY}
-  api_url: "https://api.openai.com/v1"
+# No reranker block. The server's two searches rank with reciprocal rank fusion or
+# graph distance and never call one; the client it builds from the LLM settings
+# stays unused.
 
 database:
   provider: "neo4j"

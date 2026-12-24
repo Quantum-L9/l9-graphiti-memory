@@ -110,8 +110,8 @@ real `graphiti_core` 0.30.2 against a real Neo4j 5.26 + GDS 2.13. The pinned
 HTTP server itself is exercised by the executable G34-D suite
 (`tests/qualification/test_graphiti_mcp_http_live.py`) once the fresh
 Neo4j/GDS substrate handoff arrives through the CTO: same database identity,
-effective DeepSeek deep/small roles and `text-embedding-3-large`
-3072-dimension embeddings, tool semantics, restart and provider-failure
+effective DeepSeek deep/small roles and `qwen3-embedding-0.6b`
+1024-dimension embeddings, tool semantics, restart and provider-failure
 behaviour. Until that pass runs, the
 `qualified` column above says "in-process", never "live".
 

@@ -26,7 +26,7 @@ cannot be called from another container:
 | | Upstream v0.30.2 | Patch |
 |---|---|---|
 | B1 LLM | Any non-OpenAI URL (DeepSeek) gets the Chat Completions client; the small model is forced equal to the deep model (`src/services/factories.py`) | `llm.protocol: responses` selects `OpenAIClient`, as the qualified harness does; `llm.small_model` is honoured (`deepseek-flash`) |
-| B2 reranker | No reranker setting; the reranker is built from the LLM provider (DeepSeek key and URL, model `gpt-4.1-nano`) | An explicit `reranker:` block (`gpt-5.6-luna` on api.openai.com); without it the upstream path is unchanged |
+| B2 reranker | No reranker setting; the reranker is built from the LLM provider (DeepSeek key and URL, model `gpt-4.1-nano`) | An explicit `reranker:` block is honoured; without it the upstream path is unchanged. `config.yaml` has none since 2026-12-24 (ADR-093): the server's searches call no reranker |
 | B3 HTTP | `FastMCP` is built with its default `127.0.0.1` host, which enables DNS-rebinding protection for loopback only, so `Host: l9-graphiti-mcp:8000` gets HTTP 421 | Loopback plus the hosts in `MCP_ALLOWED_HOSTS`; protection stays on and any other host is still 421 |
 
 The patch also pins `mcp==1.27.2` so the image's relock cannot drift the
@@ -62,7 +62,9 @@ sessions. It does not stop a holder of the password from writing.
 - `build.sh`: verifies the upstream commit and the patch hash, puts `config.yaml`
   in the image, builds `docker/Dockerfile.standalone` with graphiti-core 0.30.2, and
   checks the image's graphiti-core and mcp versions and its configuration.
-- `config.yaml`: the server configuration; secrets only as `${VAR}`.
+- `config.yaml`: the server configuration; secrets only as `${VAR}`. The embedding model
+  runs in the container `l9-graphiti-memory-embeddings` on the same network, not at a
+  provider (ADR-093, amendment 2026-12-24).
 - `.github/workflows/graphiti-mcp-image.yml` builds and publishes the image from
   `main`, as `ghcr.io/quantum-l9/l9-graphiti-memory:graphiti-mcp-<commit>` (ADR-022,
   amendment 2026-12-24). Its job summary names the digest.
