@@ -389,3 +389,36 @@ absence.
 condition holds on this tree, breaks each one on a copy (12 breaks) and requires
 the checker to fail it and to refuse the approval's removal, and checks the live
 read-back. `test_release_tag_main_binding.py` covers the tag-author check.
+
+## Amendment 2026-12-24: the Graphiti MCP server's image is published here
+
+Decision owner: the founder, who approved it in chat on 2026-12-24 ("yes to all", to letting this
+repository publish the Graphiti image, so that search by meaning comes back).
+
+### Context
+
+The Graphiti MCP server gives Memory its search by meaning. Its image was built on the old C1 and was
+in no registry, so it was lost with that server. Core's container-release was the only OCI publisher
+allowed here. It publishes a release of this product and requests its deployment, which does not fit
+a supporting server.
+
+### Decision
+
+1. `.github/workflows/graphiti-mcp-image.yml` publishes exactly one other image: the pinned upstream
+   server with the reviewed patch and `config.yaml`. It holds no code of this package and no secret.
+2. It runs from `main` only, may write packages and nothing else, and requests no deployment. The
+   image reaches a server only when `.l9/deployment.yaml` names its digest, through a release.
+3. The image is a tag of the package `l9-graphiti-memory`, `graphiti-mcp-<commit>`. l9-deploy pulls
+   a supporting container's image without a login. That package is public, and a new one would not be.
+4. Everything else stays with Core's container-release. `test_release_workflow.py` admits this one
+   workflow by name.
+
+### Consequences
+
+The upstream Dockerfile installs its system packages and tools unpinned, so two builds of one commit
+differ. The digest in the contract, not the tag, says what runs.
+
+### Rollback
+
+Remove the workflow and the container from `.l9/deployment.yaml`. Memory then answers from PostgreSQL
+alone, as in 3.4.12.

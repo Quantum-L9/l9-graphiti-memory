@@ -5,8 +5,8 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 3.0.1
-#   updated: 2026-11-23
+#   version: 3.4.13
+#   updated: 2026-12-24
 
 """The container release is one thin, admission-gated call to l9-ci-core.
 
@@ -15,7 +15,8 @@ producer of ``l9.deployment-request/v2``. This file proves the Memory caller
 reaches it once, at the pinned v2 producer revision, only after the exact
 release is admitted, the carrier proof has run and the same-run Core analysis
 gate has passed, and that nothing else in the repository builds, pushes or
-dispatches an image.
+dispatches an image, except the Graphiti MCP server's own workflow (ADR-022,
+amendment 2026-12-24).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from tests.deployment.carrier.profile_contract import IMAGE, ROOT
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE = WORKFLOWS / "release-container.yml"
 DOCKERFILE = ROOT / "Dockerfile"
+GRAPHITI = WORKFLOWS / "graphiti-mcp-image.yml"
 ADMISSION_TOOL = ROOT / "tools" / "assurance" / "verify_release_admission.py"
 BINDINGS = ROOT / ".l9" / "bindings.yaml"
 # l9-ci-core carries the l9.deployment-request/v2 producer (container-release
@@ -249,9 +251,30 @@ def test_the_caller_check_refuses(mutate: Any, others: list[str], reason: str) -
 
 
 def test_no_other_workflow_builds_pushes_or_dispatches_an_image() -> None:
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+    for path in sorted(set(WORKFLOWS.glob("*.y*ml")) - {GRAPHITI}):
         for name, job in _workflow(path).get("jobs", {}).items():
             assert not PUBLISHING.search(_runs(job)), f"{path.name}:{name} publishes outside Core"
+
+
+def test_the_graphiti_image_is_published_from_main_and_deploys_nothing() -> None:
+    workflow = _workflow(GRAPHITI)
+    assert set(workflow[True]) == {"push", "workflow_dispatch"}
+    assert workflow[True]["push"]["branches"] == ["main"]
+    assert workflow["permissions"] == {}
+    assert set(workflow["jobs"]) == {"image"}
+    job = workflow["jobs"]["image"]
+    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["permissions"] == {"contents": "read", "packages": "write"}
+    assert "environment" not in job
+    # Never a tag that could be taken for the service's own image.
+    assert job["env"] == {"TAG": IMAGE + ":graphiti-mcp-${{ github.sha }}"}
+    runs = _runs(job)
+    assert runs.count("docker push") == 1
+    assert 'docker push --quiet "$TAG"' in runs
+    assert "/dispatches" not in runs
+    assert "secrets." not in GRAPHITI.read_text(encoding="utf-8")
+    assert "${{" not in runs
+    assert all(FULL_SHA.search(use) for use in _uses(workflow))
 
 
 def test_the_release_needs_admission_carrier_proof_and_a_passing_same_run_gate() -> None:

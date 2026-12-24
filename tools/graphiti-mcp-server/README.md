@@ -5,8 +5,8 @@ path: tools/graphiti-mcp-server/README.md
 layer: documentation
 owner: memory-control-plane
 status: active
-version: 3.4.1
-updated: 2026-12-03
+version: 3.4.13
+updated: 2026-12-24
 /L9_META -->
 
 # Graphiti MCP server for C1 (`l9-graphiti-mcp`)
@@ -59,14 +59,12 @@ sessions. It does not stop a holder of the password from writing.
   the repository's whitespace hooks leave it intact (`git apply` treats an empty
   line as empty context; the applied tree is identical). Its sha256 is pinned in
   `build.sh`.
-- `build.sh`: verifies the upstream commit and the patch hash, builds
-  `docker/Dockerfile.standalone` with graphiti-core 0.30.2, and checks the
-  image's graphiti-core and mcp versions.
+- `build.sh`: verifies the upstream commit and the patch hash, puts `config.yaml`
+  in the image, builds `docker/Dockerfile.standalone` with graphiti-core 0.30.2, and
+  checks the image's graphiti-core and mcp versions and its configuration.
 - `config.yaml`: the server configuration; secrets only as `${VAR}`.
-- Build: `c1-graph-ops.yml` `build-graphiti-mcp`. A GitHub-hosted job prepares and
-  verifies the patched build context; C1 builds it with docker. Nothing is pushed
-  to a registry: Core's container-release is the only OCI publisher here.
-- Not on C1 since the server was rebuilt on 2026-12-23: this repository has no
-  runner there any more (RUNBOOK.md, "The graph after the rebuild"). It was run by
-  `.github/workflows/c1-graph-ops.yml` (`provision-graphiti-mcp`,
-  `verify-graphiti-mcp`, `g34d-live`, restart controls).
+- `.github/workflows/graphiti-mcp-image.yml` builds and publishes the image from
+  `main`, as `ghcr.io/quantum-l9/l9-graphiti-memory:graphiti-mcp-<commit>` (ADR-022,
+  amendment 2026-12-24). Its job summary names the digest.
+- `.l9/deployment.yaml` names that digest; l9-deploy runs the container beside the
+  service and hands it its keys. A new image changes nothing until a release names it.
