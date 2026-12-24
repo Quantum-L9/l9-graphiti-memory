@@ -281,7 +281,7 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         "sha256sum over the validated release artifact directory",
         "logs/release_artifacts.txt",
         "v3.4.12 wheel present in the validated artifact set",
-        r"l9_graphite_memory-3\.4\.11-py3-none-any\.whl",
+        r"l9_graphite_memory-3\.4\.12-py3-none-any\.whl",
     ),
     CheckSpec(
         "V-017",
@@ -290,7 +290,7 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         "uv pip install --target (or pip --target)",
         "logs/wheel_install.txt",
         "isolated wheel installs",
-        r"l9-graphite-memory==3\.4\.11",
+        r"l9-graphite-memory==3\.4\.12",
     ),
     CheckSpec(
         "V-018",
