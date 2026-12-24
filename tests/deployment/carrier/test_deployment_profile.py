@@ -33,8 +33,10 @@ from tests.deployment.carrier.profile_contract import (
     C1_ADDRESS,
     C1_HOST_KEY_FINGERPRINT,
     DSN_SETTING,
+    GRAPHITI_CONTAINER,
     HOST_PORT,
     HOSTNAME,
+    IMAGE,
     L9_MEMORY_VM_ADDRESS,
     MAINTAIN_GRANT,
     NEO4J_CONTAINER,
@@ -175,6 +177,18 @@ MISTARGETED: dict[str, Mutation] = {
     ).update(mounts=[]),
     "a graph another network holds": lambda p: _container(p, NEO4J_CONTAINER).update(
         network="elsewhere"
+    ),
+    "search by meaning without its server": lambda p: _target(p)["host"]["prerequisites"][
+        "containers"
+    ].pop(),
+    "a Graphiti server of another publisher": lambda p: _container(p, GRAPHITI_CONTAINER).update(
+        image="zepai/knowledge-graph-mcp@sha256:" + "a" * 64
+    ),
+    "a Graphiti server that gets the whole database": lambda p: _container(p, GRAPHITI_CONTAINER)[
+        "bootstrap"
+    ]["keys"].append("L9_MEMORY_POSTGRES_DSN"),
+    "a Graphiti server without a digest": lambda p: _container(p, GRAPHITI_CONTAINER).update(
+        image=IMAGE + "@sha256:" + "0" * 64
     ),
     "another hostname": lambda p: _target(p)["ingress"].update(hostnames=["mcp.example.com"]),
     "a managed Docker runtime on C1": lambda p: _target(p)["host"].update(docker="managed"),

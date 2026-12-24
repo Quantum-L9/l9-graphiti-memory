@@ -979,6 +979,50 @@
                                   "pattern": "^[A-Z][A-Z0-9_]{1,127}$",
                                   "type": "string"
                                 },
+                                "databases": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "uniqueItems": true,
+                                  "items": {
+                                    "pattern": "^(?!system$)[a-z][a-z0-9]{2,62}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "timeout_seconds": {
+                                  "minimum": 10,
+                                  "maximum": 600,
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "file",
+                                "keys"
+                              ],
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "runtime-environment"
+                                  ]
+                                },
+                                "file": {
+                                  "pattern": "^(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)+$",
+                                  "type": "string"
+                                },
+                                "keys": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "maxItems": 32,
+                                  "uniqueItems": true,
+                                  "items": {
+                                    "pattern": "^[A-Z][A-Z0-9_]{1,127}$",
+                                    "type": "string"
+                                  }
+                                },
                                 "timeout_seconds": {
                                   "minimum": 10,
                                   "maximum": 600,

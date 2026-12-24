@@ -539,20 +539,21 @@ store, so nothing written there is in the shared memory.
 
 #### The graph after the rebuild
 
-The deployment starts an empty Neo4j. The records reach it through the Graphiti MCP server
-(`GRAPHITI_MCP_URL`, `tools/graphiti-mcp-server/`), and that server is not on the rebuilt host. The
-deployment contract cannot declare it yet, for two reasons:
+Search by meaning needs two containers beside Memory, and the contract declares both since 3.4.13:
+Neo4j, and the Graphiti MCP server (`tools/graphiti-mcp-server/`), which writes the graph. Graphiti
+sends the text of each record it stores to DeepSeek and OpenAI.
 
-- its image is in no registry, because it was built on the old host;
-- it needs two provider keys and the Neo4j password, and l9-deploy hands no secret to a declared
-  container.
+- **Its image** is published by `graphiti-mcp-image.yml` and named by digest in the contract. A new
+  one reaches the server with the next release that names it.
+- **Its keys** are `DEEPSEEK_API_KEY` and `OPENAI_API_KEY` in this project's Infisical `prod`. After a
+  change there, deploy the same release again: l9-deploy rewrites them and restarts the container. A
+  deployment without one of them stops before it changes the release.
+- **Without it** (stopped, a key refused, a spending limit reached) Memory works on: `/readyz` answers
+  200 with status `partial`, search uses PostgreSQL alone, and each delivery gives up after eight
+  attempts. That loses nothing. `rebuild-projection` queues every active record that has no copy in
+  the graph, whatever became of its earlier delivery.
 
-Until it is there, Memory works without the graph: `/readyz` answers 200 with status `partial`, search
-uses PostgreSQL alone, and each delivery gives up after eight attempts. That loses nothing.
-`rebuild-projection` queues every active record that has no copy in the graph, whatever became of its
-earlier delivery.
-
-Once the server is there, l9-deploy rebuilds the graph with two operations of the contract, per
+l9-deploy fills or rebuilds the graph with two operations of the contract, per
 namespace. Dispatch them as "Operations of the hosted service" says:
 
 | Operation | Parameters | Effect |
@@ -569,8 +570,7 @@ shows which tenant the service is configured with.
 
 Nobody has a shell on the server. The commands that may run inside the release container are declared
 under `operations` in `.l9/deployment.yaml`, and there are no others: `maintenance-plan`,
-`maintenance-apply`, `rebuild-projection-plan` and `rebuild-projection`. They exist from the first
-deployed release whose contract has them, 3.4.12.
+`maintenance-apply`, `rebuild-projection-plan` and `rebuild-projection`. They exist since 3.4.12.
 
 To run one, dispatch l9-deploy's workflow Release Operation (its runbook `release-operations.md`):
 
