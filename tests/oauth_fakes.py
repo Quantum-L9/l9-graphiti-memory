@@ -44,10 +44,14 @@ def rsa_key(index: int = 0, bits: int = 2048) -> rsa.RSAPrivateKey:
     return rsa.generate_private_key(public_exponent=65537, key_size=bits)
 
 
+#: The curve ES256 names (RFC 7518 section 3.4); a larger one is another algorithm.
+ES256_CURVE = ec.SECP256R1
+
+
 @functools.cache
 def ec_key(index: int = 0) -> ec.EllipticCurvePrivateKey:
     del index
-    return ec.generate_private_key(ec.SECP256R1())
+    return ec.generate_private_key(ES256_CURVE())
 
 
 def public_jwk(key: Any, key_id: str, *, algorithm: str = "RS256") -> dict[str, Any]:

@@ -177,10 +177,11 @@ def seam_env(monkeypatch, tmp_path, graphiti):
     import psycopg2.sql
 
     def _schema(statement: str) -> None:
+        composed = psycopg2.sql.SQL(statement).format(psycopg2.sql.Identifier(schema))
         connection = psycopg2.connect(dsn)
         try:
             with connection.cursor() as cursor:
-                cursor.execute(psycopg2.sql.SQL(statement).format(psycopg2.sql.Identifier(schema)))
+                cursor.execute(composed)
             connection.commit()
         finally:
             connection.close()

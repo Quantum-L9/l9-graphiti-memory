@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -329,22 +330,27 @@ def test_no_secret_shaped_settings_field_is_repr_visible() -> None:
 
 
 def test_settings_repr_prints_no_configured_secret() -> None:
+    sentinels = {
+        name: f"Repr{uuid.uuid4().hex}"
+        for name in ("graphiti_mcp_token", "zep_api_key", "graph_neo4j_password")
+    }
     settings = MemorySettings(
         postgres_dsn=credentialed_url("postgresql", USER, "ReprPw", f"{HOST}/{DB}"),
         graphiti_mcp_url=credentialed_url("https", "u", "UrlPw", "graphiti.example/mcp"),
-        graphiti_mcp_token="ReprToken",
-        zep_api_key="ReprZepKey",
-        graph_neo4j_password="ReprNeo",
         auth_tokens={"ReprBearer": {"principal_id": "svc", "tenant_id": "t"}},
         extra={"anything": "ReprExtra"},
+        **sentinels,
     )
     printed = repr(settings) + str(settings)
-    for secret in ("ReprPw", HOST, "UrlPw", "ReprToken", "ReprZepKey", "ReprNeo", "ReprBearer"):
+    for secret in ("ReprPw", HOST, "UrlPw", "ReprBearer", *sentinels.values()):
         assert secret not in printed
     assert "ReprExtra" not in printed
     # Values stay available to the code that needs them.
-    assert settings.model_dump()["zep_api_key"] == "ReprZepKey"
-    assert json.loads(settings.model_dump_json())["graphiti_mcp_token"] == "ReprToken"
+    assert settings.model_dump()["zep_api_key"] == sentinels["zep_api_key"]
+    assert (
+        json.loads(settings.model_dump_json())["graphiti_mcp_token"]
+        == sentinels["graphiti_mcp_token"]
+    )
 
 
 # -- a database that goes away answers 503, not 500 ---------------------------
