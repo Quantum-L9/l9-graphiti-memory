@@ -77,11 +77,10 @@ def make_postgres_store(schema: str | None = None):
         with connection.cursor() as cursor:
             # Composed as an identifier rather than formatted into the
             # statement, so the schema name can never be read as SQL.
-            cursor.execute(
-                psycopg2.sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(
-                    psycopg2.sql.Identifier(schema)
-                )
+            create_schema = psycopg2.sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(
+                psycopg2.sql.Identifier(schema)
             )
+            cursor.execute(create_schema)
         connection.commit()
     finally:
         bootstrap.close()

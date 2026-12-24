@@ -325,7 +325,7 @@ OFF_THE_DATA_PLANE: dict[str, tuple[Mutation, str]] = {
         "backup command carries a DSN or password literal",
     ),
     "a credential given a value on the command line": (
-        _edit("command", "-e PGPASSWORD", '-e PGPASSWORD="$PGPASSWORD"'),
+        _edit("command", "-e PGPASSWORD", "-e PGPASSWORD=" + '"$PGPASSWORD"'),
         "backup command puts a credential on a command line",
     ),
     "the DSN as a pg_dump argument": (
