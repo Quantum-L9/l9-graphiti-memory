@@ -12,7 +12,8 @@ document fixes three things:
 - the governed-runner requirements.
 
 Running it on T2's packet and plan has not been done. It is follow-up evidence,
-tracked as open item O-1. The T2 digests are pending T2 (MC-A429).
+tracked as open item O-1. Four units of production packets passed on 2026-12-25
+(Step 2). The T2 digests are pending T2 (MC-A429).
 
 **Input (CTO directive MC-A429): the T2 Topology Packet and publication plan,
 taken by digest.** The Founder's plan session runs the Meta→Topology feed. Its
@@ -201,6 +202,39 @@ the script's `summary.txt` for the T2 bundles.
 | Admission counts, runs 1 and 2 (`ADMISSION-1`, `ADMISSION-2`) | pending T2 |
 | Verdict and exit code | pending T2 |
 
+### Four production units (2026-12-25)
+
+The first plans of real Topology output to pass this script. Inputs: the Repository
+Model packets of Meta's hosted observation run 51734619608, compiled locally with
+Topology 5.0.0 (`T:d90682d1`), one unit per repository. They are not the packets
+published in GHCR, whose runs kept no plan. Script output:
+[`p35/units-2026-12-25-summary.txt`](p35/units-2026-12-25-summary.txt).
+
+| Unit | Eligible | Held | Script, Memory 3.4.10 | Apply, then replay, Memory 3.4.13 | Read back by a new process |
+|---|---|---|---|---|---|
+| `l9-assurance` | 57 | 108 | PASS | 57 admitted, 57 duplicates | 57, none missing or extra |
+| `l9-conformance` | 92 | 50 | PASS | 92 admitted, 92 duplicates | 92, none missing or extra |
+| `l9-ci-core` | 61 | 551 | PASS | 61 admitted, 61 duplicates | 61, none missing or extra |
+| `l9-graphiti-memory` | 284 | 530 | PASS | 284 admitted, 284 duplicates | 284, none missing or extra |
+
+Apply, replay and read-back used a scratch SQLite store. No hosted write was made.
+Read-back is `l9-memory export --namespace`, compared with the plan by namespace and
+content.
+
+**What the admitted facts are worth is not settled.** Decide it before a hosted apply:
+
+- 140 of the 494 eligible facts are open tasks (`work.task.open`). Many are lines of a
+  pull request template, such as "This is a breaking change".
+- 125 of the 284 facts of `l9-graphiti-memory` are the `work.status` of 125 documents, and
+  124 of those say only `active`.
+- Both name their subject as `artifact:<hash>`, not as a path, so a reader cannot tell
+  what the fact is about.
+- Searching a fact by its own text, limit 5, found it 6 times of 6 in the first three
+  units and 2 times of 6 in `l9-graphiti-memory`, where many facts differ only in the hash.
+
+Which facts are eligible is Topology's publication policy
+(`foundational-topology-publication/2.0.0`), not Memory's.
+
 ## Step 3 — the governed runner (stop here)
 
 This lane stops before execution. P3-5 is defined to run "on the runtime host,
@@ -338,5 +372,6 @@ the settings of either GitHub environment.
 
 | Id | Item | Waiting on | Done when |
 |---|---|---|---|
-| O-1 | Run Steps 1-2 on the T2 Topology Packet and publication plan, then fill in the input digests, the "P3-5 plan" receipt table and the Step 3 item 5 digests | T2's first plan; the CTO relays the two digests (MC-A429) | `p35/offline_qualify.sh` prints `QUALIFICATION: PASS` and exits 0 on the T2 bundles, and the receipts are recorded in a follow-up docs PR |
-| O-2 | A governed runner for `l9-memory ingest-topology-plan` | An owner decision between the two shapes compared in Step 3, or a third. Neither runs this command today. | A designated runner meets all six requirements in Step 3, including the store proof in item 6 |
+| O-1 | Run Steps 1-2 on the T2 Topology Packet and publication plan, then fill in the input digests, the "P3-5 plan" receipt table and the Step 3 item 5 digests | Four production units passed on 2026-12-25 (Step 2). Still open for the plan that will be applied: it must be run on that exact bundle, whose digests the CTO relays (MC-A429) | `p35/offline_qualify.sh` prints `QUALIFICATION: PASS` and exits 0 on the bundles to apply, and the receipts are recorded in a follow-up docs PR |
+| O-2 | A governed runner for `l9-memory ingest-topology-plan` | Since 2026-12-23 l9-deploy can run operations a product declares in `.l9/deployment.yaml`, inside its running release (l9-deploy ADR-0023, `release-operation.yml`), and `nightly-maintenance.yml` is out of service. That meets the place, store, principal and approval requirements of Step 3. Two parts are missing: a declared `ingest-topology-plan` operation, and a way to bring the two bundles, by digest, into the read-only container. Both owners (Memory, l9-deploy) must agree the second. A hosted write still needs the Founder (FD-1, FD-2) | A designated runner meets all six requirements in Step 3, including the store proof in item 6 |
+| O-3 | Decide which facts are worth a hosted apply | Topology's publication policy owner, on the counts in Step 2 | The policy, or a narrower first scope, is recorded before the first hosted apply |

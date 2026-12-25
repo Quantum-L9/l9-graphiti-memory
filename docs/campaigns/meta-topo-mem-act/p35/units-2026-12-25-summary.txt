@@ -1,0 +1,72 @@
+## l9-assurance
+MEMORY: PASS l9-graphite-memory 3.4.10
+PLAN: publication-plan:17594e05f4e5f6c76cdfb475f652cc50b375f7eec1ddd10eccba1059449a8d81 version 1.1.0 semantic_hash sha256:17594e05f4e5f6c76cdfb475f652cc50b375f7eec1ddd10eccba1059449a8d81
+sha256 ca557236b03c14b56fcbff1c700cfb88f89e3fe94ef0df2446096929c05f2a03  plan publication-plan.json
+sha256 8a421b4dbc86f1201fb2219442f65ee97892d54e27b735c3eedd00500c8604ae  plan manifest.json
+sha256 c74a97027e79ca6b4cc15614c61e712bc9c9b58060062fa45aac0fb8e445c150  topology manifest.json
+ELIGIBLE: PASS 57 eligible intents
+PROVENANCE: PASS every eligible provenance.repository is owner/name or absent
+sha256 f0d689a27b170398b10176f1a46925db444afae5c4afcc5ccedd58d84028466c  preflight-1.json
+sha256 6cca2ce205c747fb4e380fed467a372aef2b1f487556b95dd78479deee920906  preflight-1.normalized.json
+sha256 b1116ea9df47ab80f661f4ca593c7732a9b495446787c4dc24b58d97ebd2d798  preflight-2.json
+sha256 6cca2ce205c747fb4e380fed467a372aef2b1f487556b95dd78479deee920906  preflight-2.normalized.json
+IDENTICAL: PASS both preflight receipts match (excluding memory_receipt_id, created_at)
+STORE: PASS 0 records and 0 receipts before and after both preflights
+ADMISSION-1: PASS {"eligible_count":57,"admitted_count":57,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":108,"rejected_count":0,"skipped_count":2261}
+ADMISSION-2: PASS {"eligible_count":57,"admitted_count":57,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":108,"rejected_count":0,"skipped_count":2261}
+QUALIFICATION: PASS
+
+## l9-conformance
+MEMORY: PASS l9-graphite-memory 3.4.10
+PLAN: publication-plan:ceaf6c54f61c5e9420832df87bcdc56f35a4efd66039e3716b17e03a5cc09621 version 1.1.0 semantic_hash sha256:ceaf6c54f61c5e9420832df87bcdc56f35a4efd66039e3716b17e03a5cc09621
+sha256 7bf1574c85ee5b82c85dea8233532d8c4f85d694f126ac09de2023d83ee21e45  plan publication-plan.json
+sha256 4ef0de66f23850e1badafb7a3c904b225fdf390a310707a5282910deb6501de4  plan manifest.json
+sha256 90896ccc12e9ddd8f04e70e6b6358f3a3b58ecdfc41978cfbd4a09dcc8c89539  topology manifest.json
+ELIGIBLE: PASS 92 eligible intents
+PROVENANCE: PASS every eligible provenance.repository is owner/name or absent
+sha256 08bf0cbc33f1b9da52ac4c9d556c3d0e6a6bd7137ee205edfc17af0580c68639  preflight-1.json
+sha256 f7fa14dcd26a161ebf3f0258c2caaae381f67b9fc9d9a86f99b43ec283590cc9  preflight-1.normalized.json
+sha256 d5cb7ad063eb0c0ddb85eee2b86bab535d7c0b20c63c87f8501dcd255be6070b  preflight-2.json
+sha256 f7fa14dcd26a161ebf3f0258c2caaae381f67b9fc9d9a86f99b43ec283590cc9  preflight-2.normalized.json
+IDENTICAL: PASS both preflight receipts match (excluding memory_receipt_id, created_at)
+STORE: PASS 0 records and 0 receipts before and after both preflights
+ADMISSION-1: PASS {"eligible_count":92,"admitted_count":92,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":50,"rejected_count":0,"skipped_count":2541}
+ADMISSION-2: PASS {"eligible_count":92,"admitted_count":92,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":50,"rejected_count":0,"skipped_count":2541}
+QUALIFICATION: PASS
+
+## l9-ci-core
+MEMORY: PASS l9-graphite-memory 3.4.10
+PLAN: publication-plan:a2ee80f5b062908953636cd9566979c67148aae9eecd59b31d4023b13fc2bcb8 version 1.1.0 semantic_hash sha256:a2ee80f5b062908953636cd9566979c67148aae9eecd59b31d4023b13fc2bcb8
+sha256 8a3c4eb54080d0c47601a21ee04ac2076a0978578d58dad61c02ef07ae111994  plan publication-plan.json
+sha256 9ac78226c7669b9d4bad4eb3e2783d677c198944b09cde120c2aaa2a1a267fb2  plan manifest.json
+sha256 26ea4298ec3097b46f06c752d43542c9fa302a3162a5587b4f248aa224b169be  topology manifest.json
+ELIGIBLE: PASS 61 eligible intents
+PROVENANCE: PASS every eligible provenance.repository is owner/name or absent
+sha256 a8d4831816f480775122039e1fb97e8256dfc6323757cb691ad820194b0c4d75  preflight-1.json
+sha256 26643dbd954843bf06c4fa9a26c9a79b6cd117d53b3accfa5f9cf875524c1c5d  preflight-1.normalized.json
+sha256 3266604635acb460ca7ece36866fdb130c82283afc47d551814a8639997a2b54  preflight-2.json
+sha256 26643dbd954843bf06c4fa9a26c9a79b6cd117d53b3accfa5f9cf875524c1c5d  preflight-2.normalized.json
+IDENTICAL: PASS both preflight receipts match (excluding memory_receipt_id, created_at)
+STORE: PASS 0 records and 0 receipts before and after both preflights
+ADMISSION-1: PASS {"eligible_count":61,"admitted_count":61,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":551,"rejected_count":0,"skipped_count":19899}
+ADMISSION-2: PASS {"eligible_count":61,"admitted_count":61,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":551,"rejected_count":0,"skipped_count":19899}
+QUALIFICATION: PASS
+
+## l9-graphiti-memory
+MEMORY: PASS l9-graphite-memory 3.4.10
+PLAN: publication-plan:1fd5db254d0fb3b1f2af8002e0c37933995777993e0940556c1329c303c6ebfb version 1.1.0 semantic_hash sha256:1fd5db254d0fb3b1f2af8002e0c37933995777993e0940556c1329c303c6ebfb
+sha256 bb06b18b3eec06d76dc68f0d32064e135ecfd3e5fff6e7c759938ba36ba53b66  plan publication-plan.json
+sha256 9ff2abd1611a60889d22be790fc90dbd801f5e1ffd8c30672cc520ebd43fb3f4  plan manifest.json
+sha256 fec0ef2499ccffd29b6e14b76a2bbb998b88068815ec7388e2a5cb107727f17f  topology manifest.json
+ELIGIBLE: PASS 284 eligible intents
+PROVENANCE: PASS every eligible provenance.repository is owner/name or absent
+sha256 7bc855d3cad5b33461d54f8d99b202362139b53f50e9a260d59a6c977e11e10b  preflight-1.json
+sha256 dde194ebae2f9bf1f070a475acf4002e57cb43266fa4fe9ddb8b72ba1d0b3059  preflight-1.normalized.json
+sha256 a4a0cddb055f0eafe37dd169144543e906c4240bb199ccbe7dd7388cb77f649b  preflight-2.json
+sha256 dde194ebae2f9bf1f070a475acf4002e57cb43266fa4fe9ddb8b72ba1d0b3059  preflight-2.normalized.json
+IDENTICAL: PASS both preflight receipts match (excluding memory_receipt_id, created_at)
+STORE: PASS 0 records and 0 receipts before and after both preflights
+ADMISSION-1: PASS {"eligible_count":284,"admitted_count":284,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":530,"rejected_count":0,"skipped_count":23749}
+ADMISSION-2: PASS {"eligible_count":284,"admitted_count":284,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":530,"rejected_count":0,"skipped_count":23749}
+QUALIFICATION: PASS
+
