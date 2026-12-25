@@ -1799,6 +1799,7 @@ class SQLiteRecordStore:
         target_identity: str,
         *,
         limit: int = 1_000,
+        exclude_tags: tuple[str, ...] = (),
     ) -> list[MemoryRecord]:
         rows = (
             self._connection()
@@ -1809,6 +1810,10 @@ class SQLiteRecordStore:
                   ON l.record_id = r.record_id AND l.target_identity = ?
                 WHERE r.tenant_id = ? AND r.namespace = ? AND r.state = ?
                   AND l.record_id IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM json_each(r.tags_json) AS held
+                    WHERE held.value IN (SELECT value FROM json_each(?))
+                  )
                 ORDER BY r.recorded_at ASC LIMIT ?
                 """,
                 (
@@ -1816,6 +1821,7 @@ class SQLiteRecordStore:
                     tenant_id,
                     namespace,
                     MemoryState.ACTIVE.value,
+                    json.dumps(list(exclude_tags)),
                     limit,
                 ),
             )

@@ -34,6 +34,7 @@ from l9_graphite_memory.contracts import (
     RetirementMode,
 )
 from l9_graphite_memory.errors import AuthorizationError, StoreError
+from l9_graphite_memory.projections.selection import UNPROJECTED_TAGS
 from l9_graphite_memory.services import MemoryService
 from l9_graphite_memory.services.outbox_worker import OutboxWorker
 from tests.conftest import STORE_BACKENDS, make_store
@@ -328,3 +329,45 @@ def test_rebuild_is_refused_when_no_projection_is_configured(store, maintainer) 
 
     with pytest.raises(StoreError, match="nothing to rebuild"):
         service.rebuild_projection(maintainer, "repo-a", apply=True)
+
+
+@pytest.mark.parametrize("tag", UNPROJECTED_TAGS)
+def test_session_bookkeeping_is_stored_and_never_projected(
+    service, store, projection, worker, maintainer, tag
+) -> None:
+    """ADR-084, amendment 2026-12-25: the graph pays for each record it extracts."""
+
+    note = _write(service, maintainer, "Continue work in repo-a", tags=("generated-data", tag))
+    fact = _write(service, maintainer, "Releases are tagged by the release App", tags=("release",))
+    _drain(worker)
+
+    assert store.get_record(note.record_id).state is MemoryState.ACTIVE
+    assert projection.projected == [fact.record_id]
+    assert store.get_projection_link(note.record_id, "withdraw-only") is None
+
+    # Leaving ACTIVE owes the provider nothing: it never held a copy.
+    service.transition_lifecycle(
+        maintainer.model_copy(update={"is_admin": True}),
+        "repo-a",
+        record_ids=(note.record_id,),
+        new_state=MemoryState.ARCHIVED,
+        reason="old session",
+    )
+    _drain(worker)
+    assert projection.retired == []
+
+
+def test_a_rebuild_leaves_bookkeeping_out_and_it_never_fills_the_limit(
+    service, store, projection, worker, maintainer
+) -> None:
+    for number in range(3):
+        _write(service, maintainer, f"session {number} ended", tags=("session-close",))
+    fact = _write(service, maintainer, "The restore test runs on Sundays")
+    _drain(worker)
+    store.delete_projection_link(fact.record_id, "withdraw-only")
+
+    receipt = service.rebuild_projection(maintainer, "repo-a", apply=True, limit=1)
+
+    assert receipt.queued_record_ids == (fact.record_id,)
+    everything = store.list_unprojected_records("tenant-a", "repo-a", "withdraw-only")
+    assert len(everything) == 4

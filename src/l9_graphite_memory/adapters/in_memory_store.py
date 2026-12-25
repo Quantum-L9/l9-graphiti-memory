@@ -706,6 +706,7 @@ class InMemoryRecordStore:
         target_identity: str,
         *,
         limit: int = 1_000,
+        exclude_tags: tuple[str, ...] = (),
     ) -> list[MemoryRecord]:
         candidates = [
             record
@@ -714,6 +715,7 @@ class InMemoryRecordStore:
             and record.namespace == namespace
             and record.state is MemoryState.ACTIVE
             and (record.record_id, target_identity) not in self.projection_links
+            and not set(exclude_tags).intersection(record.tags)
         ]
         candidates.sort(key=lambda item: item.temporal.recorded_at)
         return candidates[:limit]
