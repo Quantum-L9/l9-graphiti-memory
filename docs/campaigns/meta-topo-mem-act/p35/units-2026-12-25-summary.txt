@@ -69,4 +69,3 @@ STORE: PASS 0 records and 0 receipts before and after both preflights
 ADMISSION-1: PASS {"eligible_count":284,"admitted_count":284,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":530,"rejected_count":0,"skipped_count":23749}
 ADMISSION-2: PASS {"eligible_count":284,"admitted_count":284,"failed_count":0,"memory_rejected_count":0,"quarantined_count":0,"held_count":530,"rejected_count":0,"skipped_count":23749}
 QUALIFICATION: PASS
-
