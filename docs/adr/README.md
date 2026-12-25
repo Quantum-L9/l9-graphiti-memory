@@ -135,6 +135,7 @@ This directory is the binding decision ledger for the v2 memory replatform. The 
 | ADR-109 | [Hook-Written Continuations Append; Supersession Stays With MAINTAIN](ADR-109-hook-continuation-supersession.md) | Accepted (2026-12-11) |
 | ADR-110 | [Reuse Attribution Dimensions](ADR-110-reuse-attribution-dimensions.md) | Proposed; accepted when merged by the decision owner |
 | ADR-111 | [Organization Namespace](ADR-111-organization-namespace.md) | Accepted (2026-12-12); amends ADR-006 and ADR-107 |
+| ADR-112 | [Per-Actor Agent Principals With Autonomous Sign-In](ADR-112-per-actor-agent-principals.md) | Proposed; accepted when merged by the decision owner; amends ADR-044, ADR-083, ADR-100, ADR-102, ADR-103 and ADR-108 for agent principals |
 
 ## Pending target amendments (Memory 3.0.0)
 
@@ -192,4 +193,4 @@ Run:
 python tools/assurance/validate_adrs.py
 ```
 
-The validator requires a contiguous ADR-001 through ADR-111 ledger and all mandatory sections.
+The validator requires a contiguous ADR-001 through ADR-112 ledger and all mandatory sections.

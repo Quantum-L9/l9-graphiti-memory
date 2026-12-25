@@ -209,3 +209,13 @@ refusals this ADR defines are all raised as `AuthorizationError`, so they keep
 the JSON-RPC error `-32010` with `data.type` `AuthorizationError`, unchanged;
 authentication refusals keep `-32001`. Nothing in this ADR's decision changes.
 Tests: `tests/regression/test_l3_mcp_02.py` (refusal codes).
+
+## Amendment — agents are bound separately (2026-12-23, ADR-112)
+
+ADR-112 (proposed 2026-12-15) binds when the decision owner merges it.
+Invariant 1 and the rejected alternative that binds a machine client as an
+actor then have one exception: a second operator binding, for agent principals,
+with its own `auth_method`. A hook stays a non-agent,
+`oauth_client_credentials` stays the hook principal's alone, and a client id in
+both bindings stops startup. See
+[ADR-112](ADR-112-per-actor-agent-principals.md).

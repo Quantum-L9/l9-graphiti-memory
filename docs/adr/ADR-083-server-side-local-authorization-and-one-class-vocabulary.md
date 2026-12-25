@@ -668,3 +668,14 @@ pins the receipt).
 Revert to a pinned constant only if operators cannot provision the variable
 before the release. A rollback reintroduces a memory release for every
 re-projection and drops the digest binding.
+
+## Amendment — agent principals need the identity authority receipt (2026-12-23, ADR-112)
+
+ADR-112 (proposed 2026-12-15) binds when the decision owner merges it. An OAuth
+deployment that binds an agent principal then reads an
+`l9.identity-assertion/v1` on each of that agent's requests. The rollout note
+above that OAuth deployments "need nothing" does not cover it: the deployment
+pins `L9_MEMORY_IDENTITY_AUTHORITY_RECEIPT_JSON`, and the receipt check applies
+unchanged. That assertion carries no HMAC, so the service records it as a
+caller claim and never as verified identity evidence. See
+[ADR-112](ADR-112-per-actor-agent-principals.md).
