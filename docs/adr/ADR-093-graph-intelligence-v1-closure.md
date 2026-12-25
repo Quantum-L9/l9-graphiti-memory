@@ -414,3 +414,21 @@ move it to Qwen on C1 before 3.4.13 is released, the founder answered yes on
   schema or store schema changes.
 - Rollback: restore the former embedder block and manifest values, publish the image,
   and rebuild the graph.
+
+## Amendment 2026-12-25: extraction runs on DeepSeek Flash
+
+The founder chose the faster model on 2026-12-24 (New York time): "i like the faster way".
+
+- `deepseek-flash` fills both language-model roles, on the server and in the nightly
+  qualification. `deepseek-v4-pro` had the deep role.
+- Reason: Graphiti handles one episode of a group at a time. On C1 with `deepseek-v4-pro`, the
+  first real records took 129, 138 and 231 seconds each. The organization namespace alone has 3,239
+  records to load, which is more than five days, and new records of that namespace wait behind them.
+- Trial, 2026-12-24, the same four made-up facts through both, each on its own server: 306 seconds
+  with Pro and 55 with Flash. Flash stored 12 facts and answered 4 of 4 reworded questions, Pro 13
+  facts and 3 of 4. It is a small trial, and the agent wrote the facts and the questions.
+- Graphiti keeps accepted episodes in memory until it has processed them, and Memory counts them as
+  delivered. A restart loses what waits. A large load therefore goes in batches, each finished before
+  the next, and no deployment runs during one (`RUNBOOK.md`, "The graph after the rebuild").
+- Contract impact: none. The records already in the graph stay as they are.
+- Rollback: restore the model name, publish the image and name it in a release.

@@ -22,7 +22,7 @@ server:
 
 llm:
   provider: "openai"
-  model: "deepseek-v4-pro"
+  model: "deepseek-flash"           # ADR-093, amendment 2026-12-25
   small_model: "deepseek-flash"   # L9 patch (B1)
   protocol: "responses"              # L9 patch (B1)
   max_tokens: 4096

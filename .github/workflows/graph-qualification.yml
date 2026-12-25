@@ -76,13 +76,13 @@ jobs:
       # select a different secret. Moving a role to another provider is a
       # reviewed edit of this file. The values after `||` are the defaults;
       # each is recorded in the run's receipt.
-      # LLM: DeepSeek over its Responses API. Deep role deepseek-v4-pro, small
+      # LLM: DeepSeek over its Responses API. Deep role deepseek-flash, small
       # role deepseek-flash (api-docs.deepseek.com, read 2026-11-30).
       L9_QUAL_LLM_BASE_URL: ${{ vars.L9_QUAL_LLM_BASE_URL || 'https://api.deepseek.com' }}
       L9_QUAL_LLM_CREDENTIAL: DEEPSEEK_API_KEY
       L9_QUAL_LLM_PROTOCOL: ${{ vars.L9_QUAL_LLM_PROTOCOL || 'responses' }}
       L9_QUAL_STRUCTURED_OUTPUT: ${{ vars.L9_QUAL_STRUCTURED_OUTPUT }}
-      MODEL_NAME: ${{ vars.L9_QUAL_MODEL_NAME || 'deepseek-v4-pro' }}
+      MODEL_NAME: ${{ vars.L9_QUAL_MODEL_NAME || 'deepseek-flash' }}
       SMALL_MODEL_NAME: ${{ vars.L9_QUAL_SMALL_MODEL_NAME || 'deepseek-flash' }}
       # Unset: not sent. graphiti-core 0.30.2 OpenAIClient sends an effort only
       # to model ids starting gpt-5/o1/o3, so DeepSeek runs its default (high).

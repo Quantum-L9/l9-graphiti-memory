@@ -570,6 +570,12 @@ a record counts as missing until it is delivered, so a second run too early queu
 again. The plan shows what is left. The receipt's `actor` is `<tenant>:<principal>`, so the plan also
 shows which tenant the service is configured with.
 
+**Load many records in batches** (`limit` 200 or fewer). "Delivered" means that Graphiti accepted the
+record, and Graphiti keeps accepted records in memory until it has processed them, one at a time per
+namespace. If its container stops, the waiting ones are lost and the plan does not show them. So let
+each batch finish (its log says `Successfully processed episode` for each) before the next batch or
+any deployment. New records of the same namespace wait behind the batch.
+
 #### Operations of the hosted service
 
 Nobody has a shell on the server. The commands that may run inside the release container are declared
