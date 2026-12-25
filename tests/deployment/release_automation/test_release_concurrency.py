@@ -21,10 +21,13 @@ the YAML text.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -102,6 +105,67 @@ def test_a_tag_push_and_the_release_dispatch_share_one_publish_group() -> None:
 def test_release_dispatches_publish_on_the_tag_it_names() -> None:
     text = RELEASE.read_text(encoding="utf-8")
     assert 'gh workflow run publish.yml --ref "$TAG" -f release_tag="$TAG"' in text
+
+
+@pytest.mark.parametrize(
+    ("tag_action", "runs", "dispatches", "found"),
+    [
+        # The App's tag push started the run: it is the release's only one.
+        ("create", {"push": 71}, 0, "71"),
+        # The tag was there already, so nothing pushed it and the release dispatches.
+        ("reuse", {"push": 71, "workflow_dispatch": 72}, 1, "72"),
+        # The push started nothing: the step fails and dispatches nothing behind it.
+        ("create", {}, 0, None),
+    ],
+)
+def test_a_release_publishes_through_exactly_one_run(
+    tmp_path: Path, tag_action: str, runs: dict[str, int], dispatches: int, found: str | None
+) -> None:
+    """The step's own script, with ``gh`` and ``sleep`` replaced (ADR-022, 2026-12-24)."""
+
+    step = next(s for s in _load(RELEASE)["jobs"]["tag"]["steps"] if s.get("id") == "dispatch")
+    assert step["env"]["TAG_ACTION"] == "${{ steps.plan.outputs.tag_action }}"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$1" == workflow ]]; then echo x >> "$STUB/dispatched"; exit 0; fi\n'
+        'event="${2#*event=}"; cat "$STUB/run-${event%%&*}" 2>/dev/null || true\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "sleep").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    for tool in bin_dir.iterdir():
+        tool.chmod(0o755)
+    for event, run_id in runs.items():
+        (tmp_path / f"run-{event}").write_text(f"{run_id}\n", encoding="utf-8")
+    output = tmp_path / "output"
+    output.touch()
+    completed = subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "STUB": str(tmp_path),
+            "TAG": "v9.9.9",
+            "TAG_ACTION": tag_action,
+            "GH_REPO": "o/r",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    sent = tmp_path / "dispatched"
+    assert (len(sent.read_text().split()) if sent.exists() else 0) == dispatches
+    if found is None:
+        assert completed.returncode != 0
+        assert "no publish.yml run appeared for v9.9.9" in completed.stderr
+    else:
+        assert completed.returncode == 0, completed.stderr
+        assert output.read_text() == f"run_id={found}\n"
 
 
 def test_a_receipt_push_and_a_dispatch_of_one_version_serialize_together() -> None:
