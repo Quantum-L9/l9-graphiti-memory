@@ -582,8 +582,13 @@ class RecordStore(Protocol):
         target_identity: str,
         *,
         limit: int = 1_000,
+        exclude_tags: tuple[str, ...] = (),
     ) -> list[MemoryRecord]:
-        """Active records with no live projection link for this target."""
+        """Active records with no live projection link for this target.
+
+        A record that carries any of ``exclude_tags`` is left out before ``limit``
+        applies, so the excluded ones never fill a page.
+        """
         ...
 
     def commit_projection_rebuild(

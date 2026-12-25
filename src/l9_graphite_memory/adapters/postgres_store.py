@@ -2226,6 +2226,7 @@ class PostgresRecordStore:
         target_identity: str,
         *,
         limit: int = 1_000,
+        exclude_tags: tuple[str, ...] = (),
     ) -> list[MemoryRecord]:
         with self._cursor() as cursor:
             cursor.execute(
@@ -2235,6 +2236,10 @@ class PostgresRecordStore:
                   ON l.record_id = r.record_id AND l.target_identity = %s
                 WHERE r.tenant_id = %s AND r.namespace = %s AND r.state = %s
                   AND l.record_id IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM jsonb_array_elements_text(r.tags_json::jsonb) AS held(tag)
+                    WHERE held.tag = ANY(%s)
+                  )
                 ORDER BY r.recorded_at ASC LIMIT %s
                 """,
                 (
@@ -2242,6 +2247,7 @@ class PostgresRecordStore:
                     tenant_id,
                     namespace,
                     MemoryState.ACTIVE.value,
+                    list(exclude_tags),
                     limit,
                 ),
             )

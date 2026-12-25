@@ -131,6 +131,7 @@ from l9_graphite_memory.projections.runtime import (
     ProjectionTargetBinding,
     graph_projection_target,
 )
+from l9_graphite_memory.projections.selection import UNPROJECTED_TAGS, is_projected
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
 from l9_graphite_memory.retrieval import ContextBudgetAllocator, RetrievalPlanner
 from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
@@ -2296,19 +2297,24 @@ class MemoryService:
             states=(MemoryState.ACTIVE,),
             limit=limit,
         )
-        total_active = len(active_records)
+        # Records the graph is not meant to hold are neither queued nor missing.
+        total_active = sum(1 for record in active_records if is_projected(record.tags))
         for binding in selected:
             candidates = self.store.list_unprojected_records(
                 principal.tenant_id,
                 namespace,
                 binding.identity,
                 limit=limit,
+                exclude_tags=UNPROJECTED_TAGS,
             )
             rescoped, stale = self._rescope_candidates(
                 binding, candidates, principal.tenant_id, namespace, limit
             )
             stale_scope.update(dict.fromkeys(stale))
-            candidates = [*candidates, *rescoped]
+            candidates = [
+                *candidates,
+                *(record for record in rescoped if is_projected(record.tags)),
+            ]
             queued_by_target[binding.identity] = tuple(record.record_id for record in candidates)
             for record in candidates:
                 queued[record.record_id] = None

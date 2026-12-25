@@ -253,3 +253,18 @@ execute the semantics it recorded.
    delivery and the recorded digest, legacy delivery unchanged, refused
    cutover with legacy links or queued events, version bump and target
    removal erasable through history).
+
+## Amendment 2026-12-25: session bookkeeping is not projected
+
+After 3.4.13 reached C1, 186 records arrived in the organization namespace in about two hours. Session
+hooks wrote 182 of them: "continue work", "session ended" and "pull request published". Graphiti sent
+each to a paid model, two to five minutes apiece, so it never caught up.
+
+- A record tagged `session_continuation` or `session-close` is stored as before and is not delivered to
+  any projection target. `rebuild_projection` leaves such records out before its limit applies.
+- They are read by tag and recency (`hydrate`), and keyword search in PostgreSQL still finds them. A
+  search by meaning no longer returns them.
+- `projections/selection.py` holds the tags. The delivery worker applies them, so intents already queued
+  are settled without a provider call. Copies made before this change stay until their record is retired.
+- Contract impact: a rebuild receipt counts only the records that the graph is meant to hold.
+- Rollback: remove the tags from the list and run `rebuild-projection`.

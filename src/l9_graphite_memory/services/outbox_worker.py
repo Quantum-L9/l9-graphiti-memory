@@ -47,6 +47,7 @@ from l9_graphite_memory.observability import configure_logging, get_logger
 from l9_graphite_memory.ports import Clock, ProjectionAdapter, RecordStore, SystemClock
 from l9_graphite_memory.ports.projection import RenderedProjectionAdapter
 from l9_graphite_memory.projections.runtime import ProjectionRuntime, ProjectionTargetBinding
+from l9_graphite_memory.projections.selection import is_projected
 
 from .memory_service import MemoryService
 
@@ -462,6 +463,18 @@ class OutboxWorker:
                             withdraw_obligation(
                                 owed, self.projections.adapter_for(target.identity), record.state
                             )
+                    elif not is_projected(record.tags):
+                        # Session bookkeeping stays in the canonical store: the
+                        # graph would pay for it and no search needs it there
+                        # (projections/selection.py).
+                        log.info(
+                            "projection_project_skipped_bookkeeping",
+                            extra={
+                                "event_id": str(event.event_id),
+                                "record_id": str(record.record_id),
+                                "target_identity": target.identity,
+                            },
+                        )
                     elif not target.delivers:
                         # The target was disabled after this intent was queued.
                         # A disabled target receives nothing new.
