@@ -39,7 +39,9 @@
 #   reuse leaves it untouched; it is never moved or forced. pypi=publish
 #   dispatches publish.yml on the tag while an admitted file is absent from
 #   PyPI (a partial earlier upload included); skip means PyPI already holds
-#   the receipt's digests. Different digests refuse the run. publish.yml
+#   the receipt's digests. Different digests refuse the run. A release that
+#   has just created the tag dispatches nothing: the App's tag push starts
+#   publish.yml, and this job waits for that one run. publish.yml
 #   re-checks PyPI against the receipt before uploading and uploads only the
 #   admitted files still absent, so two runs that both planned publish, or a
 #   retried publish, never upload a file twice (MEM-CONV-335 F01).
@@ -296,17 +298,31 @@ jobs:
             -f object="$ADMITTED_COMMIT" -f type=commit --jq '.sha')"
           gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" >/dev/null
           echo "created refs/tags/$TAG -> tag object $object -> $ADMITTED_COMMIT"
+      # One publish.yml run per release. The App's tag push starts that run itself, so a
+      # release that has just created its tag waits for it and dispatches nothing; two
+      # runs repeat the whole suite, and a consumer that pins the release's run cannot
+      # tell which one it is (ADR-022, amendment 2026-12-24). A tag that already existed
+      # pushes nothing, so only then is publish.yml dispatched. If the push run never
+      # appears this step fails, and a re-run finds the tag and dispatches.
       - name: Dispatch publish.yml on the tag (pypi_action=publish)
         id: dispatch
         if: steps.plan.outputs.pypi_action == 'publish'
+        env:
+          TAG_ACTION: ${{ steps.plan.outputs.tag_action }}
         run: |
           set -euo pipefail
-          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run publish.yml --ref "$TAG" -f release_tag="$TAG"
+          if [[ "$TAG_ACTION" == create ]]; then
+            event=push
+            since=""  # the tag is new, so any push run on it is this release's
+          else
+            event=workflow_dispatch
+            since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            gh workflow run publish.yml --ref "$TAG" -f release_tag="$TAG"
+          fi
           run_id=""
           for _ in $(seq 1 30); do
             sleep 10
-            run_id="$(gh api "repos/$GH_REPO/actions/workflows/publish.yml/runs?event=workflow_dispatch&branch=$TAG&per_page=20" \
+            run_id="$(gh api "repos/$GH_REPO/actions/workflows/publish.yml/runs?event=$event&branch=$TAG&per_page=20" \
               --jq "[.workflow_runs[] | select(.created_at >= \"$since\")] | sort_by(.created_at) | last | .id // empty")"
             [[ -n "$run_id" ]] && break
           done

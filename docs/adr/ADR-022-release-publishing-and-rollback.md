@@ -422,3 +422,28 @@ differ. The digest in the contract, not the tag, says what runs.
 
 Remove the workflow and the container from `.l9/deployment.yaml`. Memory then answers from PostgreSQL
 alone, as in 3.4.12.
+
+## Amendment 2026-12-24: one publish run per release
+
+### Context
+
+Since 3.4.11 the release-tag App pushes the tag, and a push by an App starts `publish.yml`, which a
+push by the job's own token never did. `release.yml` still dispatched it as well, so 3.4.11 and
+3.4.12 were published by two successful runs each. The second uploaded nothing, but it repeated the
+whole suite, and Core's binding engine pins the release's publish run and refuses to choose between
+two. Cursor-Governance therefore stayed on 3.4.10 while 3.4.12 ran on C1.
+
+### Decision
+
+A release that has just created its tag dispatches nothing. It waits for the run that the tag push
+started. Only a release that finds its tag already there dispatches `publish.yml`, as before.
+
+### Consequences
+
+If the push starts no run, the `tag` job fails after five minutes. Running the release again finds
+the tag and dispatches. A manual second publish of one version still leaves two runs, and the engine
+still refuses that.
+
+### Rollback
+
+Restore the unconditional dispatch.

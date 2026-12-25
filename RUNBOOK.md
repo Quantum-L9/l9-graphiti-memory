@@ -936,7 +936,7 @@ setup, run **Release** on `main` by hand ("Manual recovery" below).
 | tag `v<version>` | absent | `create`: annotated, at `admitted_commit`, through REST |
 | | annotated, peels to `admitted_commit` | `reuse`: never moved or re-created |
 | | lightweight, or peels elsewhere | refuse |
-| PyPI `<version>` | absent | `publish`: dispatch `publish.yml` on the tag (environment `release`) |
+| PyPI `<version>` | absent | `publish`: `publish.yml` runs once on the tag (environment `release`), started by the tag push, or dispatched when the tag already existed |
 | | wheel and sdist digests equal to the receipt | `skip` |
 | | anything else | refuse |
 | GitHub Release | absent | `create`: rebuild at `admitted_commit` with the receipt's `SOURCE_DATE_EPOCH`; require bytes equal to the receipt and to PyPI; attach wheel, sdist and `SHA256SUMS` |
