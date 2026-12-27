@@ -7,8 +7,8 @@ path: docs/adr/ADR-008-idempotency-deduplication-and-supersession.md
 layer: adr
 owner: memory-control-plane
 status: active
-version: 2.3.0
-updated: 2026-09-04
+version: 2.4.0
+updated: 2026-12-27
 /L9_META -->
 
 
@@ -99,3 +99,25 @@ this decision:
 guards phase locks and promotion now reads those links instead of recomputing
 assertion overlaps on every call, and supersession of either side resolves
 the conflict.
+
+**2026-12-27 — hydrate serves a corrected record only behind its correction.**
+
+A correction an agent writes (`corrects:<record_id>`) retires nothing: that needs MAINTAIN (ADR-007), so
+the corrected record stays active and readable. Search ranks the correction above it. Hydrate did not
+keep that order: its budget allocator sorted the same records again by class and score, so a more relevant
+wrong record was served first, and on a tight budget its correction was dropped and only a warning named it.
+It happened in production on 2026-12-26 (hydrate receipt `dbab2c1e-dddd-4880-8479-0f5aa487d504`).
+
+- Hydrate allocates current records first. A record an active correction names is served only when every
+  one of those corrections is served in the same result and read before it: earlier in the same section,
+  or in an earlier section.
+- Otherwise the record is withheld. It is listed in `dropped_record_ids`, and a warning names it and its
+  corrections: `withheld: record <id> is corrected by <ids>, which this hydration does not serve before it`.
+- A read of an earlier time (`valid_at` before the correction became valid) still serves the record, marked.
+- Search, scores, stored records and results without a corrected record do not change. There is no new
+  response field.
+
+Migration: none. Wiring: `MemoryService.hydrate` passes the marks search already computed to
+`ContextBudgetAllocator.allocate`. Validation:
+`tests/regression/test_hydrate_never_serves_corrected_without_correction.py`. Rollback: revert the change;
+nothing it writes persists.

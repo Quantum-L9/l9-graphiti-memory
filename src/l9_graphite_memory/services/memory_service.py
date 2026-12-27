@@ -134,7 +134,7 @@ from l9_graphite_memory.projections.runtime import (
 from l9_graphite_memory.projections.selection import UNPROJECTED_TAGS, is_projected
 from l9_graphite_memory.redaction import STORE_UNAVAILABLE
 from l9_graphite_memory.retrieval import ContextBudgetAllocator, RetrievalPlanner
-from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline
+from l9_graphite_memory.retrieval.deadline import Deadline, active_deadline, is_deadline_interrupt
 from l9_graphite_memory.retrieval.planner import REFUSED_ROWS_STORE_KEY
 from l9_graphite_memory.services.corrections import (
     STABLE_KEY_PREFIXES,
@@ -1654,6 +1654,9 @@ class MemoryService:
                         token_budget=request.token_budget,
                         sections=request.sections,
                         deadline_ms=request.deadline_ms,
+                        pending=self._corrections_in_effect(
+                            principal.tenant_id, search, valid_at=request.valid_at
+                        ),
                     ).model_copy(update=reader_attribution(principal)),
                     search,
                 )
@@ -1679,6 +1682,39 @@ class MemoryService:
                 ),
                 receipt_id=result.receipt_id if result is not None else None,
             )
+
+    def _corrections_in_effect(
+        self, tenant_id: str, search: SearchReceipt, *, valid_at: datetime
+    ) -> dict[UUID, tuple[UUID, ...]]:
+        """The corrections each hit must be served behind (ADR-008).
+
+        A correction that becomes valid only after ``valid_at`` does not hold
+        a record back: the read asks about a time before it. A correction among
+        the hits passed that check already, so only the others are looked up.
+        """
+
+        matched = {hit.record.record_id for hit in search.hits}
+        in_effect: dict[UUID, bool] = {}
+        pending: dict[UUID, tuple[UUID, ...]] = {}
+        for hit in search.hits:
+            marks = pending_corrections(hit.matched_by)
+            for item in marks:
+                if item not in in_effect:
+                    in_effect[item] = item in matched or self._valid_by(tenant_id, item, valid_at)
+            if kept := tuple(item for item in marks if in_effect[item]):
+                pending[hit.record.record_id] = kept
+        return pending
+
+    def _valid_by(self, tenant_id: str, record_id: UUID, valid_at: datetime) -> bool:
+        """Whether a correction is valid by ``valid_at``; unknown counts as valid."""
+
+        try:
+            record = self.store.get_record_for_tenant(tenant_id, record_id)
+        except Exception as exc:
+            if not is_deadline_interrupt(exc):
+                raise
+            return True  # out of time: hydrate answers DEFERRED with what it served
+        return record is None or record.temporal.valid_from <= valid_at
 
     @staticmethod
     def _warn_pending(result: HydrationResult, search: SearchReceipt) -> HydrationResult:
