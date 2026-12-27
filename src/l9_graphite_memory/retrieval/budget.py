@@ -5,8 +5,8 @@
 #   layer: package
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.2.0
-#   updated: 2026-07-22
+#   version: 2.3.0
+#   updated: 2026-12-27
 
 """Class-aware context budget allocator (per-class sections, M-G)."""
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Mapping
 from uuid import UUID
 
 from l9_graphite_memory.admission.normalization import canonical_json, sha256_text
@@ -50,6 +51,11 @@ class ContextBudgetAllocator:
     matching records it did not (token budget or deadline), and who wrote each
     served record. With ``sections`` every requested class is returned, even
     when nothing in it was served, so "not served" is never silent.
+
+    A record an active correction names is served only behind that correction
+    (ADR-008): current records are allocated first, then each corrected record
+    whose corrections were all served and are read before it. Any other
+    corrected record is withheld and named as dropped, whatever its score.
     """
 
     @staticmethod
@@ -65,7 +71,11 @@ class ContextBudgetAllocator:
         token_budget: int,
         sections: tuple[MemoryClass, ...] = (),
         deadline_ms: int | None = None,
+        pending: Mapping[UUID, tuple[UUID, ...]] | None = None,
     ) -> HydrationResult:
+        """Fill the budget from ``search``; ``pending`` maps a hit to its active corrections."""
+
+        corrections = pending or {}
         grouped: dict[str, list[tuple[str, SearchHit]]] = defaultdict(list)
         dropped_ids: dict[str, list[UUID]] = defaultdict(list)
         remaining = token_budget
@@ -73,13 +83,10 @@ class ContextBudgetAllocator:
         dropped_for_budget = 0
         dropped_for_deadline = 0
         expired = False
-        for hit in sorted(
-            search.hits,
-            key=lambda item: (
-                _CLASS_ORDER[item.record.memory_class.value],
-                -item.score,
-            ),
-        ):
+        served_rank: dict[UUID, int] = {}
+
+        def offer(hit: SearchHit) -> None:
+            nonlocal remaining, used, dropped_for_budget, dropped_for_deadline, expired
             class_name = hit.record.memory_class.value
             # Cooperative check per record: once the deadline has passed no
             # further record is served, and each one left is named as dropped.
@@ -88,16 +95,49 @@ class ContextBudgetAllocator:
             if expired:
                 dropped_ids[class_name].append(hit.record.record_id)
                 dropped_for_deadline += 1
-                continue
+                return
             content = hit.record.content.strip()
             tokens = self.estimate_tokens(content)
             if tokens > remaining:
                 dropped_ids[class_name].append(hit.record.record_id)
                 dropped_for_budget += 1
-                continue
+                return
             grouped[class_name].append((content, hit))
+            served_rank[hit.record.record_id] = _CLASS_ORDER[class_name]
             remaining -= tokens
             used += tokens
+
+        ordered = sorted(
+            search.hits,
+            key=lambda item: (
+                _CLASS_ORDER[item.record.memory_class.value],
+                -item.score,
+            ),
+        )
+        for hit in ordered:
+            if not corrections.get(hit.record.record_id):
+                offer(hit)
+        waiting = [hit for hit in ordered if corrections.get(hit.record.record_id)]
+        while waiting:
+            # Sections are read in class order, so a correction in a later
+            # class would be read after the record it corrects.
+            ready = [
+                hit
+                for hit in waiting
+                if all(
+                    served_rank.get(item, len(_CLASS_ORDER))
+                    <= _CLASS_ORDER[hit.record.memory_class.value]
+                    for item in corrections[hit.record.record_id]
+                )
+            ]
+            if not ready:
+                break
+            for hit in ready:
+                offer(hit)
+            done = {hit.record.record_id for hit in ready}
+            waiting = [hit for hit in waiting if hit.record.record_id not in done]
+        for hit in waiting:
+            dropped_ids[hit.record.memory_class.value].append(hit.record.record_id)
 
         class_names = set(grouped) | set(dropped_ids) | {item.value for item in sections}
         result_sections: list[ContextSection] = []
@@ -132,7 +172,7 @@ class ContextBudgetAllocator:
                 else "deadline expired before hydration completed: "
                 "sections hold only what was served"
             )
-        if search.hits and not served and not expired:
+        if dropped_for_budget and not served and not expired:
             warnings.append("no complete memory record fit within the token budget")
         elif dropped_for_budget:
             # A partial fit is still a truncation: the caller must learn that
@@ -142,6 +182,12 @@ class ContextBudgetAllocator:
                 f"token budget truncated hydration: {dropped_for_budget} of {len(search.hits)} "
                 "matching memory record(s) did not fit and were omitted"
             )
+        warnings.extend(
+            f"withheld: record {hit.record.record_id} is corrected by "
+            + ", ".join(str(item) for item in corrections[hit.record.record_id])
+            + ", which this hydration does not serve before it"
+            for hit in waiting
+        )
         if search.candidate_window_truncated:
             # The search's candidate window was full; sections hold only what
             # matched inside it (MEM-I9). Its PARTIAL status carries through.

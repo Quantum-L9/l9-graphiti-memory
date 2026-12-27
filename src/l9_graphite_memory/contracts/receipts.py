@@ -305,7 +305,8 @@ class ContextSection(BaseModel):
     tokens_estimated: int = Field(ge=0)
     highest_score: float = Field(ge=0.0, le=1.0)
     # M-G: matching records of this class that were not served, because the
-    # token budget did not fit them or the deadline expired first.
+    # token budget did not fit them, the deadline expired first, or an active
+    # correction of them is not served before them (ADR-008).
     dropped_record_ids: tuple[UUID, ...] = ()
     # M-G: one attribution per served record, in ``record_ids`` order.
     attributions: tuple[RecordAttribution, ...] = ()
