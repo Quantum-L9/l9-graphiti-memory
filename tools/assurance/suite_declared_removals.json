@@ -134,6 +134,18 @@
 		{
 			"node_id": "tests/unit/test_nightly_maintenance_schedule.py::test_workflow_is_scheduled_on_both_candidate_utc_instants",
 			"reason": "Behaviour removed: the workflow has no schedule, because no runner of this public repository reaches the rebuilt server (ADR-075 amendment 2026-12-23). Replaced by tests/unit/test_nightly_maintenance_schedule.py::test_no_run_waits_for_a_runner_that_does_not_exist. The gate that admits one of the two UTC instants keeps its own tests."
+		},
+		{
+			"node_id": "tests/deployment/carrier/test_deployment_profile.py::test_a_mistargeted_profile_is_caught[a managed Caddy site]",
+			"reason": "Expectation reversed (#413): the rebuilt host's contract requires ingress mode caddy, so a managed Caddy site is no longer a mistargeted profile. Replaced by tests/deployment/carrier/test_deployment_profile.py::test_a_mistargeted_profile_is_caught[a proxy nobody installs], which asserts that a profile with the other ingress mode is caught."
+		},
+		{
+			"node_id": "tests/qualification/test_graph_qualification_workflow.py::test_an_endpoint_off_its_role_allow_list_fails_closed[L9_QUAL_EMBEDDER_BASE_URL-https://api.deepseek.com]",
+			"reason": "Behaviour removed (ADR-093 amendment 2026-12-24, #424): the embedding model is a service of the job itself and holds no credential, so its endpoint has no allow-list. Replaced by tests/qualification/test_graph_qualification_workflow.py::test_the_embedder_runs_in_the_job_and_holds_no_credential, which asserts the fixed local endpoint and that no key is carried. The other roles keep their cases of this test."
+		},
+		{
+			"node_id": "tests/qualification/test_graph_qualification_workflow.py::test_an_endpoint_off_its_role_allow_list_fails_closed[L9_QUAL_EMBEDDER_BASE_URL-https://openai.attacker.invalid/v1]",
+			"reason": "Behaviour removed (ADR-093 amendment 2026-12-24, #424): the embedding model is a service of the job itself and holds no credential, so its endpoint has no allow-list. Replaced by tests/qualification/test_graph_qualification_workflow.py::test_the_embedder_runs_in_the_job_and_holds_no_credential; the same look-alike host is still refused for a role that holds a key by tests/qualification/test_graph_qualification_workflow.py::test_an_endpoint_off_its_role_allow_list_fails_closed[L9_QUAL_RERANKER_BASE_URL-https://openai.attacker.invalid/v1]."
 		}
 	]
 }

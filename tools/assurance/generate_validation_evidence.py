@@ -230,8 +230,10 @@ CHECKS: Final[tuple[CheckSpec, ...]] = (
         # export_bundle.py (the governed export bundle and its canonical set).
         # Re-pinned 153 -> 154 for ADR-111 (MEM-ORG-NS): authz/org_namespace.py
         # (organization namespace read scope and filter-and-report).
-        "154 production files pass",
-        r"PASS: 154 production Python files",
+        # Re-pinned 154 -> 155 for the ADR-084 2026-12-25 amendment:
+        # projections/selection.py (the records no projection target receives).
+        "155 production files pass",
+        r"PASS: 155 production Python files",
     ),
     CheckSpec(
         "V-012",
