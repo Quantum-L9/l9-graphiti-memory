@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.8.0
-#   updated: 2026-12-22
+#   version: 2.9.0
+#   updated: 2026-12-29
 
 # Two lanes, one workflow (ADR-093 and ADR-097 amendments, 2026-11-20):
 #
@@ -26,6 +26,14 @@
 # Every job runs Python 3.12, the organization's locked interpreter (Core's
 # toolchain lock, `python` 3.12.x); the product's core dependencies are
 # themselves gated `python_full_version >= '3.12'`.
+#
+# Post-merge reuse (2026-12-29, ADR-104 amendment): on a push to main, `reuse`
+# (tools/ci/post_merge_reuse.py) asks whether the push is the landing of one
+# merged pull request whose head had the same tree and whose pull request run of
+# this workflow passed `validate`. Then `validate` is skipped, never reported as
+# passed, and `reuse`'s summary names the pull request and the run. Any doubt, a
+# failed `reuse` included, runs it. `constellation-contract` is not reused: it
+# ends in seconds unless the Gate SDK binding changed.
 #
 # Each live suite still fails on a skip. The expensive ones run once a night,
 # and only when main changed.
@@ -79,9 +87,40 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/ci/nightly_head_gate.py --workflow ci.yml
 
+  # Push to main only; skipped on every other event.
+  reuse:
+    name: Which checks did the pull request already pass on this tree?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Read-only lookups: the pull request that landed, and its run of this workflow.
+      actions: read
+      pull-requests: read
+    outputs:
+      validate: ${{ steps.reuse.outputs.validate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 tools/ci/post_merge_reuse.py
+
   validate:
     # PR lane only: the static checks, then the tests the change can affect.
-    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
+    # Skipped on a push to main only when `reuse` proved the pull request's run
+    # on this tree. `!cancelled()` because `reuse` is skipped on every other
+    # event, and a skipped need skips this job by default; a failed `reuse`
+    # leaves the output empty, so the job runs.
+    needs: reuse
+    if: >-
+      !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push' ||
+      github.event_name == 'merge_group') && needs.reuse.outputs.validate != 'proven'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -206,6 +245,7 @@ jobs:
           tests/unit/test_mem_state_active_handoff.py
           tests/unit/test_nightly_ci_gate.py
           tests/unit/test_nightly_maintenance_schedule.py
+          tests/unit/test_post_merge_reuse.py
           tests/unit/test_pr_tests.py
           tests/unit/test_release_320_maintenance_summary.py
 
