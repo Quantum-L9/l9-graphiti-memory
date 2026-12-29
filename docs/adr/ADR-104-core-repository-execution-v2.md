@@ -292,6 +292,40 @@ service still selects nearly every test file.
 
 **Rollback.** Restore the `validate` job's release-script and coverage steps.
 
+## Amendment — a merge does not repeat its pull request's `validate` (2026-12-29)
+
+**Context.** `ci.yml`'s PR lane also runs on every push to main, so a merge ran
+`validate` again on the tree its pull request had just passed. In the last 30
+merged pull requests the merge commit's tree was the pull request head's tree 27
+times. `CI` cost about 199 wall-minutes of push runs in the week 2026-12-22 to
+2026-12-29.
+
+**Decision.** On a push to main, the job `reuse` (`tools/ci/post_merge_reuse.py`)
+answers `proven` or `run` for `validate`, and `validate` is skipped only on
+`proven`. `proven` needs all of:
+
+- the push carried one commit, the landing of one merged pull request from this
+  repository into main;
+- that commit's tree is the pull request head's tree;
+- the head already contained main's previous tip, so the merge GitHub tested had
+  the head's tree and `tools/ci/pr_tests.py` measured the change from the same base;
+- a successful `pull_request` run of `ci.yml` at that head, from this repository,
+  in which the job `validate (3.12)` and its steps succeeded. The two test steps
+  the change chooses may be skipped there, as they would be on the push.
+
+Any doubt runs it: a direct push, a fork, another tree, a head behind main, a run
+that is missing, unfinished, failed or cancelled, an unreadable answer, an API
+error, or a failed `reuse` job. A skipped `validate` is reported as skipped,
+never as passed; `reuse`'s summary names the pull request and the run.
+
+**Not reused.** `constellation-contract` (seconds unless the Gate SDK binding
+changed), the nightly lane, and every other workflow, CodeQL included.
+
+**Given up.** A merge whose pull request passed on the same tree no longer shows
+its own `validate` run on main; the proof is the linked pull request run.
+
+**Rollback.** Remove `reuse`, and `validate`'s `needs` and its `proven` clause.
+
 ## Supersedes / Superseded By
 
 Supersedes: nothing. Amends the top-level allowlist ADR-099 retained by two
