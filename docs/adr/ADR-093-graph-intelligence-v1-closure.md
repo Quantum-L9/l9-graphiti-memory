@@ -432,3 +432,20 @@ The founder chose the faster model on 2026-12-24 (New York time): "i like the fa
   the next, and no deployment runs during one (`RUNBOOK.md`, "The graph after the rebuild").
 - Contract impact: none. The records already in the graph stay as they are.
 - Rollback: restore the model name, publish the image and name it in a release.
+
+## Amendment 2026-12-30: the nightly reads the LLM key from Infisical
+
+The Actions secret `DEEPSEEK_API_KEY` is a copy made by hand. DeepSeek has refused it with 401 since
+2026-12-24, so every nightly qualification failed although the key in Infisical may work.
+
+- The qualification job reads the key from Infisical at run time, with GitHub's own identity token, as
+  l9-deploy already does. Nothing for it is stored in GitHub, and nothing falls back to a stored copy.
+- It has its own machine identity, which trusts only this repository's `main` and may read that one key.
+  l9-deploy's identity is not reused: it exports whole production projects, and this job runs model output.
+- The amendment of 2026-12-01 holds: the secret, the host and now the identity are literal text in the
+  workflow, and no repository variable selects any of them. The reranker's key stays an Actions secret.
+- `c1-graph-ops.yml` is unchanged. It names the same Actions secret for one operation, but it has been out
+  of service since 2026-12-23. This identity could not serve it: its runner is C1 itself, and a login
+  there would need its own subject (the environment `memory-maintenance`), so its own identity.
+- Contract impact: none. No product code, record or store changes.
+- Rollback: restore the Actions secret reference in the workflow, and delete the identity in Infisical.

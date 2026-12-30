@@ -5,8 +5,8 @@
 #   layer: ci
 #   owner: memory-control-plane
 #   status: active
-#   version: 2.6.0
-#   updated: 2026-12-01
+#   version: 2.7.0
+#   updated: 2026-12-30
 
 # Real-model live qualification (GI-080, ADR-093): graphiti-core 0.30.2 with
 # real LLM extraction, embeddings and reranking against Neo4j 5.26 + GDS 2.13.
@@ -26,6 +26,10 @@ permissions:
 jobs:
   qualification:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The job proves to Infisical which workflow it is, and reads the LLM key there.
+      id-token: write
     timeout-minutes: 45
     services:
       neo4j:
@@ -70,7 +74,7 @@ jobs:
       # Model port (ADR-093, amendments 2026-11-30 and 2026-12-01). Models,
       # protocol and effort are repository variables (tests/qualification/
       # graphiti_harness.py names no provider). Credentials and hosts are not:
-      # each role's Actions secret is named here, statically, and each role's
+      # each role's secret is named here, statically, and each role's
       # endpoint must be on that role's host allow-list (the "Check model
       # endpoints" step), so no variable can route a secret to another host or
       # select a different secret. Moving a role to another provider is a
@@ -80,6 +84,10 @@ jobs:
       # role deepseek-flash (api-docs.deepseek.com, read 2026-11-30).
       L9_QUAL_LLM_BASE_URL: ${{ vars.L9_QUAL_LLM_BASE_URL || 'https://api.deepseek.com' }}
       L9_QUAL_LLM_CREDENTIAL: DEEPSEEK_API_KEY
+      # The Infisical machine identity that may read that one key, and nothing else
+      # (docs/graph-intelligence/QUALIFICATION.md, "The LLM key"). An id is not a secret.
+      # Empty: the run stops and says so.
+      L9_QUAL_INFISICAL_IDENTITY_ID: ''
       L9_QUAL_LLM_PROTOCOL: ${{ vars.L9_QUAL_LLM_PROTOCOL || 'responses' }}
       L9_QUAL_STRUCTURED_OUTPUT: ${{ vars.L9_QUAL_STRUCTURED_OUTPUT }}
       MODEL_NAME: ${{ vars.L9_QUAL_MODEL_NAME || 'deepseek-flash' }}
@@ -175,11 +183,11 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Run real-model qualification
-        # The only step that holds credentials: each role's key, by its static
-        # Actions secret name (a mirror of the Infisical name), in a fixed
-        # variable. Never echoed, never written to a file.
+        # The only step that holds credentials, each in a fixed variable, never
+        # echoed, never written to a file. The LLM role's key is read from Infisical
+        # now, so it cannot go stale here. The reranker's is an Actions secret (a
+        # mirror of the Infisical name).
         env:
-          L9_QUAL_LLM_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           L9_QUAL_EMBEDDER_API_KEY: none
           L9_QUAL_RERANKER_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         # test_graphiti_mcp_http_live.py is the G34-D suite. It targets the
@@ -191,7 +199,10 @@ jobs:
         # is release evidence. Every other qualification test still runs here
         # and still fails this job if it skips.
         run: |
-          PYTHONPATH=src:. .venv/bin/python -m pytest -rs -p no:cacheprovider \
+          PYTHONPATH=src:. python3 tools/ci/run_with_vault_secret.py \
+            --secret DEEPSEEK_API_KEY --into L9_QUAL_LLM_API_KEY \
+            --project l9-graphite-memory-4b-bv --environment prod -- \
+            .venv/bin/python -m pytest -rs -p no:cacheprovider \
             -W ignore::pytest.PytestConfigWarning --junitxml=graph-qualification.xml \
             --ignore=tests/qualification/test_graphiti_mcp_http_live.py \
             tests/qualification
