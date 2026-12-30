@@ -228,8 +228,11 @@ the parts of ADR-0041 and ADR-0021 that name Memory as the owner.
 3. **Citing.** A Memory record may cite such a fact by its key, in `provenance.source_id` or in an evidence item's
    `source_id`. The citation is a pointer. It copies no state, and a reader asks the owner whether the fact still
    holds. When the owner retires the fact, the Memory record stays what it was: what was decided or learned then.
-4. **Which classes.** The table of fact classes and their owners is CEG's. This repository keeps no copy. Every
-   class a Topology publication plan carries today (entity, relationship, claim) is current-state.
+4. **Which classes.** CEG's fact-class table names the owner of each class: section 0 of the decision record above,
+   `Quantum-L9/Cognitive.Engine.Graphs` #911, read at `b4d2b7e64fdfb0cbde3c5f2f0ea9a963b117b095`. This repository keeps
+   no copy. By that table, every class a Topology publication plan carries today (entity, relationship, claim) is
+   current-state. A class moves to CEG when CEG has proved it there. Until then Memory's part stays what it is
+   today, the offline admission path of ADR-078 with nothing hosted, and Memory builds no lifecycle in the meantime.
 5. **The repository event bridge is on Memory's side.** Cursor-Governance's `SourceInvalidationRequest` archives
    Memory's own records when their source changes. It keeps working exactly as before.
 
