@@ -7,8 +7,8 @@ path: docs/adr/ADR-078-topology-publication-admission.md
 layer: adr
 owner: memory-control-plane
 status: active
-version: 2.2.0
-updated: 2026-08-23
+version: 2.3.0
+updated: 2026-12-30
 /L9_META -->
 
 
@@ -139,3 +139,26 @@ version bump and the restamp upcaster together.
 Supersedes: none. Superseded by: none. Builds on ADR-071 (explicit operation
 identity), ADR-072 (shared canonical backend), and the Gate-only constellation
 boundary in `integrations/constellation.py`.
+
+## Amendment 2026-12-30: Topology's current-state facts are not Memory's to hold
+
+**Status:** Accepted with ADR-095's amendment of the same date, which records the Founder's decision and its source.
+
+1. **Scope observations stay refused, for good.** The refusal was written as "no consumer yet". There will be none:
+   they state currentness and retirement, which CEG decides. The check and its reason,
+   `scope_observations_unconsumed`, do not change.
+2. **No hosted apply of current-state facts.** A publication plan's entities, relationships and claims are
+   current-state facts, so no plan of them is applied to the hosted service. The three open items for a first
+   hosted apply (`docs/campaigns/meta-topo-mem-act/P35-OFFLINE.md`, O-1 to O-3) are closed without one.
+3. **The adapter stays.** `ingest-topology-plan`, its checks and its tests are kept as they are. They are the
+   admission path if Topology ever publishes a class that its own successor decision assigns to Memory. Until then
+   they run offline only. Removing them would be a separate decision.
+4. **What Memory holds today.** Nothing found to convert, and nothing deleted. On 2026-12-30 a read-only listing of the
+   hosted service found no record with the tag every Topology publication carries (`l9-topology`), in 66 namespaces
+   including `quantum-l9` and `l9.constellation/unscoped`, and no record at all in 41 `l9.constellation/...`
+   namespaces checked by name. Active, superseded and archived records were counted. Quarantined ones were not:
+   listing them needs an administrator. By class: 0 entities, 0 relationships, 0 claims.
+5. **Lessons about Topology are Memory's.** What agents wrote about Topology, such as a decision or a defect found,
+   is institutional knowledge and stays.
+
+**Contract, migration and wiring impact.** None; documentation only. **Rollback.** As in ADR-095's amendment.

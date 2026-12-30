@@ -124,6 +124,9 @@ l9-memory ingest-topology-plan --plan /bundles/plan --topology-bundle /bundles/t
 l9-memory ingest-topology-plan --plan /bundles/plan --topology-bundle /bundles/topology --apply
 ```
 
+Do not run `--apply` against the hosted service: the facts a plan carries today are
+current-state facts, which CEG owns (ADR-078, amendment 2026-12-30).
+
 Preflight is the default and commits nothing. Both inputs are integrity-bound
 bundles; validation fails closed on hash, binding, or idempotency-key errors
 before any write. Rerunning the same plan after an interruption is the

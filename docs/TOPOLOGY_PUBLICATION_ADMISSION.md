@@ -7,8 +7,8 @@ path: docs/TOPOLOGY_PUBLICATION_ADMISSION.md
 layer: documentation
 owner: memory-control-plane
 status: active
-version: 2.3.0
-updated: 2026-12-11
+version: 2.4.0
+updated: 2026-12-30
 /L9_META -->
 
 Governed admission of `l9-constellation-topology` publication plans into
@@ -18,6 +18,10 @@ canonical memory. Decision record: ADR-078.
 
 Topology may decide that a fact is *eligible to request* memory admission;
 Topology may not decide that Memory *must admit* it.
+
+**Since 2026-12-30** no plan is applied to the hosted service. Every class a plan
+carries today is a current-state fact, whose lifecycle CEG owns (ADR-078 and
+ADR-095, amendments of that date). The adapter below runs offline only.
 
 ## Flow
 
@@ -69,11 +73,12 @@ that escape a bundle root fail closed; inputs are never modified.
 
 Any other version is refused (`unsupported plan version`).
 
-Plan 1.1.0 adds `scope_observations` (Topology ADR-0041). Per ADR-0041 §1-§2,
-Topology emits them and Memory classifies and records each observed fact's
-currentness at admission. Memory has no consumer for them yet. A plan carrying
-a non-empty `scope_observations` is therefore refused whole, at parse and in
-both execution modes, with
+Plan 1.1.0 adds `scope_observations` (Topology ADR-0041). They state which facts
+of a scope are current. ADR-0041 §1-§2 expected Memory to decide that at
+admission. It does not and will not: CEG owns the lifecycle of current-state
+facts (ADR-095, amendment 2026-12-30). A plan carrying a non-empty
+`scope_observations` is therefore refused whole, at parse and in both execution
+modes, with
 `scope_observations_unconsumed: Memory does not consume scope observations (plan carries N)`.
 It is never ingested with the observations dropped. The current Topology
 release path emits them empty. Qualification evidence:
