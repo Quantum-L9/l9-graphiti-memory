@@ -196,6 +196,13 @@ def test_only_https_and_no_redirect() -> None:
     assert vault._NoRedirect().redirect_request() is None
 
 
+def test_a_command_that_cannot_start_is_an_error(
+    services: Services, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert vault.main([*ARGS[:7], "no-such-program-here"]) == 1
+    assert "cannot start no-such-program-here" in capsys.readouterr().out
+
+
 def test_a_real_process_fails_closed_without_the_identity() -> None:
     done = vault_process([sys.executable, str(PATH), *ARGS])
     assert done.returncode == 1

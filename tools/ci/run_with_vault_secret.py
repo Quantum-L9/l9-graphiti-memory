@@ -177,7 +177,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     sys.stdout.flush()
     child = {k: v for k, v in os.environ.items() if k not in (TOKEN_URL, TOKEN_BEARER)}
     child[args.into] = value
-    os.execvpe(command[0], command, child)
+    try:
+        os.execvpe(command[0], command, child)
+    except OSError as exc:
+        sys.stdout.write(f"::error::cannot start {command[0]} ({type(exc).__name__})\n")
+    return 1
 
 
 if __name__ == "__main__":
