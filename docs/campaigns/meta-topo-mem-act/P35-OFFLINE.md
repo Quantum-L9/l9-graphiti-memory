@@ -4,6 +4,10 @@ Campaign meta-topo-mem-act, master directive MC-A317 item 1 (DISC-4). CTO
 session_013kCcgNL9XYYGMqHLiZe3DR, builder 3. Lane spec:
 [`lanes/P35-OFFLINE.md`](lanes/P35-OFFLINE.md).
 
+> **2026-12-30: the hosted apply this lane prepared will not happen.** CEG owns current-state facts and their lifecycle (Founder decision, CEG-DN-D1 Option C),
+> so no Topology publication is applied to hosted Memory. See ADR-078 and ADR-095, amendments of that date.
+> Open items O-1, O-2 and O-3 are closed without one. The offline qualification stays valid evidence. The text below is kept as written.
+
 **Status: the procedure is the deliverable (CTO assignment MC-A473).** This
 document fixes three things:
 

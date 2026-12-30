@@ -7,8 +7,8 @@ path: docs/adr/ADR-095-structured-source-invalidation-lifecycle.md
 layer: adr
 owner: memory-control-plane
 status: active
-version: 2.5.0
-updated: 2026-10-02
+version: 2.6.0
+updated: 2026-12-30
 /L9_META -->
 
 
@@ -204,3 +204,41 @@ Restoring the pre-upgrade backup is therefore the clean rollback.
 Extends ADR-074 (projection retirement lifecycle), ADR-084 (target-aware
 lifecycle), ADR-082 (consumer control-plane transport parity), and ADR-008
 (idempotency). Supersedes none. Superseded by none.
+
+## Amendment 2026-12-30: which facts this lifecycle covers
+
+**Status:** Accepted by the Founder's decision of 2026-12-29 (New York time), "Adopt CEG-DN-D1 Option C with
+Option B's fact-class split": "CEG owns the operational graph and current-state fact lifecycle. Memory owns
+institutional knowledge, decisions, experience and lessons." The decision names this ADR for reconciliation. Its
+question, options and evidence are in `Quantum-L9/Cognitive.Engine.Graphs`
+`docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/DECISION-WORLD-MODEL-OWNERSHIP.md`.
+
+**Context.** Topology ADR-0041 closes the lifecycle of a structural fact through the archive this ADR defines, and
+expects Memory to admit scope observations and to restore a fact that comes back. Memory never built either. This
+amendment says where this ADR stops, so nobody builds them here. Topology's side is its ADR-0076 (in preparation on this date), which supersedes
+the parts of ADR-0041 and ADR-0021 that name Memory as the owner.
+
+**Decision.**
+
+1. **Unchanged for Memory's own records.** Decisions 1 to 8 above stay as they are for the records Memory owns:
+   decisions, experience, lessons, and the governed generated-data records whose `invalidation_conditions` name a
+   source. Archiving one says that this record is no longer current knowledge. It says nothing about the source.
+2. **The limit.** Memory never decides whether a current-state fact of CEG or Topology is current, retired or
+   restored. It holds no lifecycle for such a fact, under this ADR or another.
+3. **Citing.** A Memory record may cite such a fact by its key, in `provenance.source_id` or in an evidence item's
+   `source_id`. The citation is a pointer. It copies no state, and a reader asks the owner whether the fact still
+   holds. When the owner retires the fact, the Memory record stays what it was: what was decided or learned then.
+4. **Which classes.** The table of fact classes and their owners is CEG's. This repository keeps no copy. Every
+   class a Topology publication plan carries today (entity, relationship, claim) is current-state.
+5. **The repository event bridge is on Memory's side.** Cursor-Governance's `SourceInvalidationRequest` archives
+   Memory's own records when their source changes. It keeps working exactly as before.
+
+**Contract, migration and wiring impact.** None. No code, schema, store or request changes. No record needs to move:
+on 2026-12-30 no Topology publication was found in the hosted service (ADR-078, amendment of the same date, states
+what was checked).
+
+**Validation.** `tests/integration/test_source_invalidation.py` holds decision 1.
+`tests/unit/topology_publication/test_scope_observations.py` holds decision 2 for the one input that could carry
+such a lifecycle: a plan with scope observations is refused whole.
+
+**Rollback.** A later decision of the same owner. Nothing here has to be undone in the store.
