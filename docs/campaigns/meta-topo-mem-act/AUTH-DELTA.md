@@ -4,6 +4,10 @@ Campaign meta-topo-mem-act, master directive MC-A317 items 2 and 3, Founder
 rulings FD-1 and FD-2. CTO session_013kCcgNL9XYYGMqHLiZe3DR. Lane spec:
 [`lanes/AUTH-DELTA.md`](lanes/AUTH-DELTA.md).
 
+> **2026-12-30: rows 4 and 7 are no longer needed.** CEG owns current-state facts and their lifecycle (Founder decision, CEG-DN-D1 Option C),
+> so no Topology publication is applied to hosted Memory. See ADR-078 and ADR-095, amendments of that date.
+> They existed only for that publication. The text below is kept as written.
+
 This document proposes nothing that is applied. It changes no grant, secret,
 deployment or namespace. FD-1 and FD-2 authorize no new grant, redeploy or
 migration, so every row below is a candidate for the Founder's decision.
