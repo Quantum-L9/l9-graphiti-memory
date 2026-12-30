@@ -44,7 +44,7 @@ class Services:
         self.calls.append((url, bearer, form))
         if self.refuse and self.refuse in url:
             raise vault.VaultError(f"{step}: refused with HTTP 403")
-        if url.startswith("https://token.example.invalid"):
+        if urllib.parse.urlsplit(url).hostname == "token.example.invalid":
             return {"value": "github-assertion"}
         if url.endswith("/oidc-auth/login"):
             return {"accessToken": "short-lived"}

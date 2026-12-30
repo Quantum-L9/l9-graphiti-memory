@@ -11,8 +11,9 @@ reads it from there instead, in the job that needs it:
 3. read exactly one secret, mask it in the log, and replace this process with
    the command, whose environment holds the value in `--into`.
 
-The value is never printed and never written to a file, and the command does
-not inherit the means to ask GitHub for another token. Everything fails closed:
+The value is written once, in the `::add-mask::` command, which GitHub's runner
+consumes and does not log, and never to a file. The command does not inherit the
+means to ask GitHub for another token. Everything fails closed:
 a missing setting, a refused login or an empty value stops the job with one
 plain sentence, and nothing falls back to a stored secret.
 """
@@ -167,7 +168,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except VaultError as exc:
         sys.stdout.write(f"::error::{exc}\n")
         return 1
-    # `%` starts an escape in a workflow command, so it is escaped itself.
+    # GitHub's one way to hide a value it does not know: the runner takes this line,
+    # masks the value from here on and does not echo the line (actions/runner,
+    # AddMaskCommandExtension). Outside a runner this is never reached: read_secret
+    # needs the runner's identity token. `%` starts an escape, so it is escaped.
     sys.stdout.write("::add-mask::" + value.replace("%", "%25") + "\n")
     # The mask must reach the log before the command writes to it.
     sys.stdout.flush()
