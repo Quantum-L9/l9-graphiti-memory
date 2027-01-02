@@ -40,14 +40,14 @@ The production code under test is unmodified: `GraphitiProjection`,
 or credential (`test_model_port_config.py` asserts this). Each of Graphiti's
 three model roles is bound from the environment. The workflow fills models,
 protocol and effort from repository variables. Credentials and hosts are not
-configuration (ADR-093 amendment 2026-12-01): each role's Actions secret is
+configuration (ADR-093 amendment 2026-12-01): each role's secret is
 named statically in the workflow, and its endpoint must be `https` on the exact
 host allow-listed for that secret, or the run fails before any credential is
 used. Moving a role to another provider is a reviewed workflow edit.
 
 | Role | Repository variables → env | Fixed in the workflow | Default |
 |---|---|---|---|
-| LLM | `L9_QUAL_LLM_BASE_URL` (host must be `api.deepseek.com`), `L9_QUAL_LLM_PROTOCOL`, `L9_QUAL_MODEL_NAME` → `MODEL_NAME` (deep), `L9_QUAL_SMALL_MODEL_NAME` → `SMALL_MODEL_NAME` (small), optional `L9_QUAL_REASONING_EFFORT`, `L9_QUAL_STRUCTURED_OUTPUT` | secret `DEEPSEEK_API_KEY` | `https://api.deepseek.com`, `responses`, `deepseek-flash`, `deepseek-flash`, effort unset |
+| LLM | `L9_QUAL_LLM_BASE_URL` (host must be `api.deepseek.com`), `L9_QUAL_LLM_PROTOCOL`, `L9_QUAL_MODEL_NAME` → `MODEL_NAME` (deep), `L9_QUAL_SMALL_MODEL_NAME` → `SMALL_MODEL_NAME` (small), optional `L9_QUAL_REASONING_EFFORT`, `L9_QUAL_STRUCTURED_OUTPUT` | `DEEPSEEK_API_KEY`, read from Infisical at run time | `https://api.deepseek.com`, `responses`, `deepseek-flash`, `deepseek-flash`, effort unset |
 | Embedder | none; model and dimension from the manifest | address `http://127.0.0.1:8080/v1`, no credential | the container the job starts |
 | Reranker | `L9_QUAL_RERANKER_BASE_URL` (host must be `api.openai.com`), `L9_QUAL_RERANKER_MODEL` | secret `OPENAI_API_KEY` | `https://api.openai.com/v1`, `gpt-5.6-luna` |
 
@@ -74,9 +74,28 @@ forwards it only on `responses`, and only for model ids starting `gpt-5`,
 it. A missing value fails the run, and nothing
 falls back. A credential is a vault name. Its value is bound in-process
 (`graphiti_harness.KEY_PROVIDER`), or read from the role's carrier
-`L9_QUAL_<ROLE>_API_KEY` (CI maps `secrets[<credential name>]` into it), or
+`L9_QUAL_<ROLE>_API_KEY` (CI puts the role's secret into it), or
 from the variable the name itself names. It is never logged and never written
 to a file.
+
+### The LLM key
+
+The run reads `DEEPSEEK_API_KEY` from Infisical when it needs it
+(`tools/ci/run_with_vault_secret.py`), so renewing the key there is enough. No copy
+in GitHub is involved. The job logs in with GitHub's own identity token as the
+machine identity `l9-graphiti-memory-nightly`, set up once in Infisical:
+
+| Setting | Value |
+|---|---|
+| Method | OIDC Auth; discovery URL and issuer `https://token.actions.githubusercontent.com` |
+| Subject | `repo:Quantum-L9/l9-graphiti-memory:ref:refs/heads/main` |
+| Audience | `https://github.com/Quantum-L9` |
+| Token lifetime | 900 seconds |
+| Access | project `l9-graphite-memory`; a role that may only describe and read the value of `DEEPSEEK_API_KEY`, environment `prod`, path `/` |
+
+Its id goes into `L9_QUAL_INFISICAL_IDENTITY_ID` in the workflow. The id is not a
+secret. While it is empty the run fails and says so. A login refused with HTTP 401 or
+403 means the subject does not match: only runs on `main` are trusted.
 
 ### DeepSeek API facts the defaults rest on
 

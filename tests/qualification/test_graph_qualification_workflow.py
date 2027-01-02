@@ -5,16 +5,18 @@
 #   layer: test
 #   owner: memory-control-plane
 #   status: active
-#   version: 1.0.0
-#   updated: 2026-12-01
+#   version: 1.1.0
+#   updated: 2026-12-30
 
 """The qualification workflow cannot route a credential by configuration.
 
 ADR-093 amendment 2026-12-01 (auditor finding F1 on #192). Repository
 variables choose models and protocol, never credentials or hosts:
 
-- each role's Actions secret is named statically, and nothing indexes
+- each role's secret is named statically, and nothing indexes
   ``secrets[...]`` by an expression;
+- the LLM role's key is read from Infisical in that step, never from an Actions
+  secret, which goes stale when the key is renewed (amendment 2026-12-30);
 - credentials are present only in the step that runs qualification;
 - each role's endpoint must be https on an exact host allow-listed for the
   secret that role carries, or the run fails before any credential is used.
@@ -116,8 +118,11 @@ def test_each_role_carries_its_static_secret_only_in_the_qualification_step(
     job: dict[str, Any],
 ) -> None:
     step_env = _step(job, "Run real-model qualification")["env"]
-    for _endpoint, credential_var, carrier, secret in ROLES.values():
-        assert step_env[carrier] == f"${{{{ secrets.{secret} }}}}"
+    for role, (_endpoint, credential_var, carrier, secret) in ROLES.items():
+        if role == "llm":
+            assert carrier not in step_env
+        else:
+            assert step_env[carrier] == f"${{{{ secrets.{secret} }}}}"
         # The receipt's credential name is the same literal, not a variable.
         assert job["env"][credential_var] == secret
         assert carrier not in job["env"]
@@ -126,6 +131,24 @@ def test_each_role_carries_its_static_secret_only_in_the_qualification_step(
             continue
         assert "secrets." not in yaml.safe_dump(step), step.get("name")
     assert "secrets." not in yaml.safe_dump(job["env"])
+
+
+def test_the_llm_key_is_read_from_infisical_by_the_job_itself(
+    text: str, job: dict[str, Any]
+) -> None:
+    run = _step(job, "Run real-model qualification")["run"]
+    command = " ".join(run.replace("\\\n", " ").split())
+    assert (
+        "python3 tools/ci/run_with_vault_secret.py --secret DEEPSEEK_API_KEY"
+        " --into L9_QUAL_LLM_API_KEY --project l9-graphite-memory-4b-bv --environment prod"
+        " -- .venv/bin/python -m pytest"
+    ) in command
+    assert "secrets.DEEPSEEK_API_KEY" not in text
+    # Only this job may ask GitHub for an identity token, and it may ask for nothing else.
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    assert yaml.safe_load(text)["permissions"] == {"contents": "read"}
+    # Literal text, so no repository variable can name another identity.
+    assert "${{" not in job["env"]["L9_QUAL_INFISICAL_IDENTITY_ID"]
 
 
 def test_the_embedder_runs_in_the_job_and_holds_no_credential(job: dict[str, Any]) -> None:
