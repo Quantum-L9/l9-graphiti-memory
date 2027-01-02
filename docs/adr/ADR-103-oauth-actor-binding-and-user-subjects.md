@@ -224,3 +224,11 @@ refusals this ADR defines are all raised as `AuthorizationError`, so they keep
 the JSON-RPC error `-32010` with `data.type` `AuthorizationError`, unchanged;
 authentication refusals keep `-32001`. Nothing in this ADR's decision changes.
 Tests: `tests/regression/test_l3_mcp_02.py` (refusal codes).
+
+## Amendment — user-less tokens of bound agent clients (2026-12-23, ADR-112)
+
+ADR-112 (proposed 2026-12-15) binds when the decision owner merges it. It
+amends invariants 1, 2 and 6 for one case: a client-credentials token whose
+client id the operator bound to one agent actor is admitted without an end user
+and carries that actor. Invariant 3 is unchanged, and so is every rule for
+person tokens. See [ADR-112](ADR-112-per-actor-agent-principals.md).

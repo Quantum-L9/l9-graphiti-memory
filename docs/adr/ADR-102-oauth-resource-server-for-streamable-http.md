@@ -281,3 +281,11 @@ Supersedes none. Implements the *Credentials* and *Identity* provisions of
 ADR-100 for the package's HTTP transport. Replaces the statement in
 `docs/REMOTE_MCP_CONTRACT.md` section 5 that RFC 9728 discovery is not
 covered. Superseded by none.
+
+## Amendment — agent tokens have a maximum age (2026-12-23, ADR-112)
+
+ADR-112 (proposed 2026-12-15) binds when the decision owner merges it. "The
+server does not limit token lifetime" then has one exception: the token of a
+bound agent principal is refused 15 minutes after its `iat`, plus the clock
+skew above. Person and hook tokens are unchanged. See
+[ADR-112](ADR-112-per-actor-agent-principals.md).

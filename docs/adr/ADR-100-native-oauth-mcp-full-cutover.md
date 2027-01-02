@@ -225,3 +225,12 @@ explicit opt-in transport. That is the
 is not a hosted door, and the http entry is the one that matches the hosted
 contract. This amendment does not supply the live PKCE audience receipt the
 Invariants require.
+
+## Amendment — bound agent clients (2026-12-23, ADR-112)
+
+ADR-112 (proposed 2026-12-15) binds when the decision owner merges it. It
+amends the invariant "OAuth subject and client identity do not prove actor or
+surface" for one case: a client-credentials token from a confidential client
+that the operator bound to one agent actor proves that actor. A public client
+id, a person subject and an unbound client still prove no actor, and no client
+id proves a surface. See [ADR-112](ADR-112-per-actor-agent-principals.md).
