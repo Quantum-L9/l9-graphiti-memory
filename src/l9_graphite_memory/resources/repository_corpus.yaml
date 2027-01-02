@@ -8,14 +8,14 @@ authority:
 projection:
   view_ref: l9.repository-view/memory-namespace-l9@1
   source_repository: Quantum-L9/.github
-  source_revision: 5d5f78c99e06dbf3521c5a0e4ba58a36b42be4ab
+  source_revision: 21c9b321a94b8b05a3faa848d20d309b7781dfa8
   sources:
     repository_registry:
       artifact_ref: l9.repository-registry/global@1
-      digest: sha256:03940d0a5a8ee23d1e4e0351f7bcf11a52528c39ff8b46aba9357f5e3d873eaa
+      digest: sha256:3fd6f804328f0e28d7242e91fe0d6408457b628ca1087f9815d4c6b87df75ab7
     repository_classes:
       artifact_ref: l9.repository-classes/global@1
-      digest: sha256:1ba62a3e03423a35a55fd08dcc53bd8ce377d5c2406da32cc741ee7a385b7cdd
+      digest: sha256:3339569a4ea1c7efcaf7f8360afd6890220d3a7b94687cdb2424f49f3411bc1c
   namespace_aliases:
     artifact_ref: l9.memory/repository-corpus-binding@1
     digest: sha256:a2b0bb9fe197157495641a0dbec49b73614c71becd4627f1680f60b2682f2695
@@ -479,6 +479,14 @@ repositories:
     repository: safehavenrr-site
   lifecycle: current
   class_ref: l9.repository-class/l9@1
+- id: scrap-management-inc
+  namespace: scrap-management-inc
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: scrap-management-inc
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
 - id: seo-bot
   namespace: seo-bot
   coordinate:
@@ -501,6 +509,14 @@ repositories:
     provider: github
     organization: Quantum-L9
     repository: SplitWisely.ai
+  lifecycle: current
+  class_ref: l9.repository-class/l9@1
+- id: supplement-pros
+  namespace: supplement-pros
+  coordinate:
+    provider: github
+    organization: Quantum-L9
+    repository: supplement-pros
   lifecycle: current
   class_ref: l9.repository-class/l9@1
 - id: sustainabilitysolutions1
